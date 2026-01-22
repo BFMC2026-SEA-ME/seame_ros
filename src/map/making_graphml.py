@@ -8,12 +8,10 @@ import xml.etree.ElementTree as ET
 # =========================
 # Calibration (given by you)
 # =========================
-# y pixel coords difference corresponds to 0.38 m
 PY_A = 526.5871985157698
 PY_B = 564.4350649350649
 DY_M = 0.38  # meters
 
-# x pixel coords difference corresponds to 0.63 m
 PX_A = 29.2847866419294
 PX_B = 90.50927643784777
 DX_M = 0.63  # meters
@@ -64,11 +62,51 @@ if len(nodes_px) < 2:
 # =========================
 def px_to_m(px: float, py: float) -> tuple[float, float]:
     x_m = px * RES_X
-    y_m = (H - 1 - py) * RES_Y  # flip y (image origin is top-left)
+    y_m = (H - 1 - py) * RES_Y
     return x_m, y_m
 
 def dist(a: dict, b: dict) -> float:
     return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+
+# =========================
+# NEW: Nearest-neighbor ordering (closest node priority)
+# =========================
+# 너무 멀리 점프하는 연결을 막고 싶으면 값 설정 (예: 0.35)
+# None이면 제한 없음
+MAX_JUMP_M = None  # e.g. 0.35
+
+def reorder_nodes_nearest(nodes_m: list[dict]) -> list[dict]:
+    if len(nodes_m) < 3:
+        return nodes_m
+
+    # stable start: smallest (x, y)
+    start_idx = min(range(len(nodes_m)), key=lambda i: (nodes_m[i]["x"], nodes_m[i]["y"]))
+    remaining = nodes_m[:]
+    ordered = [remaining.pop(start_idx)]
+
+    while remaining:
+        cur = ordered[-1]
+
+        # sort remaining by distance (closest first)
+        remaining_sorted = sorted(remaining, key=lambda p: dist(cur, p))
+
+        # pick closest, optionally enforcing max jump
+        nxt = None
+        if MAX_JUMP_M is None:
+            nxt = remaining_sorted[0]
+        else:
+            for cand in remaining_sorted:
+                if dist(cur, cand) <= MAX_JUMP_M:
+                    nxt = cand
+                    break
+            # if all candidates exceed max jump, fall back to closest anyway
+            if nxt is None:
+                nxt = remaining_sorted[0]
+
+        ordered.append(nxt)
+        remaining.remove(nxt)
+
+    return ordered
 
 # =========================
 # Build GraphML (BFMC-style key ids: d0/d1/d2/d3)
@@ -82,7 +120,6 @@ graphml = ET.Element(
     },
 )
 
-# BFMC-style key IDs
 ET.SubElement(graphml, "key", attrib={"id": "d0", "for": "node", "attr.name": "x", "attr.type": "double"})
 ET.SubElement(graphml, "key", attrib={"id": "d1", "for": "node", "attr.name": "y", "attr.type": "double"})
 ET.SubElement(graphml, "key", attrib={"id": "d2", "for": "edge", "attr.name": "dotted", "attr.type": "boolean"})
@@ -107,17 +144,21 @@ for i, p in enumerate(nodes_px, start=1):
     ET.SubElement(n_el, "data", attrib={"key": "d0"}).text = f"{x:.4f}"
     ET.SubElement(n_el, "data", attrib={"key": "d1"}).text = f"{y:.4f}"
 
-# Edges (sequential)
-for i in range(len(nodes_m) - 1):
-    a, b = nodes_m[i], nodes_m[i + 1]
-    e = ET.SubElement(g, "edge", attrib={"source": a["id"], "target": b["id"]})
-    ET.SubElement(e, "data", attrib={"key": "d2"}).text = "false"   # keep lowercase for GraphML boolean convention
-    ET.SubElement(e, "data", attrib={"key": "d3"}).text = f"{dist(a, b):.4f}"
+# =========================
+# Edges: closest-node priority ordering
+# =========================
+# nodes_m_ordered = reorder_nodes_nearest(nodes_m)
 
-# Optional loop closure (uncomment if needed)
-# e = ET.SubElement(g, "edge", attrib={"source": nodes_m[-1]["id"], "target": nodes_m[0]["id"]})
+# for i in range(len(nodes_m_ordered) - 1):
+#     a, b = nodes_m_ordered[i], nodes_m_ordered[i + 1]
+#     e = ET.SubElement(g, "edge", attrib={"source": a["id"], "target": b["id"]})
+#     ET.SubElement(e, "data", attrib={"key": "d2"}).text = "false"
+#     ET.SubElement(e, "data", attrib={"key": "d3"}).text = f"{dist(a, b):.4f}"
+
+# # Close the loop (if it's a closed track)
+# e = ET.SubElement(g, "edge", attrib={"source": nodes_m_ordered[-1]["id"], "target": nodes_m_ordered[0]["id"]})
 # ET.SubElement(e, "data", attrib={"key": "d2"}).text = "false"
-# ET.SubElement(e, "data", attrib={"key": "d3"}).text = f"{dist(nodes_m[-1], nodes_m[0]):.4f}"
+# ET.SubElement(e, "data", attrib={"key": "d3"}).text = f"{dist(nodes_m_ordered[-1], nodes_m_ordered[0]):.4f}"
 
 # Pretty print + write
 tree = ET.ElementTree(graphml)
@@ -134,3 +175,4 @@ print(f"[OK] Wrote: {OUT_GRAPHML}")
 print(f"     nodes: {len(nodes_m)}")
 print(f"     RES_X: {RES_X:.12f} m/px  (from {DX_M} m / {DX_PX} px)")
 print(f"     RES_Y: {RES_Y:.12f} m/px  (from {DY_M} m / {DY_PX} px)")
+print(f"     ordering: nearest-neighbor (MAX_JUMP_M={MAX_JUMP_M})")
