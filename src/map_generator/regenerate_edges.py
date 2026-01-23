@@ -38,31 +38,35 @@ EXTRA_EDGES = [
 
     # 새로 추가: 74 -> 135
     (74, 135),
-    (13,143),
-    (30,155),
-    (81,74),
-    (74,129),
-    (103,30),
-    (30,102),
-    (92,13),
-    (13,91),
-    (161,166),
-    (166,134),
-    (166,162),
-    (162,168),
-    (139,168),
-    (168,142),
-    (168,163),
-    (163,169),
-    (169,164),
-    (145,169),
-    (169,146),
-    (164,167),
-    (167,165),
-    (151,167),
-    (167,158),
-    (165,166),
-
+    (13, 143),
+    (30, 155),
+    (81, 74),
+    (74, 129),
+    (103, 30),
+    (30, 102),
+    (92, 13),
+    (13, 91),
+    (161, 166),
+    (166, 134),
+    (166, 162),
+    (162, 168),
+    (139, 168),
+    (168, 142),
+    (168, 163),
+    (163, 169),
+    (169, 164),
+    (145, 169),
+    (169, 146),
+    (164, 167),
+    (167, 165),
+    (151, 167),
+    (167, 158),
+    (165, 166),
+    (140,13),
+    (150,30),
+    (130,74),
+    (115,159),
+    (156,115),
 ]
 
 # =========================
@@ -80,20 +84,15 @@ EXTRA_RANGES = [
 
     # 91부터 81까지 감소
     (91, 81, -1),
-    
+
     (143, 145, +1),
-
     (102, 92, -1),
-
     (129, 103, -1),
-
     (134, 130, -1),
-
     (155, 151, -1),
-
     (146, 150, +1),
-    (159,161,+1),
-    (158,156,-1),
+    (159, 161, +1),
+    (158, 156, -1),
 ]
 
 
@@ -103,8 +102,11 @@ EXTRA_RANGES = [
 def dist_m(a: tuple[float, float], b: tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
+
 def parse_graphml_nodes(graphml_path: str):
     ns = {"g": "http://graphml.graphdrawing.org/xmlns"}
+    ns_uri = ns["g"]
+
     tree = ET.parse(graphml_path)
     root = tree.getroot()
 
@@ -119,7 +121,6 @@ def parse_graphml_nodes(graphml_path: str):
     x_key = key_for.get(("node", "x"))
     y_key = key_for.get(("node", "y"))
     dotted_key = key_for.get(("edge", "dotted")) or "d2"
-    length_key = key_for.get(("edge", "length")) or "d3"
 
     if not x_key or not y_key:
         raise RuntimeError(f"Cannot find x/y keys in graphml: {key_for}")
@@ -137,12 +138,27 @@ def parse_graphml_nodes(graphml_path: str):
             continue
         nodes[nid] = (float(x_el.text), float(y_el.text))
 
-    return tree, root, ns, graph_el, dotted_key, length_key, nodes
+    return tree, root, ns, ns_uri, graph_el, dotted_key, nodes
+
 
 def is_edge_element(tag: str) -> bool:
     return tag == "edge" or tag.endswith("}edge")
 
-def add_edge(graph_el, nodes_m, dotted_key, length_key, src_i: int, dst_i: int, added_set: set[tuple[str, str]]) -> tuple[bool, bool]:
+
+def _bool_text(v: bool) -> str:
+    # 예시 포맷: "True"/"False" (대문자)
+    return "True" if v else "False"
+
+
+def add_edge(
+    graph_el,
+    ns_uri: str,
+    nodes_m,
+    dotted_key: str,
+    src_i: int,
+    dst_i: int,
+    added_set: set[tuple[str, str]],
+) -> tuple[bool, bool]:
     """
     Add a directed edge src->dst if possible.
     Returns: (added_ok, missing_node)
@@ -155,14 +171,28 @@ def add_edge(graph_el, nodes_m, dotted_key, length_key, src_i: int, dst_i: int, 
     if (src, dst) in added_set:
         return (False, False)
 
-    d = dist_m(nodes_m[src], nodes_m[dst])
-    e = ET.SubElement(graph_el, "edge", attrib={"source": src, "target": dst})
-    ET.SubElement(e, "data", attrib={"key": dotted_key}).text = "false"
-    ET.SubElement(e, "data", attrib={"key": length_key}).text = f"{d:.4f}"
+    # (형식 변경) 예시처럼 edge/data는 GraphML namespace로 생성
+    e = ET.SubElement(graph_el, f"{{{ns_uri}}}edge", attrib={"source": src, "target": dst})
+    d = ET.SubElement(e, f"{{{ns_uri}}}data", attrib={"key": dotted_key})
+
+    # (형식 변경) 예시처럼 "False" / "True" 로
+    d.text = _bool_text(False)
+
+    # (형식 변경) length 필드(d3 등) 출력하지 않음
     added_set.add((src, dst))
     return (True, False)
 
-def add_range_edges(graph_el, nodes_m, dotted_key, length_key, start: int, end: int, step: int, added_set: set[tuple[str, str]]) -> tuple[int, int]:
+
+def add_range_edges(
+    graph_el,
+    ns_uri: str,
+    nodes_m,
+    dotted_key: str,
+    start: int,
+    end: int,
+    step: int,
+    added_set: set[tuple[str, str]],
+) -> tuple[int, int]:
     """
     Add sequential edges along a range.
     Example:
@@ -172,9 +202,6 @@ def add_range_edges(graph_el, nodes_m, dotted_key, length_key, start: int, end: 
     """
     if step == 0:
         raise ValueError("step cannot be 0")
-    if (step > 0 and start >= end) or (step < 0 and start <= end):
-        # still allow equal? (no edges)
-        pass
 
     added = 0
     missing = 0
@@ -182,7 +209,7 @@ def add_range_edges(graph_el, nodes_m, dotted_key, length_key, start: int, end: 
     cur = start
     while cur != end:
         nxt = cur + step
-        ok, miss = add_edge(graph_el, nodes_m, dotted_key, length_key, cur, nxt, added_set)
+        ok, miss = add_edge(graph_el, ns_uri, nodes_m, dotted_key, cur, nxt, added_set)
         if ok:
             added += 1
         elif miss:
@@ -199,7 +226,7 @@ def main():
     if not in_path.exists():
         raise FileNotFoundError(in_path)
 
-    tree, root, ns, graph_el, dotted_key, length_key, nodes_m = parse_graphml_nodes(str(in_path))
+    tree, root, ns, ns_uri, graph_el, dotted_key, nodes_m = parse_graphml_nodes(str(in_path))
 
     # 1) Remove all existing edges
     for child in list(graph_el):
@@ -213,13 +240,13 @@ def main():
 
     # Base edges: i -> i+1 in each range
     for start, end in EDGE_RANGES:
-        a, m = add_range_edges(graph_el, nodes_m, dotted_key, length_key, start, end, +1, added_set)
+        a, m = add_range_edges(graph_el, ns_uri, nodes_m, dotted_key, start, end, +1, added_set)
         added += a
         skipped_missing += m
 
     # Extra edges: explicit connections
     for src_i, dst_i in EXTRA_EDGES:
-        ok, miss = add_edge(graph_el, nodes_m, dotted_key, length_key, src_i, dst_i, added_set)
+        ok, miss = add_edge(graph_el, ns_uri, nodes_m, dotted_key, src_i, dst_i, added_set)
         if ok:
             added += 1
         elif miss:
@@ -227,7 +254,7 @@ def main():
 
     # Extra ranges: directed sequential (including descending)
     for start, end, step in EXTRA_RANGES:
-        a, m = add_range_edges(graph_el, nodes_m, dotted_key, length_key, start, end, step, added_set)
+        a, m = add_range_edges(graph_el, ns_uri, nodes_m, dotted_key, start, end, step, added_set)
         added += a
         skipped_missing += m
 
