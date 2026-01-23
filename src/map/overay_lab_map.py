@@ -5,17 +5,17 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
 
 
 # =========================
 # USER SETTINGS
 # =========================
-MAP_IMAGE = "lab_map.png"          # 맵 이미지 파일
-GRAPHML   = "lab_track.graphml"  # 네 GraphML 파일
-OUT_PNG   = "lab_overay.png"  # 저장할 PNG
+MAP_IMAGE = "lab_map.png"                 # 맵 이미지 파일
+GRAPHML   = "lab_track_with_edges2.graphml"  # GraphML 파일
+OUT_PNG   = "lab_overlay2.png"            # 저장할 PNG  (오타: overay -> overlay 추천)
 
-# GraphML을 만들 때 쓴 해상도(m/px)와 동일하게 넣어야 정확히 겹침
-# (너가 이전에 사용한 캘리브레이션 값 그대로)
+# GraphML을 만들 때 쓴 해상도(m/px)와 동일해야 정확히 겹침
 PY_A = 526.5871985157698
 PY_B = 564.4350649350649
 DY_M = 0.38
@@ -29,24 +29,40 @@ RES_X = DX_M / abs(PX_B - PX_A)  # m/px
 
 # 표시 옵션
 DRAW_EDGES = True
+DRAW_ARROWS = True
 DRAW_NODE_IDS = True
-NODE_SIZE = 18       # 점 크기
-EDGE_WIDTH = 1.0     # 선 두께
-FONT_SIZE = 6        # 노드 id 글자 크기
+DRAW_EDGE_LABELS = False     # 필요하면 True (src->dst 라벨)
+
+NODE_SIZE = 18               # 점 크기
+EDGE_WIDTH = 1.5             # 선 두께
+FONT_SIZE = 6                # 노드 id 글자 크기
 ALPHA_NODE = 0.9
-ALPHA_EDGE = 0.7
+ALPHA_EDGE = 1.0
+
+EDGE_COLOR = "red"
+DOTTED_EDGE_COLOR = "red"    # dotted도 같은 빨강 유지(원하면 다르게)
+ID_TEXT_COLOR = "white"
+
+ARROW_STYLE = "-|>"          # "->", "-|>" 등
+ARROW_SCALE = 8              # 화살표 크기(숫자 키우면 커짐)
+ARROW_SHRINK_PX = 6          # 화살표가 노드에 겹치지 않게 앞뒤 여백
+
+ID_OFFSET_PX = (3, -3)       # (dx, dy) 노드번호 위치 오프셋(픽셀)
+ID_OUTLINE = True            # 글자 테두리로 가독성 ↑
+ID_BBOX = False              # 박스 배경(원하면 True)
 
 
 # =========================
-# GraphML parser (robust)
+# GraphML parser (namespace-robust)
 # =========================
 def parse_graphml(graphml_path: str):
-    ns = {"g": "http://graphml.graphdrawing.org/xmlns"}
     root = ET.parse(graphml_path).getroot()
 
-    # key id 찾기 (BFMC 스타일 d0/d1/d2.. 또는 x/y.. 모두 대응)
-    key_for = {}  # (for, attr.name) -> id
-    for k in root.findall("g:key", ns):
+    # key id 찾기: (for, attr.name) -> id
+    key_for = {}
+    for k in root.iter():
+        if not str(k.tag).endswith("key"):
+            continue
         k_for = k.attrib.get("for")
         attr_name = k.attrib.get("attr.name")
         k_id = k.attrib.get("id")
@@ -56,32 +72,50 @@ def parse_graphml(graphml_path: str):
     x_key = key_for.get(("node", "x"))
     y_key = key_for.get(("node", "y"))
     dotted_key = key_for.get(("edge", "dotted"))  # optional
-    length_key = key_for.get(("edge", "length"))  # optional
 
     if not x_key or not y_key:
         raise RuntimeError(f"Could not find node x/y keys in GraphML. keys={key_for}")
 
-    # nodes
-    nodes = {}  # id -> (x_m, y_m)
-    for n in root.findall(".//g:node", ns):
-        nid = n.attrib["id"]
-        x_el = n.find(f"g:data[@key='{x_key}']", ns)
-        y_el = n.find(f"g:data[@key='{y_key}']", ns)
-        if x_el is None or y_el is None:
+    # nodes: id -> (x_m, y_m)
+    nodes = {}
+    for n in root.iter():
+        if not str(n.tag).endswith("node"):
             continue
-        nodes[nid] = (float(x_el.text), float(y_el.text))
+        nid = n.attrib.get("id")
+        if not nid:
+            continue
 
-    # edges
-    edges = []  # (src, dst, dotted_bool)
-    for e in root.findall(".//g:edge", ns):
-        src = e.attrib["source"]
-        dst = e.attrib["target"]
+        x_val = None
+        y_val = None
+        for d in list(n):
+            if not str(d.tag).endswith("data"):
+                continue
+            if d.attrib.get("key") == x_key and d.text is not None:
+                x_val = float(d.text)
+            elif d.attrib.get("key") == y_key and d.text is not None:
+                y_val = float(d.text)
+
+        if x_val is not None and y_val is not None:
+            nodes[nid] = (x_val, y_val)
+
+    # edges: (src, dst, dotted_bool)
+    edges = []
+    for e in root.iter():
+        if not str(e.tag).endswith("edge"):
+            continue
+        src = e.attrib.get("source")
+        dst = e.attrib.get("target")
+        if not src or not dst:
+            continue
 
         dotted = False
         if dotted_key:
-            d_el = e.find(f"g:data[@key='{dotted_key}']", ns)
-            if d_el is not None and d_el.text is not None:
-                dotted = d_el.text.strip().lower() in ("true", "1", "yes")
+            for d in list(e):
+                if not str(d.tag).endswith("data"):
+                    continue
+                if d.attrib.get("key") == dotted_key and d.text is not None:
+                    dotted = d.text.strip().lower() in ("true", "1", "yes")
+                    break
 
         edges.append((src, dst, dotted))
 
@@ -114,16 +148,14 @@ def main():
     nodes, edges = parse_graphml(str(graph_path))
 
     # nodes to px
-    nodes_px = {}
-    for nid, (x_m, y_m) in nodes.items():
-        nodes_px[nid] = m_to_px(x_m, y_m, H)
+    nodes_px = {nid: m_to_px(x_m, y_m, H) for nid, (x_m, y_m) in nodes.items()}
 
     # plot
     plt.figure(figsize=(12, 8))
     plt.imshow(img)
     ax = plt.gca()
 
-    # edges
+    # edges + arrows
     if DRAW_EDGES:
         for src, dst, dotted in edges:
             if src not in nodes_px or dst not in nodes_px:
@@ -131,23 +163,60 @@ def main():
             x1, y1 = nodes_px[src]
             x2, y2 = nodes_px[dst]
 
-            # dashed if dotted=True (점선 구간 표시)
             ls = "--" if dotted else "-"
-            ax.plot([x1, x2], [y1, y2], linestyle=ls, linewidth=EDGE_WIDTH, alpha=ALPHA_EDGE)
+            color = DOTTED_EDGE_COLOR if dotted else EDGE_COLOR
 
-            # 화살표(원하면 켜도 되는데 너무 많으면 지저분할 수 있음)
-            # ax.annotate("", xy=(x2, y2), xytext=(x1, y1),
-            #             arrowprops=dict(arrowstyle="->", lw=EDGE_WIDTH, alpha=ALPHA_EDGE))
+            # line
+            ax.plot(
+                [x1, x2], [y1, y2],
+                linestyle=ls,
+                linewidth=EDGE_WIDTH,
+                alpha=ALPHA_EDGE,
+                color=color,
+                zorder=4
+            )
+
+            # arrow
+            if DRAW_ARROWS:
+                ax.annotate(
+                    "",
+                    xy=(x2, y2),
+                    xytext=(x1, y1),
+                    arrowprops=dict(
+                        arrowstyle=ARROW_STYLE,
+                        mutation_scale=ARROW_SCALE,
+                        lw=EDGE_WIDTH,
+                        color=color,
+                        alpha=ALPHA_EDGE,
+                        shrinkA=ARROW_SHRINK_PX,
+                        shrinkB=ARROW_SHRINK_PX,
+                    ),
+                    zorder=5
+                )
+
+            # optional edge label
+            if DRAW_EDGE_LABELS:
+                mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+                ax.text(mx, my, f"{src}->{dst}", fontsize=5, color="yellow", zorder=6)
 
     # nodes
     xs = [nodes_px[nid][0] for nid in nodes_px]
     ys = [nodes_px[nid][1] for nid in nodes_px]
-    ax.scatter(xs, ys, s=NODE_SIZE, alpha=ALPHA_NODE)
+    ax.scatter(xs, ys, s=NODE_SIZE, alpha=ALPHA_NODE, zorder=6)
 
     # node ids
     if DRAW_NODE_IDS:
+        dx, dy = ID_OFFSET_PX
         for nid, (px, py) in nodes_px.items():
-            ax.text(px + 2, py - 2, nid, fontsize=FONT_SIZE)
+            t = ax.text(
+                px + dx, py + dy, nid,
+                fontsize=FONT_SIZE,
+                color=ID_TEXT_COLOR,
+                zorder=7,
+                bbox=(dict(boxstyle="round,pad=0.15", fc=(0, 0, 0, 0.4), ec="none") if ID_BBOX else None)
+            )
+            if ID_OUTLINE:
+                t.set_path_effects([pe.Stroke(linewidth=2, foreground="black"), pe.Normal()])
 
     ax.set_axis_off()
     plt.tight_layout(pad=0)
@@ -155,6 +224,7 @@ def main():
     out_path = Path(OUT_PNG)
     plt.savefig(str(out_path), dpi=300, bbox_inches="tight", pad_inches=0)
     plt.close()
+
     print(f"[OK] Saved overlay PNG: {out_path.resolve()}")
     print(f"     RES_X={RES_X:.12f} m/px, RES_Y={RES_Y:.12f} m/px")
     print(f"     nodes={len(nodes_px)}, edges={len(edges)}")
