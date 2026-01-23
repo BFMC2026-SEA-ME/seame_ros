@@ -15,8 +15,8 @@ import numpy as np
 # =========================
 MAP_IMAGE = "../map/lab/lab_track.png"
 GRAPHML = "../map/lab/lab_track_v1.graphml"
-# MAP_IMAGE = "/Users/choeminhyeog/Desktop/seame/bfmc2026/workspace/seame_ros/src/map/bfmc/track.png"
-# GRAPHML = "/Users/choeminhyeog/Desktop/seame/bfmc2026/workspace/seame_ros/src/map/bfmc/track.graphml"
+# MAP_IMAGE = "src/map/bfmc/track.png"
+# GRAPHML = "src/map/bfmc/track.graphml"
 
 # =========================
 # Calibration
@@ -138,6 +138,106 @@ def path_length(G: nx.Graph, path_nodes: list[str]) -> float:
         else:
             total += dist((G.nodes[a]["x"], G.nodes[a]["y"]), (G.nodes[b]["x"], G.nodes[b]["y"]))
     return total
+
+import heapq
+
+def _angle_rad(G, prev: str, cur: str, nxt: str) -> float:
+    ax, ay = G.nodes[prev]["x"], G.nodes[prev]["y"]
+    bx, by = G.nodes[cur]["x"],  G.nodes[cur]["y"]
+    cx, cy = G.nodes[nxt]["x"],  G.nodes[nxt]["y"]
+
+    v1x, v1y = (bx - ax), (by - ay)   # prev -> cur
+    v2x, v2y = (cx - bx), (cy - by)   # cur -> nxt
+
+    n1 = math.hypot(v1x, v1y)
+    n2 = math.hypot(v2x, v2y)
+    if n1 < 1e-9 or n2 < 1e-9:
+        return 0.0
+
+    dot = v1x * v2x + v1y * v2y
+    c = max(-1.0, min(1.0, dot / (n1 * n2)))
+    return math.acos(c)  # 0 ~ pi
+
+def astar_no_uturn(
+    G: nx.Graph,
+    start: str,
+    goal: str,
+    forbid_backtrack: bool = True,     # prev로 바로 되돌아가기 금지
+    max_turn_deg: float = 170.0,       # 이 각도보다 큰 회전은 금지(유턴에 가까움)
+    turn_penalty: float = 0.0,         # 금지 대신 페널티로 완화하고 싶으면 >0 (m 단위로 가산)
+):
+    max_turn = math.radians(max_turn_deg)
+
+    def h(n: str) -> float:
+        return dist((G.nodes[n]["x"], G.nodes[n]["y"]), (G.nodes[goal]["x"], G.nodes[goal]["y"]))
+
+    # 상태: (prev, cur)
+    # prev가 None이면 시작 상태
+    pq = []
+    best = {}
+    parent = {}
+
+    start_state = (None, start)
+    g0 = 0.0
+    f0 = g0 + h(start)
+    heapq.heappush(pq, (f0, g0, start_state))
+    best[start_state] = 0.0
+    parent[start_state] = None
+
+    while pq:
+        f, g, (prev, cur) = heapq.heappop(pq)
+
+        if best.get((prev, cur), 1e18) < g:
+            continue
+
+        if cur == goal:
+            # 경로 복원: 상태 체인을 따라가며 노드만 뽑기
+            out = []
+            st = (prev, cur)
+            while st is not None:
+                out.append(st[1])
+                st = parent[st]
+            out.reverse()
+            return out
+
+        # 방향 그래프면 successors, 무방향이면 neighbors
+        it = G.successors(cur) if hasattr(G, "successors") else G.neighbors(cur)
+        for nxt in it:
+            if forbid_backtrack and prev is not None and nxt == prev:
+                continue
+
+            extra = 0.0
+            if prev is not None:
+                ang = _angle_rad(G, prev, cur, nxt)
+
+                # 유턴/급회전 금지
+                if ang >= max_turn:
+                    continue
+
+                # 금지 대신 “피하고 싶다”면 페널티로 부드럽게
+                if turn_penalty > 0.0:
+                    # ang가 클수록 비용 증가 (0~pi)
+                    extra = turn_penalty * (ang / math.pi)
+
+            # 엣지 길이
+            if G.has_edge(cur, nxt):
+                w = float(G.edges[cur, nxt].get("length", dist(
+                    (G.nodes[cur]["x"], G.nodes[cur]["y"]),
+                    (G.nodes[nxt]["x"], G.nodes[nxt]["y"])
+                )))
+            else:
+                w = dist((G.nodes[cur]["x"], G.nodes[cur]["y"]), (G.nodes[nxt]["x"], G.nodes[nxt]["y"]))
+
+            ng = g + w + extra
+            ns = (cur, nxt)
+            if ng < best.get(ns, 1e18):
+                best[ns] = ng
+                parent[ns] = (prev, cur)
+                nf = ng + h(nxt)
+                heapq.heappush(pq, (nf, ng, ns))
+
+    raise nx.NetworkXNoPath(f"No path {start}->{goal} under turn constraints")
+
 
 
 def main():
@@ -280,7 +380,14 @@ def main():
 
         try:
             if nx.has_path(G, start, goal):
-                path_nodes = astar_path(G, start, goal)
+                # path_nodes = astar_path(G, start, goal)
+                path_nodes = astar_no_uturn(
+                    G, start, goal,
+                    forbid_backtrack=True,
+                    max_turn_deg=120.0,   # 160~175 사이로 튜닝 추천
+                    turn_penalty=0.0      # 페널티 방식 쓰려면 0.2~1.0 정도부터
+                )
+
                 used = "directed(A*)"
                 graph_used: nx.Graph = G
             else:
@@ -298,7 +405,9 @@ def main():
                     set_text(f"No path even undirected: {start} -> {goal}\n(그래프가 끊겨있음/엣지 누락 가능)")
                     return
 
-                path_nodes = astar_path(UG, start, goal)
+                # path_nodes = astar_path(UG, start, goal)
+                path_nodes = astar_no_uturn(UG, start, goal, forbid_backtrack=True, max_turn_deg=120.0)
+
                 used = "undirected(A*)"
                 graph_used = UG
 
