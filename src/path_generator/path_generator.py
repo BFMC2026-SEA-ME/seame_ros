@@ -15,8 +15,6 @@ import numpy as np
 # =========================
 MAP_IMAGE = "../map/lab/lab_track.png"
 GRAPHML = "../map/lab/lab_track_v1.graphml"
-# MAP_IMAGE = "src/map/bfmc/track.png"
-# GRAPHML = "src/map/bfmc/track.graphml"
 
 # =========================
 # Calibration
@@ -35,7 +33,7 @@ RES_X = DX_M / abs(PX_B - PX_A)  # m/px
 # =========================
 # Settings
 # =========================
-START_NODE_ID = "14"
+START_NODE_ID = "1"
 DRAW_ALL_NODES = True
 NODE_DOT_SIZE = 8
 
