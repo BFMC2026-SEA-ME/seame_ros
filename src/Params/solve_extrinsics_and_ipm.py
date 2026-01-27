@@ -2,6 +2,7 @@ import sys, math, yaml
 import numpy as np
 import cv2
 
+
 # ---------- 사용자 설정 ----------
 # 단일 체커보드 프레임으로 외부 파라미터와 IPM을 추정하는 스크립트
 IMAGE_PATH = "frame0000.jpg"      # 바닥 체스보드가 보이는 한 장
