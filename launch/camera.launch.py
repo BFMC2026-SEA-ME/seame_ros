@@ -52,7 +52,7 @@ def generate_launch_description():
                 # ---- 적외선 스트림 설정 ----
                 # 해상도와 프레임을 조절하여 처리량/화질을 균형 맞추세요.
                 'infra_fps': 30, # 30hz
-                'infra_width': 640,
+                'infra_width': 848,
                 'infra_height': 480,
 
                 # ---- IMU 설정 ----
