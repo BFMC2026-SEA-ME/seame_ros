@@ -63,8 +63,8 @@ def generate_launch_description():
 
                 # ---- 동기화 옵션 ----
                 # 외부 동기화가 필요하면 True로 변경하세요. (OpenVINS 등과 함께 쓸 때)
-                'enable_sync': True,   # OpenVINS는 자체 타임싱크/보정이 있음
-                'align_depth.enable': True,
+                'enable_sync': False, 
+                'align_depth.enable': False, 
                 
 
                 # ---- 부하 감소 옵션 ----
