@@ -25,15 +25,15 @@ def generate_launch_description():
     # `serial_no`: 특정 카메라를 지정할 때 사용합니다. 비워두면 모든 연결 장치 대상입니다.
 
     return LaunchDescription([
-        DeclareLaunchArgument('camera_name', default_value='d455'),
+        DeclareLaunchArgument('camera_name', default_value='d455f'),
         DeclareLaunchArgument('serial_no', default_value=''),
 
         Node(
             package='realsense2_camera',
             executable='realsense2_camera_node',
-            name='realsense2_camera',
+            name='d455f',
             namespace=camera_name,  # => /d455/...
-            # 네임스페이스로 감싸서 여러 카메라를 구분합니다. 예: /d455/camera_info
+            # 네임스페이스로 감싸서 여러 카메라를 구분합니다. 
             output='screen',
             parameters=[{
                 # ---- 장치 관련 ----
@@ -42,8 +42,8 @@ def generate_launch_description():
 
                 # ---- 필요한 스트림만 활성화 ----
                 # 리소스 절약을 위해 사용하지 않는 스트림은 False로 설정하세요.
-                'enable_color': False,
-                'enable_depth': False,
+                'enable_color': True,
+                'enable_depth': True,
                 'enable_infra1': True,
                 'enable_infra2': True,
                 'enable_gyro': True,
@@ -52,14 +52,14 @@ def generate_launch_description():
                 # ---- 적외선 스트림 설정 ----
                 # 해상도와 프레임을 조절하여 처리량/화질을 균형 맞추세요.
                 'infra_fps': 30,
-                'infra_width': 848,
+                'infra_width': 640,
                 'infra_height': 480,
 
                 # ---- IMU 설정 ----
                 # IMU 샘플링 주파수를 필요에 맞게 조정하세요.
                 'gyro_fps': 400,
                 'accel_fps': 250,
-                'unite_imu_method': 'linear_interpolation',
+                'unite_imu_method': 2,  # 0: none, 1: linear interpolation, 2: most recent
 
                 # ---- 동기화 옵션 ----
                 # 외부 동기화가 필요하면 True로 변경하세요. (OpenVINS 등과 함께 쓸 때)
