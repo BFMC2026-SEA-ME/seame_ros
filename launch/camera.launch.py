@@ -51,7 +51,7 @@ def generate_launch_description():
 
                 # ---- 적외선 스트림 설정 ----
                 # 해상도와 프레임을 조절하여 처리량/화질을 균형 맞추세요.
-                'infra_fps': 30,
+                'infra_fps': 30, # 30hz
                 'infra_width': 640,
                 'infra_height': 480,
 
@@ -63,8 +63,8 @@ def generate_launch_description():
 
                 # ---- 동기화 옵션 ----
                 # 외부 동기화가 필요하면 True로 변경하세요. (OpenVINS 등과 함께 쓸 때)
-                'enable_sync': False,   # OpenVINS는 자체 타임싱크/보정이 있음
-                'align_depth': False,
+                'enable_sync': True,   # OpenVINS는 자체 타임싱크/보정이 있음
+                'align_depth': True,
 
                 # ---- 부하 감소 옵션 ----
                 # 포인트클라우드가 필요 없으면 비활성화하여 CPU/GPU 부하 감소
