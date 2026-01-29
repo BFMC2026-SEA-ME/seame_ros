@@ -49,6 +49,12 @@ def generate_launch_description():
                 'enable_gyro': True,
                 'enable_accel': True,
 
+                # ---- RGB 카메라 스트림 설정 ----
+                # RGB 카메라의 해상도와 프레임을 설정합니다.
+                'color_fps': 30,        # 30hz
+                'color_width': 848,
+                'color_height': 480,
+
                 # ---- 적외선 스트림 설정 ----
                 # 해상도와 프레임을 조절하여 처리량/화질을 균형 맞추세요.
                 'infra_fps': 30, # 30hz
