@@ -64,7 +64,7 @@ def generate_launch_description():
                 # ---- IMU 설정 ----
                 # IMU 샘플링 주파수를 필요에 맞게 조정하세요.
                 'gyro_fps': 400,
-                'accel_fps': 250,
+                'accel_fps': 100, # 250은 unsupported
                 'unite_imu_method': 2,  # 0: none, 1: linear interpolation, 2: most recent
 
                 # ---- 동기화 옵션 ----
