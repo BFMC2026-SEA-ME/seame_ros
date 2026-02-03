@@ -51,9 +51,7 @@ def generate_launch_description():
 
                 # ---- RGB 카메라 스트림 설정 ----
                 # RGB 카메라의 해상도와 프레임을 설정합니다.
-                'color_fps': 30,        # 30hz
-                'color_width': 640,
-                'color_height': 480,
+                'rgb_camera.color_profile': '640x480x30', # 640x480 @ 30hz
 
                 # ---- 적외선 스트림 설정 ----
                 # 해상도와 프레임을 조절하여 처리량/화질을 균형 맞추세요.
