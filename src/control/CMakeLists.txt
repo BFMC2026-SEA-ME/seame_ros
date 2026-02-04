@@ -27,6 +27,12 @@ add_executable(pid_control
   src/Pid_control.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../global/global.cpp
 )
+
+add_executable(global_control_node
+  src/global_control_node.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../global/global.cpp
+)
+
 target_include_directories(control_node  PRIVATE include
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${OpenCV_INCLUDE_DIRS}
@@ -37,6 +43,10 @@ target_include_directories(pid_control  PRIVATE include
     ${OpenCV_INCLUDE_DIRS}
     ${EIGEN3_INCLUDE_DIRS} )
 
+target_include_directories(global_control_node  PRIVATE include
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${OpenCV_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIRS} )
 
 ament_target_dependencies(control_node
   rclcpp
