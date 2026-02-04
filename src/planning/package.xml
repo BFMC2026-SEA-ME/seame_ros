@@ -20,6 +20,8 @@
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>perception</exec_depend>
   <depend>yaml-cpp</depend>
+  <depend>tinyxml2</depend>
+
 
 
   <export>
