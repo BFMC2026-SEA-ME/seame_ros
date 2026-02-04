@@ -57,6 +57,17 @@ ament_target_dependencies(pid_control
   OpenCV
 )
 
+ament_target_dependencies(global_control_node
+  rclcpp
+  geometry_msgs
+  std_msgs
+  visualization_msgs
+  yaml-cpp
+  nav_msgs
+  OpenCV
+)
+
+
 target_link_libraries(control_node
   Eigen3::Eigen              
   ${OpenCV_LIBRARIES}
