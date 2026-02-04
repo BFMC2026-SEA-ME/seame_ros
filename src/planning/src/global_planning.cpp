@@ -7,6 +7,37 @@
 #include <limits>
 #include <algorithm>
 
+static std::string local_name(const char* name)
+{
+  if (!name) return {};
+  std::string s(name);
+  auto pos = s.find_last_of(':');
+  if (pos != std::string::npos) return s.substr(pos + 1);
+  return s;
+}
+
+static tinyxml2::XMLElement* first_child_by_local(tinyxml2::XMLElement* parent, const std::string& want)
+{
+  if (!parent) return nullptr;
+  for (auto* e = parent->FirstChildElement(); e; e = e->NextSiblingElement())
+  {
+    if (local_name(e->Name()) == want) return e;
+  }
+  return nullptr;
+}
+
+static std::vector<tinyxml2::XMLElement*> children_by_local(tinyxml2::XMLElement* parent, const std::string& want)
+{
+  std::vector<tinyxml2::XMLElement*> out;
+  if (!parent) return out;
+  for (auto* e = parent->FirstChildElement(); e; e = e->NextSiblingElement())
+  {
+    if (local_name(e->Name()) == want) out.push_back(e);
+  }
+  return out;
+}
+
+
 namespace control
 {
 
@@ -20,6 +51,9 @@ static constexpr double PUBLISH_RATE_HZ  = 2.0;
 static constexpr bool   LATCHED_LIKE     = true;
 static const char* TOPIC_NAME  = "/global_path";
 // ============================================================
+
+
+
 
 GlobalPlanningNode::GlobalPlanningNode()
 : rclcpp::Node("global_planning")
@@ -71,67 +105,57 @@ double GlobalPlanningNode::dist(double ax, double ay, double bx, double by)
   const double dy = ay - by;
   return std::hypot(dx, dy);
 }
-
 bool GlobalPlanningNode::load_graphml(const std::string & path)
 {
   using namespace tinyxml2;
 
   XMLDocument doc;
-  if (doc.LoadFile(path.c_str()) != XML_SUCCESS) {
+  auto ret = doc.LoadFile(path.c_str());
+  if (ret != XML_SUCCESS) {
+    RCLCPP_ERROR(get_logger(), "tinyxml2 LoadFile failed: %d", (int)ret);
     return false;
   }
 
-  // key_id -> attr.name (ex: d0->x, d1->y, ...)
+  XMLElement* root = doc.RootElement();
+  if (!root) {
+    RCLCPP_ERROR(get_logger(), "No RootElement()");
+    return false;
+  }
+
+  // key_id -> attr.name (d0->x, d1->y, etc)
   std::unordered_map<std::string, std::string> key_attr;
 
-  XMLElement* root = doc.RootElement(); // graphml
-  if (!root) return false;
-
-  // Parse <key ...>
-  for (XMLElement* key = root->FirstChildElement("key"); key; key = key->NextSiblingElement("key")) {
+  for (auto* key : children_by_local(root, "key")) {
     const char* id = key->Attribute("id");
     const char* attr_name = key->Attribute("attr.name");
     if (id && attr_name) key_attr[id] = attr_name;
   }
 
-  // Find <graph>
-  XMLElement* graph = root->FirstChildElement("graph");
+  // graph element
+  XMLElement* graph = first_child_by_local(root, "graph");
   if (!graph) {
-    // some files have namespaces; try to find any element named "graph"
-    for (XMLElement* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
-      if (std::string(e->Name()) == "graph") { graph = e; break; }
-    }
+    RCLCPP_ERROR(get_logger(), "Cannot find <graph> (namespace/prefix issue?)");
+    return false;
   }
-  if (!graph) return false;
 
-  // -------- Parse nodes --------
-  for (XMLElement* node = graph->FirstChildElement("node"); node; node = node->NextSiblingElement("node")) {
+  // nodes
+  for (auto* node : children_by_local(graph, "node")) {
     const char* nid = node->Attribute("id");
     if (!nid) continue;
 
     double x = std::numeric_limits<double>::quiet_NaN();
     double y = std::numeric_limits<double>::quiet_NaN();
 
-    for (XMLElement* data = node->FirstChildElement("data"); data; data = data->NextSiblingElement("data")) {
+    for (auto* data : children_by_local(node, "data")) {
       const char* key = data->Attribute("key");
       const char* txt = data->GetText();
       if (!key || !txt) continue;
 
       std::string k = key;
-      std::string name = (key_attr.count(k) ? key_attr[k] : k); // if no mapping, use key itself
+      std::string name = (key_attr.count(k) ? key_attr[k] : k);
 
       if (name == "x") x = std::stod(txt);
       if (name == "y") y = std::stod(txt);
-    }
-
-    if (!std::isfinite(x) || !std::isfinite(y)) {
-      // Some graphml store x/y as attributes directly (rare)
-      const char* ax = node->Attribute("x");
-      const char* ay = node->Attribute("y");
-      if (ax && ay) {
-        x = std::stod(ax);
-        y = std::stod(ay);
-      }
     }
 
     if (!std::isfinite(x) || !std::isfinite(y)) {
@@ -140,18 +164,18 @@ bool GlobalPlanningNode::load_graphml(const std::string & path)
     }
 
     nodes_[nid] = NodeXY{x, y};
-    adj_[nid]; // ensure key exists
+    adj_[nid]; // ensure
   }
 
-  // -------- Parse edges --------
-  for (XMLElement* edge = graph->FirstChildElement("edge"); edge; edge = edge->NextSiblingElement("edge")) {
+  // edges
+  for (auto* edge : children_by_local(graph, "edge")) {
     const char* src = edge->Attribute("source");
     const char* dst = edge->Attribute("target");
     if (!src || !dst) continue;
 
     double length = std::numeric_limits<double>::quiet_NaN();
 
-    for (XMLElement* data = edge->FirstChildElement("data"); data; data = data->NextSiblingElement("data")) {
+    for (auto* data : children_by_local(edge, "data")) {
       const char* key = data->Attribute("key");
       const char* txt = data->GetText();
       if (!key || !txt) continue;
@@ -159,12 +183,9 @@ bool GlobalPlanningNode::load_graphml(const std::string & path)
       std::string k = key;
       std::string name = (key_attr.count(k) ? key_attr[k] : k);
 
-      if (name == "length") {
-        length = std::stod(txt);
-      }
+      if (name == "length") length = std::stod(txt);
     }
 
-    // if no length -> compute
     if (!std::isfinite(length)) {
       if (nodes_.count(src) && nodes_.count(dst)) {
         length = dist(nodes_.at(src).x, nodes_.at(src).y, nodes_.at(dst).x, nodes_.at(dst).y);
@@ -176,8 +197,10 @@ bool GlobalPlanningNode::load_graphml(const std::string & path)
     adj_[src].push_back(Edge{dst, length});
   }
 
+  RCLCPP_INFO(get_logger(), "GraphML parsed: nodes=%zu, adj(keys)=%zu", nodes_.size(), adj_.size());
   return !nodes_.empty();
 }
+
 
 std::vector<std::string> GlobalPlanningNode::astar_path(const std::string & start, const std::string & goal) const
 {
