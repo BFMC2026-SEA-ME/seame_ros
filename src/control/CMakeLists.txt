@@ -69,9 +69,16 @@ target_link_libraries(pid_control
   yaml-cpp
 )
 
+target_link_libraries(global_control_node
+  Eigen3::Eigen              
+  ${OpenCV_LIBRARIES}
+  yaml-cpp
+)
+
 install(TARGETS 
   control_node 
   pid_control
+  global_control_node
   DESTINATION lib/${PROJECT_NAME})
 
 ament_package()
