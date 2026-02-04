@@ -1,4 +1,4 @@
-#include "control/global_planning.hpp"
+#include "planning/global_planning.hpp"
 
 #include <tinyxml2.h>
 
