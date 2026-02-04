@@ -3,82 +3,106 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 
 #include <tf2/LinearMath/Quaternion.h>
-#include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Transform.h>
 
 class OdomImuToBasePoseNode : public rclcpp::Node {
 public:
-  OdomImuToBasePoseNode() : Node("odomimu_to_base_pose_node") {
-    // ===== Topics (코드 기본값) =====
+  OdomImuToBasePoseNode()
+  : Node("odomimu_to_base_pose_node")
+  {
+    // =========================
+    // Topics (코드 기본값)
+    // =========================
     odom_in_topic_  = "/ov_msckf/odomimu";
     pose_out_topic_ = "/odom_base";
 
-    // ===== Fixed extrinsic: imu -> base_link (코드 기본값) =====
-    // TODO: 너 차량에 맞게 여기 기본값을 바꾸면 "CLI 없이"도 그대로 동작함.
-    // - xyz: IMU 프레임에서 본 base_link 위치 [m]
-    // - rpy: IMU 프레임에서 본 base_link 자세 [rad]
-    //
-    // 아래는 예시(0). 실측/TF로 계산한 값으로 교체 권장.
-    imu_to_base_xyz_ = {0.0, 0.0, 0.0};
-    imu_to_base_rpy_ = {0.0, 0.0, 0.0};
+    // =========================
+    // Fixed extrinsics (CODE CONSTANTS)
+    // =========================
+    // 1) base_link -> camera_link (URDF 확정값)
+    // <origin xyz="0.07 0.0 0.2742" rpy="0 0.421149 0"/>
+    const double base_to_cam_x = 0.07;
+    const double base_to_cam_y = 0.0;
+    const double base_to_cam_z = 0.2742;
+    const double base_to_cam_roll  = 0.0;
+    const double base_to_cam_pitch = 0.421149; // rad
+    const double base_to_cam_yaw   = 0.0;
 
-    // (선택) 파라미터로도 덮어쓸 수 있게 해둠. CLI 지양해도 “나중에 필요하면” 활용 가능.
-    this->declare_parameter<std::string>("odom_in_topic", odom_in_topic_);
-    this->declare_parameter<std::string>("pose_out_topic", pose_out_topic_);
-    this->declare_parameter<std::vector<double>>("imu_to_base_xyz", imu_to_base_xyz_);
-    this->declare_parameter<std::vector<double>>("imu_to_base_rpy", imu_to_base_rpy_);
+    T_base_cam_ = make_tf(base_to_cam_x, base_to_cam_y, base_to_cam_z,
+                          base_to_cam_roll, base_to_cam_pitch, base_to_cam_yaw);
 
-    odom_in_topic_  = this->get_parameter("odom_in_topic").as_string();
-    pose_out_topic_ = this->get_parameter("pose_out_topic").as_string();
-    imu_to_base_xyz_ = this->get_parameter("imu_to_base_xyz").as_double_array();
-    imu_to_base_rpy_ = this->get_parameter("imu_to_base_rpy").as_double_array();
+    // 2) camera_link -> camera_imu_optical_frame (RealSense에서 측정된 TF)
+    // from tf2_echo camera_link camera_imu_optical_frame:
+    //  t = [-0.016, -0.030, 0.007]
+    //  rpy = [-1.571, 0.0, -1.571]
+    const double cam_to_imu_x = -0.016;
+    const double cam_to_imu_y = -0.030;
+    const double cam_to_imu_z =  0.007;
 
-    if (imu_to_base_xyz_.size() != 3 || imu_to_base_rpy_.size() != 3) {
-      throw std::runtime_error("imu_to_base_xyz and imu_to_base_rpy must be size 3.");
-    }
+    const double cam_to_imu_roll  = -1.571;
+    const double cam_to_imu_pitch =  0.0;
+    const double cam_to_imu_yaw   = -1.571;
 
-    build_imu_to_base_tf();
 
-    // QoS: odom은 보통 reliable이므로 기본 QoS(10)로 충분
+    T_cam_imu_opt_ = make_tf(cam_to_imu_x, cam_to_imu_y, cam_to_imu_z,
+                             cam_to_imu_roll, cam_to_imu_pitch, cam_to_imu_yaw);
+
+    // =========================
+    // Compute imu -> base once
+    // =========================
+    // base -> imu = base->cam * cam->imu
+    tf2::Transform T_base_imu = T_base_cam_ * T_cam_imu_opt_;
+    // imu -> base
+    T_imu_base_ = T_base_imu.inverse();
+
+    // =========================
+    // ROS I/O
+    // =========================
     sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
       odom_in_topic_, rclcpp::QoS(50),
       std::bind(&OdomImuToBasePoseNode::odom_cb, this, std::placeholders::_1)
     );
 
-    pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(pose_out_topic_, rclcpp::QoS(50));
+    pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+      pose_out_topic_, rclcpp::QoS(50)
+    );
+
+    // Debug print extrinsic
+    print_tf("T_base_cam", T_base_cam_);
+    print_tf("T_cam_imu_opt", T_cam_imu_opt_);
+    print_tf("T_imu_base (computed)", T_imu_base_);
 
     RCLCPP_INFO(this->get_logger(),
-      "Subscribing: %s | Publishing PoseStamped: %s",
+      "Subscribing: %s (global->imu) | Publishing: %s (global->base_link) PoseStamped",
       odom_in_topic_.c_str(), pose_out_topic_.c_str()
     );
   }
 
 private:
-  void build_imu_to_base_tf() {
-    const double roll  = imu_to_base_rpy_[0];
-    const double pitch = imu_to_base_rpy_[1];
-    const double yaw   = imu_to_base_rpy_[2];
-
+  static tf2::Transform make_tf(double x, double y, double z,
+                                double roll, double pitch, double yaw)
+  {
     tf2::Quaternion q;
     q.setRPY(roll, pitch, yaw);
     q.normalize();
 
-    tf2::Vector3 t(imu_to_base_xyz_[0], imu_to_base_xyz_[1], imu_to_base_xyz_[2]);
-
-    T_imu_base_.setOrigin(t);
-    T_imu_base_.setRotation(q);
-  }
-
-  static tf2::Transform pose_to_tf(const geometry_msgs::msg::Pose &p) {
-    tf2::Quaternion q(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w);
-    tf2::Vector3 t(p.position.x, p.position.y, p.position.z);
     tf2::Transform T;
-    T.setOrigin(t);
+    T.setOrigin(tf2::Vector3(x, y, z));
     T.setRotation(q);
     return T;
   }
 
-  static geometry_msgs::msg::Pose tf_to_pose(const tf2::Transform &T) {
+  static tf2::Transform pose_to_tf(const geometry_msgs::msg::Pose &p)
+  {
+    tf2::Quaternion q(p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w);
+    tf2::Transform T;
+    T.setOrigin(tf2::Vector3(p.position.x, p.position.y, p.position.z));
+    T.setRotation(q);
+    return T;
+  }
+
+  static geometry_msgs::msg::Pose tf_to_pose(const tf2::Transform &T)
+  {
     geometry_msgs::msg::Pose p;
     p.position.x = T.getOrigin().x();
     p.position.y = T.getOrigin().y();
@@ -92,16 +116,30 @@ private:
     return p;
   }
 
-  void odom_cb(const nav_msgs::msg::Odometry::SharedPtr msg) {
-    // msg: global -> imu (pose of imu in global)
+  void print_tf(const std::string &name, const tf2::Transform &T)
+  {
+    const auto t = T.getOrigin();
+    const auto q = T.getRotation();
+    double r, p, y;
+    tf2::Matrix3x3(q).getRPY(r, p, y);
+
+    RCLCPP_INFO(this->get_logger(),
+      "%s: t=[%.4f %.4f %.4f], rpy=[%.4f %.4f %.4f]",
+      name.c_str(), t.x(), t.y(), t.z(), r, p, y
+    );
+  }
+
+  void odom_cb(const nav_msgs::msg::Odometry::SharedPtr msg)
+  {
+    // msg pose: global -> imu (VIO가 정의한 imu 프레임)
     const tf2::Transform T_global_imu = pose_to_tf(msg->pose.pose);
 
-    // global -> base = (global->imu) * (imu->base)
+    // global -> base = global->imu * imu->base
     const tf2::Transform T_global_base = T_global_imu * T_imu_base_;
 
     geometry_msgs::msg::PoseStamped out;
-    out.header = msg->header;     // stamp + frame_id 그대로 사용 (frame_id: global)
-    out.pose = tf_to_pose(T_global_base);
+    out.header = msg->header;           // frame_id는 그대로 "global"
+    out.pose   = tf_to_pose(T_global_base);
 
     pub_->publish(out);
   }
@@ -110,16 +148,16 @@ private:
   std::string odom_in_topic_;
   std::string pose_out_topic_;
 
-  std::vector<double> imu_to_base_xyz_;
-  std::vector<double> imu_to_base_rpy_;
-
+  tf2::Transform T_base_cam_;
+  tf2::Transform T_cam_imu_opt_;
   tf2::Transform T_imu_base_;
 
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pub_;
 };
 
-int main(int argc, char **argv) {
+int main(int argc, char **argv)
+{
   rclcpp::init(argc, argv);
   rclcpp::spin(std::make_shared<OdomImuToBasePoseNode>());
   rclcpp::shutdown();
