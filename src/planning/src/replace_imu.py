@@ -4,6 +4,15 @@ from rclpy.node import Node
 from sensor_msgs.msg import Imu
 from tf2_ros import Buffer, TransformListener
 import numpy as np
+from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
+
+qos_imu = QoSProfile(
+    reliability=ReliabilityPolicy.BEST_EFFORT,
+    history=HistoryPolicy.KEEP_LAST,
+    depth=50
+)
+
+
 
 def quat_to_R(x, y, z, w):
     xx, yy, zz = x*x, y*y, z*z
@@ -28,7 +37,8 @@ class ImuToBaseLink(Node):
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
-        self.sub = self.create_subscription(Imu, self.in_topic, self.cb, 100)
+        self.sub = self.create_subscription(Imu, self.in_topic, self.cb, qos_imu)
+
         self.pub = self.create_publisher(Imu, self.out_topic, 100)
 
         self.get_logger().info(f"Republishing {self.in_topic} -> {self.out_topic} as {self.target_frame}")
