@@ -4,6 +4,7 @@
 
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/LinearMath/Transform.h>
+#include <tf2/LinearMath/Matrix3x3.h>
 
 class OdomImuToBasePoseNode : public rclcpp::Node {
 public:
@@ -15,6 +16,16 @@ public:
     // =========================
     odom_in_topic_  = "/ov_msckf/odomimu";
     pose_out_topic_ = "/odom_base";
+
+    // =========================
+    // 시작점 고정 map 정렬(초기 1회)
+    // =========================
+    map_alignment_ready_ = false;
+
+    // graphml start node (id=1) in map frame
+    start_map_x_ = 0.4273;
+    start_map_y_ = 0.5203;
+    start_map_z_ = 0.0;
 
     // =========================
     // Fixed extrinsics (CODE CONSTANTS)
@@ -43,7 +54,6 @@ public:
     const double cam_to_imu_pitch =  0.0;
     const double cam_to_imu_yaw   = -1.571;
 
-
     T_cam_imu_opt_ = make_tf(cam_to_imu_x, cam_to_imu_y, cam_to_imu_z,
                              cam_to_imu_roll, cam_to_imu_pitch, cam_to_imu_yaw);
 
@@ -51,7 +61,7 @@ public:
     // Compute imu -> base once
     // =========================
     // base -> imu = base->cam * cam->imu
-    tf2::Transform T_base_imu = T_base_cam_ * T_cam_imu_opt_;
+    const tf2::Transform T_base_imu = T_base_cam_ * T_cam_imu_opt_;
     // imu -> base
     T_imu_base_ = T_base_imu.inverse();
 
@@ -73,8 +83,13 @@ public:
     print_tf("T_imu_base (computed)", T_imu_base_);
 
     RCLCPP_INFO(this->get_logger(),
-      "Subscribing: %s (global->imu) | Publishing: %s (global->base_link) PoseStamped",
+      "Subscribing: %s (global->imu) | Publishing: %s (map->base_link) PoseStamped",
       odom_in_topic_.c_str(), pose_out_topic_.c_str()
+    );
+
+    RCLCPP_INFO(this->get_logger(),
+      "Start node(map frame): (%.4f, %.4f, %.4f)",
+      start_map_x_, start_map_y_, start_map_z_
     );
   }
 
@@ -129,6 +144,26 @@ private:
     );
   }
 
+  void setup_map_alignment_once(const tf2::Transform &T_global_base0)
+  {
+    // 원하는 map->base0 : 위치는 시작노드, 회전은 첫 VIO 회전 유지
+    tf2::Transform T_map_base0;
+    T_map_base0.setOrigin(tf2::Vector3(start_map_x_, start_map_y_, start_map_z_));
+    T_map_base0.setRotation(T_global_base0.getRotation());
+
+    // map->global = map->base0 * inv(global->base0)
+    T_map_global_ = T_map_base0 * T_global_base0.inverse();
+    map_alignment_ready_ = true;
+
+    print_tf("T_global_base0", T_global_base0);
+    print_tf("T_map_base0 (desired)", T_map_base0);
+    print_tf("T_map_global (computed)", T_map_global_);
+
+    RCLCPP_INFO(this->get_logger(),
+      "Map alignment fixed. /odom_base is now published in frame 'map'."
+    );
+  }
+
   void odom_cb(const nav_msgs::msg::Odometry::SharedPtr msg)
   {
     // msg pose: global -> imu (VIO가 정의한 imu 프레임)
@@ -137,9 +172,18 @@ private:
     // global -> base = global->imu * imu->base
     const tf2::Transform T_global_base = T_global_imu * T_imu_base_;
 
+    // 첫 메시지에서만 map 정렬 변환 계산
+    if (!map_alignment_ready_) {
+      setup_map_alignment_once(T_global_base);
+    }
+
+    // map -> base = map->global * global->base
+    const tf2::Transform T_map_base = T_map_global_ * T_global_base;
+
     geometry_msgs::msg::PoseStamped out;
-    out.header = msg->header;           // frame_id는 그대로 "global"
-    out.pose   = tf_to_pose(T_global_base);
+    out.header = msg->header;
+    out.header.frame_id = "map";     // ★ 출력 프레임은 map
+    out.pose = tf_to_pose(T_map_base);
 
     pub_->publish(out);
   }
@@ -148,6 +192,14 @@ private:
   std::string odom_in_topic_;
   std::string pose_out_topic_;
 
+  // ===== map alignment =====
+  bool map_alignment_ready_;
+  tf2::Transform T_map_global_;
+  double start_map_x_;
+  double start_map_y_;
+  double start_map_z_;
+
+  // ===== extrinsics =====
   tf2::Transform T_base_cam_;
   tf2::Transform T_cam_imu_opt_;
   tf2::Transform T_imu_base_;
