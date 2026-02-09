@@ -3,6 +3,7 @@ import math
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 
 
@@ -28,7 +29,8 @@ class ImuYawPrinter(Node):
 
         self._last_print_time = self.get_clock().now()
 
-        self.sub = self.create_subscription(Imu, self.topic, self.cb, 10)
+        # Use sensor data QoS (Best Effort) to match typical IMU publishers
+        self.sub = self.create_subscription(Imu, self.topic, self.cb, qos_profile_sensor_data)
 
         self.get_logger().info(
             f"Subscribing to {self.topic} and printing yaw "
