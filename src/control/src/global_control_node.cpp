@@ -29,7 +29,7 @@ GlobalControlNode::GlobalControlNode()
     pose_topic_, pose_qos,
     std::bind(&GlobalControlNode::on_pose, this, std::placeholders::_1));
 
-  cmd_pub_ = create_publisher<geometry_msgs::msg::Twist>(cmd_topic_, cmd_qos);
+  cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
 
   target_marker_pub_ =
     create_publisher<visualization_msgs::msg::Marker>("/control/global_lookahead_target", 1);
@@ -39,7 +39,7 @@ GlobalControlNode::GlobalControlNode()
     std::bind(&GlobalControlNode::on_timer, this));
 
   RCLCPP_INFO(get_logger(),
-    "GlobalControl node ready | path=%s pose=%s cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
+    "GlobalControl node ready | path=%s pose=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
     path_topic_.c_str(), pose_topic_.c_str(), cmd_topic_.c_str(),
     lookahead_distance_, car_L, base_speed_);
 }
@@ -203,9 +203,10 @@ void GlobalControlNode::on_timer()
   // 속도는 일단 고정(원하면 curvature 기반 감속 추가 가능)
   double v = std::clamp(base_speed_, min_speed_, max_speed_);
 
-  geometry_msgs::msg::Twist cmd;
-  cmd.linear.x = v;
-  cmd.angular.z = steer_cmd;
+  ackermann_msgs::msg::AckermannDriveStamped cmd;
+  cmd.header.stamp = this->now();
+  cmd.drive.speed = v;
+  cmd.drive.steering_angle = steer_cmd;
   cmd_pub_->publish(cmd);
 
   steer_debug_ = get_parameter("steer_debug").as_bool();
@@ -239,7 +240,9 @@ void GlobalControlNode::LoadParam()
       min_speed_          = node["min_speed"].as<double>();
     if (node["max_speed"])
       max_speed_          = node["max_speed"].as<double>();
-    if (node["max_angular_z"])
+    if (node["max_steering_angle"])
+      max_angular_z_      = node["max_steering_angle"].as<double>();
+    else if (node["max_angular_z"])
       max_angular_z_      = node["max_angular_z"].as<double>();
 
     if (node["g_steergain"])

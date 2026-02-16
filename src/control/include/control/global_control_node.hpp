@@ -4,7 +4,7 @@
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
-#include <geometry_msgs/msg/twist.hpp>
+#include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
 #include <yaml-cpp/yaml.h>
@@ -53,7 +53,7 @@ private:
   // --- topics ---
   std::string path_topic_ = "/global_path";
   std::string pose_topic_ = "/odom_base";
-  std::string cmd_topic_  = "/cmd_vel";
+  std::string cmd_topic_  = "/ackermann_cmd";
 
   // --- pure pursuit params ---
   double lookahead_distance_ = 0.6;
@@ -65,7 +65,7 @@ private:
   double min_speed_          = 0.2;
   double max_speed_          = 1.2;
 
-  double max_angular_z_      = 1.0;
+  double max_angular_z_      = 1.0; // now used as max steering angle (rad)
   double g_steergain         = 1.0;
 
   double control_rate_hz_    = 30.0;
@@ -80,7 +80,7 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
 
-  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
+  rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;
 
   rclcpp::TimerBase::SharedPtr timer_;

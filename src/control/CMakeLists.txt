@@ -8,6 +8,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(ackermann_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(yaml-cpp REQUIRED)
@@ -70,6 +71,7 @@ ament_target_dependencies(pid_control
 ament_target_dependencies(global_control_node
   rclcpp
   geometry_msgs
+  ackermann_msgs
   std_msgs
   visualization_msgs
   yaml-cpp
