@@ -12,7 +12,7 @@ from tf_transformations import euler_from_quaternion
 class ImuYawPrinter(Node):
     def __init__(self):
         super().__init__('imu_yaw_printer')
-        self.declare_parameter('topic', '/imu/data')
+        self.declare_parameter('topic', '/Imu')
 
         topic = self.get_parameter('topic').get_parameter_value().string_value
         self.sub = self.create_subscription(Imu, topic, self.cb, 10)
