@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import ast
 import math
 from typing import Optional
 
@@ -11,15 +10,13 @@ from rclpy.qos import qos_profile_sensor_data
 
 from geometry_msgs.msg import Vector3Stamped, TransformStamped
 from nav_msgs.msg import Odometry
-from std_msgs.msg import String
+from sensor_msgs.msg import Imu
 from tf2_ros import TransformBroadcaster
 
 
+# ---------------- Math helpers ----------------
 def quaternion_from_euler(roll: float, pitch: float, yaw: float):
-    """
-    roll, pitch, yaw [rad] -> (qx, qy, qz, qw)
-    (tf_transformations 없이 사용)
-    """
+    """roll,pitch,yaw[rad] -> (qx,qy,qz,qw)"""
     cy = math.cos(yaw * 0.5)
     sy = math.sin(yaw * 0.5)
     cp = math.cos(pitch * 0.5)
@@ -35,7 +32,6 @@ def quaternion_from_euler(roll: float, pitch: float, yaw: float):
 
 
 def wrap_to_pi(a: float) -> float:
-    """angle normalize to [-pi, pi]"""
     while a > math.pi:
         a -= 2.0 * math.pi
     while a < -math.pi:
@@ -44,25 +40,44 @@ def wrap_to_pi(a: float) -> float:
 
 
 def shortest_angular_distance(a: float, b: float) -> float:
-    """return delta = (b-a) wrapped to [-pi, pi]"""
     return wrap_to_pi(b - a)
 
 
-class WheelVImuYawOdom(Node):
+def yaw_from_quat(qx: float, qy: float, qz: float, qw: float) -> float:
+    """
+    Quaternion -> yaw (Z axis), REP-103 (x forward, y left, z up) convention.
+    yaw = atan2(2(wz + xy), 1 - 2(y^2 + z^2))
+    """
+    siny_cosp = 2.0 * (qw * qz + qx * qy)
+    cosy_cosp = 1.0 - 2.0 * (qy * qy + qz * qz)
+    return math.atan2(siny_cosp, cosy_cosp)
+
+
+def stamp_to_sec(stamp) -> float:
+    return float(stamp.sec) + float(stamp.nanosec) * 1e-9
+
+
+# ---------------- Node ----------------
+class WheelVImuOdom(Node):
     """
     Inputs:
-      /wheel_encoder : geometry_msgs/Vector3Stamped  (v = vector.y)  [m/s]
-      /Imu          : std_msgs/String                (yaw in python-dict-like string) [rad]
+      /wheel_encoder : geometry_msgs/Vector3Stamped (v = vector.y) [m/s]
+      /Imu          : sensor_msgs/Imu (orientation + gyro)          [rad, rad/s]
 
     Outputs:
       /odom : nav_msgs/Odometry
       TF odom -> base_link (optional)
+
+    Notes:
+      - yaw: from Imu.orientation
+      - yaw_rate: prefer Imu.angular_velocity.z (gyro) for real-time responsiveness
+                 fallback to dyaw/dt using Imu header.stamp
     """
 
     def __init__(self):
-        super().__init__("wheel_v_imu_yaw_odom")
+        super().__init__("wheel_v_imu_odom")
 
-        # ---------------- Parameters ----------------
+        # ---- params ----
         self.declare_parameter("wheel_topic", "/wheel_encoder")
         self.declare_parameter("imu_topic", "/Imu")
         self.declare_parameter("odom_topic", "/odom")
@@ -73,33 +88,39 @@ class WheelVImuYawOdom(Node):
         self.declare_parameter("publish_tf", True)
         self.declare_parameter("rate_hz", 50.0)
 
-        # yaw is rad by default
-        self.declare_parameter("yaw_is_deg", False)
-        self.declare_parameter("wrap_yaw", True)
+        # IMU alignment tuning
+        self.declare_parameter("yaw_offset_rad", 0.0)  # add after yaw extraction
+        self.declare_parameter("yaw_invert", False)    # True if yaw increases clockwise
 
-        # optional: scale speed (if you later find unit mismatch)
+        # speed scaling (if needed)
         self.declare_parameter("v_scale", 1.0)
 
-        # ---------------- State ----------------
+        # yaw_rate strategy
+        self.declare_parameter("prefer_gyro_z", True)  # use Imu.angular_velocity.z if available
+        self.declare_parameter("max_wz_abs", 10.0)     # clamp rad/s
+        self.declare_parameter("wrap_yaw", True)
+
+        # ---- state ----
         self.x = 0.0
         self.y = 0.0
 
-        self.v: Optional[float] = None       # m/s
-        self.yaw: Optional[float] = None     # rad (latest)
-        self.yaw_prev: Optional[float] = None
+        self.v: Optional[float] = None
+        self.yaw: Optional[float] = None
+        self.wz_est: float = 0.0
 
-        self.wz_est = 0.0                    # estimated yaw rate rad/s
+        self.last_tick_time = None
 
-        self.last_time = None
+        # for dyaw/dt fallback
+        self.last_imu_stamp_sec: Optional[float] = None
+        self.last_yaw_for_diff: Optional[float] = None
 
-        # ---------------- Pub/Sub ----------------
+        # ---- pub/sub ----
         wheel_topic = self.get_parameter("wheel_topic").value
         imu_topic = self.get_parameter("imu_topic").value
         odom_topic = self.get_parameter("odom_topic").value
 
-        # QoS: sensor_data (BEST_EFFORT)로 호환성 해결
         self.create_subscription(Vector3Stamped, wheel_topic, self.wheel_cb, qos_profile_sensor_data)
-        self.create_subscription(String, imu_topic, self.imu_cb, qos_profile_sensor_data)
+        self.create_subscription(Imu, imu_topic, self.imu_cb, qos_profile_sensor_data)
 
         self.odom_pub = self.create_publisher(Odometry, odom_topic, 10)
 
@@ -109,96 +130,95 @@ class WheelVImuYawOdom(Node):
         rate_hz = float(self.get_parameter("rate_hz").value)
         self.timer = self.create_timer(1.0 / rate_hz, self.tick)
 
-        self.get_logger().info(f"Subscribed: {wheel_topic} (Vector3Stamped, v=vector.y), {imu_topic} (String yaw)")
-        self.get_logger().info(f"Publishing: {odom_topic} (Odometry), TF={self.publish_tf}")
+        self.get_logger().info(f"Subscribed: {wheel_topic} (v=vector.y), {imu_topic} (sensor_msgs/Imu)")
+        self.get_logger().info(f"Publishing: {odom_topic} at {rate_hz:.1f} Hz, TF={self.publish_tf}")
         self.get_logger().info("QoS: qos_profile_sensor_data (BEST_EFFORT)")
 
-    # ---------------- Callbacks ----------------
     def wheel_cb(self, msg: Vector3Stamped):
-        # ✅ 속도는 vector.y (m/s)
         v_scale = float(self.get_parameter("v_scale").value)
         self.v = float(msg.vector.y) * v_scale
 
-    def imu_cb(self, msg: String):
-        yaw = self.parse_yaw_from_python_dict_string(msg.data)
-        if yaw is None:
-            self.get_logger().warn(f"Failed to parse yaw from /Imu: '{msg.data[:120]}'")
+    def imu_cb(self, msg: Imu):
+        # 1) yaw from orientation
+        q = msg.orientation
+        # some drivers publish all-zero quaternion when not available
+        qnorm = abs(q.x) + abs(q.y) + abs(q.z) + abs(q.w)
+        if qnorm < 1e-6:
+            # orientation not valid -> cannot update yaw
             return
 
-        if bool(self.get_parameter("yaw_is_deg").value):
-            yaw = math.radians(yaw)
+        yaw = yaw_from_quat(q.x, q.y, q.z, q.w)
+
+        # apply invert/offset
+        if bool(self.get_parameter("yaw_invert").value):
+            yaw = -yaw
+        yaw += float(self.get_parameter("yaw_offset_rad").value)
 
         if bool(self.get_parameter("wrap_yaw").value):
             yaw = wrap_to_pi(yaw)
 
         self.yaw = yaw
 
-    @staticmethod
-    def parse_yaw_from_python_dict_string(s: str) -> Optional[float]:
-        """
-        Input example:
-          "{''roll'': ''3.250'', ''pitch'': ''1.750'', ''yaw'': ''2.937'', ...}"
-        This is NOT JSON; it's a python-dict-like string with doubled single-quotes.
-        """
-        if not s:
-            return None
+        # 2) yaw_rate (wz)
+        prefer_gyro = bool(self.get_parameter("prefer_gyro_z").value)
+        max_wz = float(self.get_parameter("max_wz_abs").value)
 
-        txt = s.strip().replace("''", "'")  # {''yaw'': ''2.937''} -> {'yaw': '2.937'}
+        if prefer_gyro:
+            wz = float(msg.angular_velocity.z)
+            # If gyro looks like 0.0 always, you can set prefer_gyro_z:=False to use dyaw/dt instead.
+        else:
+            wz = float("nan")
 
-        try:
-            obj = ast.literal_eval(txt)  # safe eval for literals
-        except Exception:
-            return None
+        if not math.isfinite(wz):
+            # fallback: dyaw/dt using IMU stamp
+            stamp_sec = stamp_to_sec(msg.header.stamp)
+            if self.last_imu_stamp_sec is None or self.last_yaw_for_diff is None:
+                self.last_imu_stamp_sec = stamp_sec
+                self.last_yaw_for_diff = yaw
+                return
 
-        if not isinstance(obj, dict):
-            return None
+            dt = stamp_sec - self.last_imu_stamp_sec
+            if dt > 1e-4:
+                dyaw = shortest_angular_distance(self.last_yaw_for_diff, yaw)
+                wz = dyaw / dt
+                self.last_imu_stamp_sec = stamp_sec
+                self.last_yaw_for_diff = yaw
+            else:
+                return
 
-        if "yaw" not in obj:
-            return None
+        # clamp
+        if max_wz > 0.0 and math.isfinite(wz):
+            wz = max(-max_wz, min(max_wz, wz))
+        self.wz_est = 0.0 if not math.isfinite(wz) else wz
 
-        try:
-            return float(obj["yaw"])
-        except Exception:
-            try:
-                return float(str(obj["yaw"]).strip())
-            except Exception:
-                return None
+        # keep fallback buffers in sync even when using gyro
+        stamp_sec = stamp_to_sec(msg.header.stamp)
+        self.last_imu_stamp_sec = stamp_sec
+        self.last_yaw_for_diff = yaw
 
-    # ---------------- Main loop ----------------
     def tick(self):
         now = self.get_clock().now()
 
-        if self.last_time is None:
-            self.last_time = now
-            # yaw_prev 초기화
-            if self.yaw is not None:
-                self.yaw_prev = self.yaw
+        if self.last_tick_time is None:
+            self.last_tick_time = now
             return
 
-        dt = (now - self.last_time).nanoseconds * 1e-9
-        self.last_time = now
+        dt = (now - self.last_tick_time).nanoseconds * 1e-9
+        self.last_tick_time = now
         if dt <= 0.0:
             return
 
         if self.v is None or self.yaw is None:
             return
 
-        # yaw_rate 추정 (yaw만 있으니 차분으로)
-        if self.yaw_prev is None:
-            self.yaw_prev = self.yaw
-            self.wz_est = 0.0
-        else:
-            dyaw = shortest_angular_distance(self.yaw_prev, self.yaw)
-            self.wz_est = dyaw / dt
-            self.yaw_prev = self.yaw
-
-        # 위치 적분
+        # integrate pose with latest yaw
         self.x += self.v * math.cos(self.yaw) * dt
         self.y += self.v * math.sin(self.yaw) * dt
 
-        # Odometry publish
         odom_frame = self.get_parameter("odom_frame").value
         base_frame = self.get_parameter("base_frame").value
+
+        qx, qy, qz, qw = quaternion_from_euler(0.0, 0.0, self.yaw)
 
         odom = Odometry()
         odom.header.stamp = now.to_msg()
@@ -208,21 +228,16 @@ class WheelVImuYawOdom(Node):
         odom.pose.pose.position.x = self.x
         odom.pose.pose.position.y = self.y
         odom.pose.pose.position.z = 0.0
-
-        qx, qy, qz, qw = quaternion_from_euler(0.0, 0.0, self.yaw)
         odom.pose.pose.orientation.x = qx
         odom.pose.pose.orientation.y = qy
         odom.pose.pose.orientation.z = qz
         odom.pose.pose.orientation.w = qw
 
-        # twist
         odom.twist.twist.linear.x = float(self.v)
-        odom.twist.twist.linear.y = 0.0
         odom.twist.twist.angular.z = float(self.wz_est)
 
         self.odom_pub.publish(odom)
 
-        # TF broadcast odom -> base_link
         if self.publish_tf and self.tf_br is not None:
             t = TransformStamped()
             t.header = odom.header
@@ -239,7 +254,7 @@ class WheelVImuYawOdom(Node):
 
 def main():
     rclpy.init()
-    node = WheelVImuYawOdom()
+    node = WheelVImuOdom()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
