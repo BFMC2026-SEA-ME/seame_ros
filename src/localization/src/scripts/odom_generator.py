@@ -5,6 +5,7 @@ import math
 from typing import Optional
 
 import rclpy
+from message_filters import ApproximateTimeSynchronizer, Subscriber, TimeSynchronizer
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 
@@ -62,7 +63,7 @@ class WheelVImuOdom(Node):
     """
     Inputs:
       /wheel_encoder : geometry_msgs/Vector3Stamped (v = vector.y) [m/s]
-      /Imu          : sensor_msgs/Imu (orientation + gyro)          [rad, rad/s]
+      /Imu          : sensor_msgs/Imu (orientation + gyro)         [rad, rad/s]
 
     Outputs:
       /odom : nav_msgs/Odometry
@@ -70,8 +71,9 @@ class WheelVImuOdom(Node):
 
     Notes:
       - yaw: from Imu.orientation
-      - yaw_rate: prefer Imu.angular_velocity.z (gyro) for real-time responsiveness
-                 fallback to dyaw/dt using Imu header.stamp
+      - yaw_rate: prefer Imu.angular_velocity.z (gyro)
+                 fallback to dyaw/dt using synchronized message stamps
+      - integration uses synchronized header.stamp (no timer-based dt)
     """
 
     def __init__(self):
@@ -86,11 +88,16 @@ class WheelVImuOdom(Node):
         self.declare_parameter("base_frame", "base_link")
 
         self.declare_parameter("publish_tf", True)
-        self.declare_parameter("rate_hz", 50.0)
+        self.declare_parameter("rate_hz", 50.0)  # legacy (unused in sync mode)
+        self.declare_parameter("sync_queue_size", 30)
+        self.declare_parameter("sync_slop_sec", 0.02)
+        self.declare_parameter("sync_exact", True)  # True when IMU/휠 share identical stamps
 
         # IMU alignment tuning
         self.declare_parameter("yaw_offset_rad", 0.0)  # add after yaw extraction
-        self.declare_parameter("yaw_invert", False)    # True if yaw increases clockwise
+        # If y is mirrored (x ok, y sign reversed), your IMU yaw sign is likely flipped.
+        # Default to True for this vehicle's IMU (clockwise-positive yaw).
+        self.declare_parameter("yaw_invert", True)    # True if yaw increases clockwise
 
         # speed scaling (if needed)
         self.declare_parameter("v_scale", 1.0)
@@ -108,39 +115,49 @@ class WheelVImuOdom(Node):
         self.yaw: Optional[float] = None
         self.wz_est: float = 0.0
 
-        self.last_tick_time = None
-
-        # for dyaw/dt fallback
-        self.last_imu_stamp_sec: Optional[float] = None
+        # for integration / dyaw/dt fallback
+        self.last_sync_stamp_sec: Optional[float] = None
         self.last_yaw_for_diff: Optional[float] = None
+        self._stamp_mismatch_warned = False
 
         # ---- pub/sub ----
         wheel_topic = self.get_parameter("wheel_topic").value
         imu_topic = self.get_parameter("imu_topic").value
         odom_topic = self.get_parameter("odom_topic").value
 
-        self.create_subscription(Vector3Stamped, wheel_topic, self.wheel_cb, qos_profile_sensor_data)
-        self.create_subscription(Imu, imu_topic, self.imu_cb, qos_profile_sensor_data)
+        self.wheel_sub = Subscriber(self, Vector3Stamped, wheel_topic, qos_profile_sensor_data)
+        self.imu_sub = Subscriber(self, Imu, imu_topic, qos_profile_sensor_data)
 
         self.odom_pub = self.create_publisher(Odometry, odom_topic, 10)
 
         self.publish_tf = bool(self.get_parameter("publish_tf").value)
         self.tf_br = TransformBroadcaster(self) if self.publish_tf else None
 
-        rate_hz = float(self.get_parameter("rate_hz").value)
-        self.timer = self.create_timer(1.0 / rate_hz, self.tick)
+        queue_size = int(self.get_parameter("sync_queue_size").value)
+        slop = float(self.get_parameter("sync_slop_sec").value)
+        sync_exact = bool(self.get_parameter("sync_exact").value)
+        if sync_exact:
+            self.sync = TimeSynchronizer([self.wheel_sub, self.imu_sub], queue_size=queue_size)
+        else:
+            self.sync = ApproximateTimeSynchronizer(
+                [self.wheel_sub, self.imu_sub],
+                queue_size=queue_size,
+                slop=slop,
+                allow_headerless=False,
+            )
+        self.sync.registerCallback(self.sync_cb)
 
-        self.get_logger().info(f"Subscribed: {wheel_topic} (v=vector.y), {imu_topic} (sensor_msgs/Imu)")
-        self.get_logger().info(f"Publishing: {odom_topic} at {rate_hz:.1f} Hz, TF={self.publish_tf}")
+        self.get_logger().info(f"Subscribed (sync): {wheel_topic} (v=vector.y), {imu_topic} (sensor_msgs/Imu)")
+        self.get_logger().info(f"Publishing: {odom_topic}, TF={self.publish_tf}")
         self.get_logger().info("QoS: qos_profile_sensor_data (BEST_EFFORT)")
+        if sync_exact:
+            self.get_logger().info(f"Sync: exact=True, queue_size={queue_size}")
+        else:
+            self.get_logger().info(f"Sync: exact=False, queue_size={queue_size}, slop={slop:.3f}s")
 
-    def wheel_cb(self, msg: Vector3Stamped):
-        v_scale = float(self.get_parameter("v_scale").value)
-        self.v = float(msg.vector.y) * v_scale
-
-    def imu_cb(self, msg: Imu):
+    def sync_cb(self, wheel_msg: Vector3Stamped, imu_msg: Imu):
         # 1) yaw from orientation
-        q = msg.orientation
+        q = imu_msg.orientation
         # some drivers publish all-zero quaternion when not available
         qnorm = abs(q.x) + abs(q.y) + abs(q.z) + abs(q.w)
         if qnorm < 1e-6:
@@ -159,59 +176,55 @@ class WheelVImuOdom(Node):
 
         self.yaw = yaw
 
-        # 2) yaw_rate (wz)
+        # 2) v from wheel
+        v_scale = float(self.get_parameter("v_scale").value)
+        self.v = float(wheel_msg.vector.y) * v_scale
+
+        # 3) dt from synchronized header.stamp
+        if (
+            imu_msg.header.stamp.sec != wheel_msg.header.stamp.sec
+            or imu_msg.header.stamp.nanosec != wheel_msg.header.stamp.nanosec
+        ):
+            if not self._stamp_mismatch_warned:
+                self.get_logger().warn("IMU/Wheel stamp mismatch; using IMU stamp for dt/odom.")
+                self._stamp_mismatch_warned = True
+        stamp_sec = stamp_to_sec(imu_msg.header.stamp)
+        if self.last_sync_stamp_sec is None:
+            self.last_sync_stamp_sec = stamp_sec
+            self.last_yaw_for_diff = yaw
+            return
+
+        dt = stamp_sec - self.last_sync_stamp_sec
+        if dt <= 1e-4:
+            return
+
+        # 4) yaw_rate (wz)
         prefer_gyro = bool(self.get_parameter("prefer_gyro_z").value)
         max_wz = float(self.get_parameter("max_wz_abs").value)
 
         if prefer_gyro:
-            wz = float(msg.angular_velocity.z)
+            wz = float(imu_msg.angular_velocity.z)
             # If gyro looks like 0.0 always, you can set prefer_gyro_z:=False to use dyaw/dt instead.
         else:
             wz = float("nan")
 
         if not math.isfinite(wz):
-            # fallback: dyaw/dt using IMU stamp
-            stamp_sec = stamp_to_sec(msg.header.stamp)
-            if self.last_imu_stamp_sec is None or self.last_yaw_for_diff is None:
-                self.last_imu_stamp_sec = stamp_sec
-                self.last_yaw_for_diff = yaw
+            # fallback: dyaw/dt using synchronized dt
+            if self.last_yaw_for_diff is None:
                 return
-
-            dt = stamp_sec - self.last_imu_stamp_sec
-            if dt > 1e-4:
-                dyaw = shortest_angular_distance(self.last_yaw_for_diff, yaw)
-                wz = dyaw / dt
-                self.last_imu_stamp_sec = stamp_sec
-                self.last_yaw_for_diff = yaw
-            else:
-                return
+            dyaw = shortest_angular_distance(self.last_yaw_for_diff, yaw)
+            wz = dyaw / dt
 
         # clamp
         if max_wz > 0.0 and math.isfinite(wz):
             wz = max(-max_wz, min(max_wz, wz))
         self.wz_est = 0.0 if not math.isfinite(wz) else wz
 
-        # keep fallback buffers in sync even when using gyro
-        stamp_sec = stamp_to_sec(msg.header.stamp)
-        self.last_imu_stamp_sec = stamp_sec
+        # update buffers
+        self.last_sync_stamp_sec = stamp_sec
         self.last_yaw_for_diff = yaw
 
-    def tick(self):
-        now = self.get_clock().now()
-
-        if self.last_tick_time is None:
-            self.last_tick_time = now
-            return
-
-        dt = (now - self.last_tick_time).nanoseconds * 1e-9
-        self.last_tick_time = now
-        if dt <= 0.0:
-            return
-
-        if self.v is None or self.yaw is None:
-            return
-
-        # integrate pose with latest yaw
+        # integrate pose with synchronized dt
         self.x += self.v * math.cos(self.yaw) * dt
         self.y += self.v * math.sin(self.yaw) * dt
 
@@ -221,7 +234,7 @@ class WheelVImuOdom(Node):
         qx, qy, qz, qw = quaternion_from_euler(0.0, 0.0, self.yaw)
 
         odom = Odometry()
-        odom.header.stamp = now.to_msg()
+        odom.header.stamp = imu_msg.header.stamp
         odom.header.frame_id = odom_frame
         odom.child_frame_id = base_frame
 
