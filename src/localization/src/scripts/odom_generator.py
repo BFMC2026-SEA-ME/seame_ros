@@ -125,8 +125,18 @@ class WheelVImuOdom(Node):
         imu_topic = self.get_parameter("imu_topic").value
         odom_topic = self.get_parameter("odom_topic").value
 
-        self.wheel_sub = Subscriber(self, Vector3Stamped, wheel_topic, qos_profile_sensor_data)
-        self.imu_sub = Subscriber(self, Imu, imu_topic, qos_profile_sensor_data)
+        self.wheel_sub = Subscriber(
+            self,
+            Vector3Stamped,
+            wheel_topic,
+            qos_profile=qos_profile_sensor_data,
+        )
+        self.imu_sub = Subscriber(
+            self,
+            Imu,
+            imu_topic,
+            qos_profile=qos_profile_sensor_data,
+        )
 
         self.odom_pub = self.create_publisher(Odometry, odom_topic, 10)
 
