@@ -87,7 +87,8 @@ class WheelVImuOdom(Node):
         self.declare_parameter("odom_frame", "odom")
         self.declare_parameter("base_frame", "base_link")
 
-        self.declare_parameter("publish_tf", True)
+        # Default to False to avoid TF conflicts when robot_localization publishes odom->base_link.
+        self.declare_parameter("publish_tf", False) # tf 발행 
         self.declare_parameter("rate_hz", 50.0)  # legacy (unused in sync mode)
         self.declare_parameter("sync_queue_size", 30)
         self.declare_parameter("sync_slop_sec", 0.02)
