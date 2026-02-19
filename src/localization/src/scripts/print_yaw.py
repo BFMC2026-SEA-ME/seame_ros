@@ -29,8 +29,15 @@ class ImuYawPrinter(Node):
     def cb(self, msg: Imu):
         q = [msg.orientation.x, msg.orientation.y, msg.orientation.z, msg.orientation.w]
         roll, pitch, yaw = euler_from_quaternion(q)
+        roll_deg = roll * 180.0 / math.pi
+        pitch_deg = pitch * 180.0 / math.pi
         yaw_deg = yaw * 180.0 / math.pi
-        self.get_logger().info(f"yaw={yaw:+.6f} rad ({yaw_deg:+.2f} deg) frame={msg.header.frame_id}")
+        self.get_logger().info(
+            "roll={:+.6f} rad ({:+.2f} deg), pitch={:+.6f} rad ({:+.2f} deg), "
+            "yaw={:+.6f} rad ({:+.2f} deg) frame={}".format(
+                roll, roll_deg, pitch, pitch_deg, yaw, yaw_deg, msg.header.frame_id
+            )
+        )
 
 
 def main():
