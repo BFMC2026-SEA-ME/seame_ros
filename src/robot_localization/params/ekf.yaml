@@ -2,11 +2,11 @@ ekf_filter_node:
   ros__parameters:
     # ===== Core =====
     frequency: 30.0
-    sensor_timeout: 0.1
+    sensor_timeout: 0.2
     two_d_mode: true
 
     transform_time_offset: 0.0
-    transform_timeout: 0.0
+    transform_timeout: 0.05
 
     print_diagnostics: true
     debug: false
@@ -15,95 +15,55 @@ ekf_filter_node:
     permit_corrected_publication: false
     publish_acceleration: false
 
-    # EKF가 odom->base_link TF를 publish
     publish_tf: true
 
     # ===== Frames =====
-    # (wheel+imu 로컬 융합이면 world_frame은 odom이 정석)
     map_frame: map
     odom_frame: odom
     base_link_frame: base_link
     world_frame: odom
 
     # ============================================================
-    # Inputs (YOUR TOPICS)
+    # Inputs
     # ============================================================
 
-    # ------------------------------------------------------------
-    # 1) Wheel: Twist only
-    #   Topic: /wheel_twist (geometry_msgs/TwistWithCovarianceStamped)
-    #
-    # !!! 매우 중요 !!!
-    # /wheel_twist.header.frame_id 가 반드시 "base_link" 이어야 함
-    # (또는 TF로 base_link까지 변환 가능해야 함)
-    # ------------------------------------------------------------
+    # 1) Wheel twist
     twist0: /wheel_twist
-
-    # twist0_config order:
-    # [x, y, z, roll, pitch, yaw,  vx, vy, vz, vroll, vpitch, vyaw,  ax, ay, az]
     twist0_config: [false, false, false,
                     false, false, false,
                     true,  false, false,
                     false, false, false,
                     false, false, false]
 
-    twist0_queue_size: 50
+    twist0_queue_size: 100
     twist0_nodelay: true
-
-    # Twist 입력에 differential/relative는 의미 없지만, 명시해서 혼선 제거
     twist0_differential: false
     twist0_relative: false
+    twist0_rejection_threshold: 100.0
 
-    # 주행 중 순간적인 튐이 있어도 너무 쉽게 reject되지 않게 완화
-    twist0_rejection_threshold: 10.0
-
-    # ------------------------------------------------------------
-    # 2) IMU
-    #   Topic: /Imu (sensor_msgs/Imu)
-    #
-    # !!! 매우 중요 !!!
-    # /Imu.header.frame_id 도 "base_link" 이거나
-    # TF로 base_link까지 변환 가능해야 함
-    # ------------------------------------------------------------
+    # 2) IMU (yaw + yaw_rate)
     imu0: /Imu
-
-    # IMU에서는 yaw(orientation) + yaw_rate(angular_velocity.z)만 사용
-    # imu0_config order:
-    # [x, y, z, roll, pitch, yaw,  vx, vy, vz, vroll, vpitch, vyaw,  ax, ay, az]
     imu0_config: [false, false, false,
                   false, false, true,
                   false, false, false,
                   false, false, true,
                   false, false, false]
 
-    imu0_queue_size: 100
+    imu0_queue_size: 200
     imu0_nodelay: true
     imu0_differential: false
+    imu0_relative: false
 
-    # 시작 heading을 0으로 두고 상대 yaw로 쓰는 방식 (네 상황에 맞춰 유지)
-    imu0_relative: true
+    imu0_pose_rejection_threshold: 100.0
+    imu0_twist_rejection_threshold: 100.0
+    imu0_linear_acceleration_rejection_threshold: 100.0
 
-    imu0_pose_rejection_threshold: 2.0
-    imu0_twist_rejection_threshold: 2.0
-    imu0_linear_acceleration_rejection_threshold: 2.0
-
-    # IMU linear_accel에 중력이 남아있으면 true(제거), 이미 제거돼 있으면 false가 더 맞음.
-    # (너는 accel을 EKF에 안 넣고 있으니 여기 값은 큰 영향은 없지만, 기본은 유지)
     imu0_remove_gravitational_acceleration: true
 
-    # ============================================================
-    # Control input (cmd_vel) - OFF
-    # ============================================================
+    # Control OFF
     use_control: false
-    stamped_control: false
-    control_timeout: 0.2
-    control_config: [true, false, false, false, false, true]
-    acceleration_limits: [1.3, 0.0, 0.0, 0.0, 0.0, 3.4]
-    deceleration_limits: [1.3, 0.0, 0.0, 0.0, 0.0, 4.5]
-    acceleration_gains: [0.8, 0.0, 0.0, 0.0, 0.0, 0.9]
-    deceleration_gains: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
-    # ===== Noise matrices (네가 쓰던 값 유지) =====
+    # ===== Noise matrices (원래 값 유지) =====
     process_noise_covariance: [0.05, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
                                0.0,    0.05, 0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
                                0.0,    0.0,    0.06, 0.0,    0.0,    0.0,    0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
