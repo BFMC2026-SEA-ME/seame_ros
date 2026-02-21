@@ -1,4 +1,3 @@
-### ekf config file (YOUR TOPICS READY) ###
 ekf_filter_node:
   ros__parameters:
     # ===== Core =====
@@ -20,6 +19,7 @@ ekf_filter_node:
     publish_tf: true
 
     # ===== Frames =====
+    # (wheel+imu 로컬 융합이면 world_frame은 odom이 정석)
     map_frame: map
     odom_frame: odom
     base_link_frame: base_link
@@ -29,25 +29,42 @@ ekf_filter_node:
     # Inputs (YOUR TOPICS)
     # ============================================================
 
-    # 1) Wheel: Twist only (robot_localization 권장 방식)
-    #    Topic: /wheel_twist (geometry_msgs/TwistWithCovarianceStamped)
+    # ------------------------------------------------------------
+    # 1) Wheel: Twist only
+    #   Topic: /wheel_twist (geometry_msgs/TwistWithCovarianceStamped)
+    #
+    # !!! 매우 중요 !!!
+    # /wheel_twist.header.frame_id 가 반드시 "base_link" 이어야 함
+    # (또는 TF로 base_link까지 변환 가능해야 함)
+    # ------------------------------------------------------------
     twist0: /wheel_twist
 
     # twist0_config order:
     # [x, y, z, roll, pitch, yaw,  vx, vy, vz, vroll, vpitch, vyaw,  ax, ay, az]
-    #
-    # wheel은 선속도 vx만 사용
     twist0_config: [false, false, false,
                     false, false, false,
                     true,  false, false,
                     false, false, false,
                     false, false, false]
 
-    twist0_queue_size: 5
-    twist0_nodelay: false
-    twist0_rejection_threshold: 2.0
+    twist0_queue_size: 50
+    twist0_nodelay: true
 
+    # Twist 입력에 differential/relative는 의미 없지만, 명시해서 혼선 제거
+    twist0_differential: false
+    twist0_relative: false
+
+    # 주행 중 순간적인 튐이 있어도 너무 쉽게 reject되지 않게 완화
+    twist0_rejection_threshold: 10.0
+
+    # ------------------------------------------------------------
     # 2) IMU
+    #   Topic: /Imu (sensor_msgs/Imu)
+    #
+    # !!! 매우 중요 !!!
+    # /Imu.header.frame_id 도 "base_link" 이거나
+    # TF로 base_link까지 변환 가능해야 함
+    # ------------------------------------------------------------
     imu0: /Imu
 
     # IMU에서는 yaw(orientation) + yaw_rate(angular_velocity.z)만 사용
@@ -59,26 +76,23 @@ ekf_filter_node:
                   false, false, true,
                   false, false, false]
 
-    imu0_nodelay: false
+    imu0_queue_size: 100
+    imu0_nodelay: true
     imu0_differential: false
 
-    # 너가 yaw가 꽤 정확하다고 했고, 시작 시 heading offset(초기 자세) 때문에 꼬이는 걸 막으려면 true가 실전에서 편함
-    # (절대 방위가 필요하면 false로 바꾸면 됨)
+    # 시작 heading을 0으로 두고 상대 yaw로 쓰는 방식 (네 상황에 맞춰 유지)
     imu0_relative: true
 
-    imu0_queue_size: 10
-    imu0_pose_rejection_threshold: 0.8
-    imu0_twist_rejection_threshold: 0.8
-    imu0_linear_acceleration_rejection_threshold: 0.8
+    imu0_pose_rejection_threshold: 2.0
+    imu0_twist_rejection_threshold: 2.0
+    imu0_linear_acceleration_rejection_threshold: 2.0
 
-    # BNO055가 중력 제거를 해주는 모드일 수도/아닐 수도 있음.
-    # 네 /Imu 선가속도 값이 이미 중력 제거된 값처럼 보이면 true가 맞고,
-    # 중력이 남아있으면 false로 두고(또는 IMU 드라이버에서 제거) 쓰는 게 맞음.
+    # IMU linear_accel에 중력이 남아있으면 true(제거), 이미 제거돼 있으면 false가 더 맞음.
+    # (너는 accel을 EKF에 안 넣고 있으니 여기 값은 큰 영향은 없지만, 기본은 유지)
     imu0_remove_gravitational_acceleration: true
 
     # ============================================================
-    # Control input (cmd_vel) - 일단 OFF 추천
-    # (cmd_vel을 확실히 넣고 있을 때만 ON)
+    # Control input (cmd_vel) - OFF
     # ============================================================
     use_control: false
     stamped_control: false
