@@ -1,0 +1,526 @@
+#include <rclcpp/rclcpp.hpp>
+
+#include <nav_msgs/msg/path.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+
+#include <tinyxml2.h>
+
+#include <cmath>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <queue>
+#include <limits>
+#include <fstream>
+
+// ============================
+// CONFIG (코드 상수)
+// ============================
+static const std::string GRAPHML_PATH = "/home/team1/cmh/seame_ros/src/map/lab/lab_track_v1.graphml";
+static const std::string FRAME_ID     = "map";
+static const std::string START_NODE_ID = "1";
+static const std::string GOAL_NODE_ID  = "167";
+
+static const double RESAMPLE_DS = 0.10;      // [m]
+static const double PUBLISH_RATE_HZ = 2.0;   // publish / stamp refresh
+static const std::string TOPIC_NAME = "/global_path";
+
+// 로딩 실패 시 재시도 주기
+static const double RELOAD_RETRY_SEC = 1.0;
+
+// ============================
+
+struct NodeXY {
+  double x{0.0};
+  double y{0.0};
+};
+
+struct Edge {
+  std::string to;
+  double w{0.0};
+};
+
+static double dist2d(double ax, double ay, double bx, double by) {
+  const double dx = ax - bx;
+  const double dy = ay - by;
+  return std::sqrt(dx*dx + dy*dy);
+}
+
+// ---- XML helpers (namespace/prefix-safe) ----
+static std::string local_name(const char* name)
+{
+  if (!name) return {};
+  std::string s(name);
+  auto pos = s.find_last_of(':');
+  if (pos != std::string::npos) return s.substr(pos + 1);
+  return s;
+}
+
+static tinyxml2::XMLElement* first_child_by_local(tinyxml2::XMLElement* parent, const std::string& want)
+{
+  if (!parent) return nullptr;
+  for (auto* e = parent->FirstChildElement(); e; e = e->NextSiblingElement()) {
+    if (local_name(e->Name()) == want) return e;
+  }
+  return nullptr;
+}
+
+static std::vector<tinyxml2::XMLElement*> children_by_local(tinyxml2::XMLElement* parent, const std::string& want)
+{
+  std::vector<tinyxml2::XMLElement*> out;
+  if (!parent) return out;
+  for (auto* e = parent->FirstChildElement(); e; e = e->NextSiblingElement()) {
+    if (local_name(e->Name()) == want) out.push_back(e);
+  }
+  return out;
+}
+
+// ============================
+// GraphML Loader + Planner Node
+// ============================
+class GlobalPlanningNode : public rclcpp::Node
+{
+public:
+  GlobalPlanningNode()
+  : Node("global_planning")
+  {
+    path_pub_ = create_publisher<nav_msgs::msg::Path>(TOPIC_NAME, rclcpp::QoS(1).transient_local().reliable());
+
+    // 주기적으로:
+    // - 그래프가 아직 없으면 로드 시도
+    // - 그래프가 있으면 path publish
+    const double period = 1.0 / std::max(0.1, PUBLISH_RATE_HZ);
+    timer_ = create_wall_timer(
+      std::chrono::duration<double>(period),
+      std::bind(&GlobalPlanningNode::on_timer, this)
+    );
+
+    // 로딩 실패 시 재시도용 타이머(별도)
+    retry_timer_ = create_wall_timer(
+      std::chrono::duration<double>(RELOAD_RETRY_SEC),
+      std::bind(&GlobalPlanningNode::on_retry_timer, this)
+    );
+
+    RCLCPP_INFO(get_logger(), "global_planning node started.");
+    RCLCPP_INFO(get_logger(), "GraphML: %s", GRAPHML_PATH.c_str());
+    RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
+    RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
+                START_NODE_ID.c_str(), GOAL_NODE_ID.c_str(), RESAMPLE_DS);
+  }
+
+private:
+  // ---------------------------
+  // Robust GraphML load (never throw)
+  // ---------------------------
+  bool load_graphml_safe(const std::string& path)
+  {
+    using namespace tinyxml2;
+
+    // 파일 존재/읽기 가능 확인
+    {
+      std::ifstream f(path);
+      if (!f.good()) {
+        RCLCPP_ERROR(get_logger(), "GraphML file not readable: %s", path.c_str());
+        return false;
+      }
+    }
+
+    XMLDocument doc;
+    XMLError ret = doc.LoadFile(path.c_str());
+    if (ret != XML_SUCCESS) {
+      RCLCPP_ERROR(get_logger(), "tinyxml2 LoadFile failed ret=%d msg=%s",
+                   (int)ret, doc.ErrorStr());
+      return false;
+    }
+
+    XMLElement* root = doc.RootElement();
+    if (!root) {
+      RCLCPP_ERROR(get_logger(), "RootElement() is null");
+      return false;
+    }
+
+    RCLCPP_INFO(get_logger(), "Root name: %s", root->Name() ? root->Name() : "(null)");
+
+    // root child dump
+    for (auto* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
+      RCLCPP_INFO(get_logger(), "root child element: %s (local=%s)",
+                  e->Name(), local_name(e->Name()).c_str());
+    }
+
+    // key_id -> attr.name
+    std::unordered_map<std::string, std::string> key_attr;
+    auto keys = children_by_local(root, "key");
+    for (auto* key : keys) {
+      const char* id = key->Attribute("id");
+
+      // NOTE: "attr.name" may fail on some environments due to '.' in attribute name.
+      // We try both:
+      const char* attr_name = key->Attribute("attr.name");
+      if (!attr_name) {
+        // Some exporters use "attr_name" or other variants (rare)
+        attr_name = key->Attribute("attr_name");
+      }
+
+      if (id && attr_name) {
+        key_attr[id] = attr_name;
+      }
+    }
+
+    RCLCPP_INFO(get_logger(), "key elements=%zu, key_attr(mapped)=%zu", keys.size(), key_attr.size());
+
+    // graph
+    XMLElement* graph = first_child_by_local(root, "graph");
+    if (!graph) {
+      RCLCPP_ERROR(get_logger(), "Cannot find <graph> under root. root=%s", root->Name());
+      // dump again just in case
+      for (auto* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
+        RCLCPP_ERROR(get_logger(), "root child: %s", e->Name());
+      }
+      return false;
+    }
+    RCLCPP_INFO(get_logger(), "Graph element name: %s (local=%s)",
+                graph->Name(), local_name(graph->Name()).c_str());
+
+    // clear existing
+    nodes_.clear();
+    adj_.clear();
+
+    // nodes parse
+    size_t parsed_node_elems = 0;
+    for (auto* node : children_by_local(graph, "node")) {
+      parsed_node_elems++;
+      const char* nid = node->Attribute("id");
+      if (!nid) {
+        RCLCPP_WARN(get_logger(), "node element without id attribute. skip.");
+        continue;
+      }
+
+      double x = std::numeric_limits<double>::quiet_NaN();
+      double y = std::numeric_limits<double>::quiet_NaN();
+
+      auto datas = children_by_local(node, "data");
+      for (auto* data : datas) {
+        const char* key = data->Attribute("key");
+        const char* txt = data->GetText();
+        if (!key || !txt) continue;
+
+        std::string k = key;
+
+        // name mapping:
+        // 1) key_attr via attr.name if available
+        // 2) fallback: common GraphML ids: d0->x, d1->y
+        std::string name;
+        if (key_attr.count(k)) name = key_attr[k];
+        else if (k == "d0") name = "x";
+        else if (k == "d1") name = "y";
+        else name = k;
+
+        try {
+          if (name == "x") x = std::stod(txt);
+          if (name == "y") y = std::stod(txt);
+        } catch (...) {
+          RCLCPP_WARN(get_logger(), "Node %s data parse failed key=%s txt=%s", nid, key, txt);
+        }
+      }
+
+      if (!std::isfinite(x) || !std::isfinite(y)) {
+        RCLCPP_ERROR(get_logger(),
+          "Node %s missing x/y. key_attr_size=%zu (likely key mapping issue).",
+          nid, key_attr.size());
+
+        // 힌트 출력: node의 data key들 보여주기
+        for (auto* data : children_by_local(node, "data")) {
+          const char* key = data->Attribute("key");
+          const char* txt = data->GetText();
+          RCLCPP_ERROR(get_logger(), "  node %s has data key=%s txt=%s",
+                       nid, key ? key : "(null)", txt ? txt : "(null)");
+        }
+        return false;
+      }
+
+      nodes_[nid] = NodeXY{x, y};
+      adj_[nid]; // ensure
+    }
+
+    RCLCPP_INFO(get_logger(), "parsed node elements=%zu, stored nodes=%zu",
+                parsed_node_elems, nodes_.size());
+
+    if (nodes_.empty()) {
+      RCLCPP_ERROR(get_logger(), "No nodes parsed. GraphML format mismatch?");
+      return false;
+    }
+
+    // edges parse
+    size_t parsed_edge_elems = 0;
+    size_t stored_edges = 0;
+
+    for (auto* edge : children_by_local(graph, "edge")) {
+      parsed_edge_elems++;
+
+      const char* src = edge->Attribute("source");
+      const char* dst = edge->Attribute("target");
+      if (!src || !dst) continue;
+
+      double length = std::numeric_limits<double>::quiet_NaN();
+
+      for (auto* data : children_by_local(edge, "data")) {
+        const char* key = data->Attribute("key");
+        const char* txt = data->GetText();
+        if (!key || !txt) continue;
+
+        std::string k = key;
+        std::string name;
+        if (key_attr.count(k)) name = key_attr[k];
+        else if (k == "d2") name = "length"; // common fallback
+        else name = k;
+
+        try {
+          if (name == "length") length = std::stod(txt);
+        } catch (...) {
+          // ignore
+        }
+      }
+
+      if (!std::isfinite(length)) {
+        // fallback to euclidean
+        if (nodes_.count(src) && nodes_.count(dst)) {
+          const auto& A = nodes_.at(src);
+          const auto& B = nodes_.at(dst);
+          length = dist2d(A.x, A.y, B.x, B.y);
+        } else {
+          continue;
+        }
+      }
+
+      adj_[src].push_back(Edge{dst, length});
+      stored_edges++;
+    }
+
+    RCLCPP_INFO(get_logger(), "parsed edge elements=%zu, stored edges=%zu",
+                parsed_edge_elems, stored_edges);
+
+    // validate start/goal existence
+    if (!nodes_.count(START_NODE_ID)) {
+      RCLCPP_ERROR(get_logger(), "Start node id not found: %s", START_NODE_ID.c_str());
+      return false;
+    }
+    if (!nodes_.count(GOAL_NODE_ID)) {
+      RCLCPP_ERROR(get_logger(), "Goal node id not found: %s", GOAL_NODE_ID.c_str());
+      return false;
+    }
+
+    // Build path now
+    return build_path_cached_safe(START_NODE_ID, GOAL_NODE_ID);
+  }
+
+  // ---------------------------
+  // A* path on adjacency list
+  // ---------------------------
+  bool astar_safe(const std::string& start, const std::string& goal, std::vector<std::string>& out_path)
+  {
+    out_path.clear();
+    if (!nodes_.count(start) || !nodes_.count(goal)) return false;
+
+    struct QItem {
+      double f;
+      double g;
+      std::string cur;
+      bool operator<(const QItem& o) const { return f > o.f; } // min-heap
+    };
+
+    auto h = [&](const std::string& a) {
+      const auto& A = nodes_.at(a);
+      const auto& G = nodes_.at(goal);
+      return dist2d(A.x, A.y, G.x, G.y);
+    };
+
+    std::priority_queue<QItem> pq;
+    std::unordered_map<std::string, double> best_g;
+    std::unordered_map<std::string, std::string> parent;
+
+    best_g[start] = 0.0;
+    parent[start] = "";
+    pq.push(QItem{h(start), 0.0, start});
+
+    size_t iter = 0;
+    const size_t kMaxIter = 500000; // 안전장치
+
+    while (!pq.empty() && iter++ < kMaxIter) {
+      auto top = pq.top();
+      pq.pop();
+
+      if (top.cur == goal) {
+        // reconstruct
+        std::vector<std::string> rev;
+        std::string c = goal;
+        while (!c.empty()) {
+          rev.push_back(c);
+          c = parent[c];
+        }
+        out_path.assign(rev.rbegin(), rev.rend());
+        return true;
+      }
+
+      // stale
+      if (best_g.count(top.cur) && top.g > best_g[top.cur] + 1e-12) continue;
+
+      auto it = adj_.find(top.cur);
+      if (it == adj_.end()) continue;
+
+      for (const auto& e : it->second) {
+        if (!nodes_.count(e.to)) continue;
+        const double ng = top.g + e.w;
+        if (!best_g.count(e.to) || ng < best_g[e.to]) {
+          best_g[e.to] = ng;
+          parent[e.to] = top.cur;
+          pq.push(QItem{ng + h(e.to), ng, e.to});
+        }
+      }
+    }
+
+    RCLCPP_ERROR(get_logger(), "A* failed or exceeded iteration limit. iter=%zu", iter);
+    return false;
+  }
+
+  // ---------------------------
+  // resample polyline
+  // ---------------------------
+  static std::vector<NodeXY> resample(const std::vector<NodeXY>& pts, double ds)
+  {
+    if (ds <= 1e-6 || pts.size() < 2) return pts;
+
+    std::vector<NodeXY> out;
+    out.reserve(pts.size() * 2);
+    out.push_back(pts.front());
+
+    double acc = 0.0;
+    for (size_t i = 1; i < pts.size(); ++i) {
+      double x0 = pts[i-1].x, y0 = pts[i-1].y;
+      double x1 = pts[i].x,   y1 = pts[i].y;
+      double seg = dist2d(x0, y0, x1, y1);
+      if (seg < 1e-12) continue;
+
+      while (acc + seg >= ds) {
+        const double t = (ds - acc) / seg;
+        const double nx = x0 + t * (x1 - x0);
+        const double ny = y0 + t * (y1 - y0);
+        out.push_back(NodeXY{nx, ny});
+
+        x0 = nx; y0 = ny;
+        seg = dist2d(x0, y0, x1, y1);
+        acc = 0.0;
+        if (seg < 1e-12) break;
+      }
+      acc += seg;
+    }
+
+    const auto& last = pts.back();
+    if (dist2d(out.back().x, out.back().y, last.x, last.y) > 1e-6) {
+      out.push_back(last);
+    }
+    return out;
+  }
+
+  // ---------------------------
+  // Build cached nav_msgs/Path (never throw)
+  // ---------------------------
+  bool build_path_cached_safe(const std::string& start, const std::string& goal)
+  {
+    std::vector<std::string> node_ids;
+    if (!astar_safe(start, goal, node_ids)) {
+      RCLCPP_ERROR(get_logger(), "No path found: %s -> %s", start.c_str(), goal.c_str());
+      return false;
+    }
+
+    std::vector<NodeXY> pts;
+    pts.reserve(node_ids.size());
+    for (const auto& nid : node_ids) {
+      const auto& n = nodes_.at(nid);
+      pts.push_back(n);
+    }
+
+    pts = resample(pts, RESAMPLE_DS);
+
+    nav_msgs::msg::Path msg;
+    msg.header.frame_id = FRAME_ID;
+    msg.header.stamp = now();
+
+    msg.poses.reserve(pts.size());
+    for (const auto& p : pts) {
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = FRAME_ID;
+      ps.header.stamp = msg.header.stamp;
+      ps.pose.position.x = p.x;
+      ps.pose.position.y = p.y;
+      ps.pose.position.z = 0.0;
+      ps.pose.orientation.w = 1.0;
+      msg.poses.push_back(ps);
+    }
+
+    cached_path_ = msg;
+    graph_loaded_ = true;
+
+    RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu (raw nodes=%zu)",
+                cached_path_.poses.size(), node_ids.size());
+    return true;
+  }
+
+  // ---------------------------
+  // timers
+  // ---------------------------
+  void on_retry_timer()
+  {
+    if (graph_loaded_) return;
+
+    // 계속 재시도 (죽지 않게)
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
+                         "Graph not loaded yet. Retrying load...");
+
+    const bool ok = load_graphml_safe(GRAPHML_PATH);
+    if (!ok) {
+      // 실패해도 그냥 살아있기
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
+                            "Failed to load graphml (will retry): %s", GRAPHML_PATH.c_str());
+    }
+  }
+
+  void on_timer()
+  {
+    if (!graph_loaded_) {
+      // 아직 로드 안 됐으면 publish 안 함
+      return;
+    }
+
+    // stamp refresh & publish
+    const rclcpp::Time t = now();
+    cached_path_.header.stamp = t;
+
+    for (auto& ps : cached_path_.poses) {
+      ps.header.stamp = t;
+    }
+
+    path_pub_->publish(cached_path_);
+  }
+
+private:
+  // graph
+  std::unordered_map<std::string, NodeXY> nodes_;
+  std::unordered_map<std::string, std::vector<Edge>> adj_;
+
+  // state
+  bool graph_loaded_{false};
+  nav_msgs::msg::Path cached_path_;
+
+  // ros
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::TimerBase::SharedPtr retry_timer_;
+};
+
+int main(int argc, char** argv)
+{
+  rclcpp::init(argc, argv);
+  rclcpp::spin(std::make_shared<GlobalPlanningNode>());
+  rclcpp::shutdown();
+  return 0;
+}

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+// 이 코드는 ADS 파이썬 lane detecion과 함께 사용하는 간단한 pid contorller 노드 
+
 namespace PidControl
 {
 namespace
