@@ -16,6 +16,8 @@ GlobalControlNode::GlobalControlNode()
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   cmd_topic_   = declare_parameter("cmd_topic",   cmd_topic_);
+  align_to_path_start_ = declare_parameter("align_to_path_start", align_to_path_start_);
+  align_yaw_to_path_   = declare_parameter("align_yaw_to_path", align_yaw_to_path_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -62,6 +64,32 @@ double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q
   const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
   const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
   return std::atan2(siny_cosp, cosy_cosp);
+}
+
+double GlobalControlNode::normalize_angle(double a)
+{
+  constexpr double kPi = 3.14159265358979323846;
+  while (a > kPi) a -= 2.0 * kPi;
+  while (a < -kPi) a += 2.0 * kPi;
+  return a;
+}
+
+bool GlobalControlNode::compute_path_start_yaw(const nav_msgs::msg::Path & path, double & yaw_out) const
+{
+  if (path.poses.size() < 2) return false;
+  const auto & p0 = path.poses.front().pose.position;
+  for (size_t i = 1; i < path.poses.size(); ++i)
+  {
+    const auto & pi = path.poses[i].pose.position;
+    const double dx = pi.x - p0.x;
+    const double dy = pi.y - p0.y;
+    if (std::hypot(dx, dy) > 1e-3)
+    {
+      yaw_out = std::atan2(dy, dx);
+      return true;
+    }
+  }
+  return false;
 }
 
 bool GlobalControlNode::compute_lookahead_target_base(
@@ -170,24 +198,38 @@ void GlobalControlNode::on_timer()
   const auto & path = latest_path_.value();
   const auto & pose = latest_pose_.value();
 
-  // pose in odom frame -> align to path start (map frame) with a simple translation
+  // pose in odom frame -> align to path start (map frame)
   const double odom_x = pose.pose.pose.position.x;
   const double odom_y = pose.pose.pose.position.y;
-  const double yaw = yaw_from_quat(pose.pose.pose.orientation);
+  const double odom_yaw = yaw_from_quat(pose.pose.pose.orientation);
 
-  if (align_to_path_start_ && !pose_offset_initialized_ && !path.poses.empty())
+  if ((align_to_path_start_ || align_yaw_to_path_) && !map_tf_initialized_ && !path.poses.empty())
   {
     const auto & first = path.poses.front().pose.position;
-    pose_offset_x_ = first.x - odom_x;
-    pose_offset_y_ = first.y - odom_y;
-    pose_offset_initialized_ = true;
+    double yaw_offset = 0.0;
+    if (align_yaw_to_path_)
+    {
+      double path_yaw = 0.0;
+      if (compute_path_start_yaw(path, path_yaw))
+      {
+        yaw_offset = normalize_angle(path_yaw - odom_yaw);
+      }
+    }
+
+    map_tf_yaw_ = yaw_offset;
+    map_tf_c_ = std::cos(map_tf_yaw_);
+    map_tf_s_ = std::sin(map_tf_yaw_);
+    map_tf_x_ = first.x - (map_tf_c_ * odom_x - map_tf_s_ * odom_y);
+    map_tf_y_ = first.y - (map_tf_s_ * odom_x + map_tf_c_ * odom_y);
+    map_tf_initialized_ = true;
     RCLCPP_INFO(get_logger(),
-      "Align odom to path start: offset=(%.3f, %.3f) | odom=(%.3f, %.3f) -> map_start=(%.3f, %.3f)",
-      pose_offset_x_, pose_offset_y_, odom_x, odom_y, first.x, first.y);
+      "Align odom->map: t=(%.3f, %.3f), yaw=%.3f | odom=(%.3f, %.3f, %.3f) -> map_start=(%.3f, %.3f)",
+      map_tf_x_, map_tf_y_, map_tf_yaw_, odom_x, odom_y, odom_yaw, first.x, first.y);
   }
 
-  const double x = odom_x + (pose_offset_initialized_ ? pose_offset_x_ : 0.0);
-  const double y = odom_y + (pose_offset_initialized_ ? pose_offset_y_ : 0.0);
+  const double x = map_tf_c_ * odom_x - map_tf_s_ * odom_y + map_tf_x_;
+  const double y = map_tf_s_ * odom_x + map_tf_c_ * odom_y + map_tf_y_;
+  const double yaw = normalize_angle(odom_yaw + map_tf_yaw_);
 
   Point2D target_base{};
   geometry_msgs::msg::Point target_map{};
@@ -264,6 +306,11 @@ void GlobalControlNode::LoadParam()
 
     if (node["steer_debug"])
       steer_debug_        = node["steer_debug"].as<bool>();
+
+    if (node["align_to_path_start"])
+      align_to_path_start_ = node["align_to_path_start"].as<bool>();
+    if (node["align_yaw_to_path"])
+      align_yaw_to_path_   = node["align_yaw_to_path"].as<bool>();
 
     // (선택) topic override도 yaml에 넣고 싶으면
     if (node["global_path_topic"])
