@@ -9,6 +9,7 @@ namespace control
 GlobalControlNode::GlobalControlNode()
 : rclcpp::Node("global_control_node")
 {
+  config_file_ = declare_parameter("config_file", config_file_);
   LoadParam();
 
   // 파라미터도 ROS param으로 한번 더 덮어쓸 수 있게(원하면)
@@ -279,8 +280,9 @@ void GlobalControlNode::LoadParam()
 {
   try
   {
-    YAML::Node node = YAML::LoadFile("src/Params/config.yaml");
-    std::cout << "Loading GlobalControl Parameter from YAML File..." << std::endl;
+    YAML::Node node = YAML::LoadFile(config_file_);
+    std::cout << "Loading GlobalControl Parameter from YAML File: "
+              << config_file_ << std::endl;
 
     if (node["lookahead_distance"])
       lookahead_distance_ = node["lookahead_distance"].as<double>();
@@ -333,7 +335,8 @@ void GlobalControlNode::LoadParam()
   {
     std::cerr << "[GlobalControlNode] Failed to load config.yaml: "
               << e.what()
-              << " (use built-in defaults)" << std::endl;
+              << " (use built-in defaults, path="
+              << config_file_ << ")" << std::endl;
   }
 }
 

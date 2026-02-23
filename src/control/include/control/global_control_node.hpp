@@ -57,6 +57,7 @@ private:
   std::string path_topic_ = "/global_path";
   std::string pose_topic_ = "/odometry/filtered";
   std::string cmd_topic_  = "/ackermann_cmd";
+  std::string config_file_ = "src/Params/config.yaml";
 
   // --- pure pursuit params ---
   double lookahead_distance_ = 0.6;

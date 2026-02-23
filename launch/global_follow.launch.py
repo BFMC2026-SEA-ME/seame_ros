@@ -5,6 +5,7 @@ Usage: ros2 launch <package> lane_follow.launch.py
 """
 from launch import LaunchDescription
 from launch_ros.actions import Node
+import os
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -22,11 +23,14 @@ def generate_launch_description() -> LaunchDescription:
         output="screen",
     )
 
+    config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml"))
+
     controlNode = Node(
         package="control",
         executable="global_control_node",
         name="global_control_node",
         output="screen",
+        parameters=[{"config_file": config_path}],
     )
 
     return LaunchDescription([PlanningNode, controlNode])
