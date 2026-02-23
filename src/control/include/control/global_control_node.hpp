@@ -70,6 +70,7 @@ private:
 
   double max_angular_z_      = 1.0; // now used as max steering angle (rad)
   double g_steergain         = 1.0;
+  double steer_sign_         = 1.0; // +1 normal, -1 invert
 
   double control_rate_hz_    = 30.0;
 

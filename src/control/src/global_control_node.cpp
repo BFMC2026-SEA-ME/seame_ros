@@ -16,6 +16,7 @@ GlobalControlNode::GlobalControlNode()
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   cmd_topic_   = declare_parameter("cmd_topic",   cmd_topic_);
+  steer_sign_  = declare_parameter("steer_sign",  steer_sign_);
   align_to_path_start_ = declare_parameter("align_to_path_start", align_to_path_start_);
   align_yaw_to_path_   = declare_parameter("align_yaw_to_path", align_yaw_to_path_);
 
@@ -252,7 +253,7 @@ void GlobalControlNode::on_timer()
   const double curvature = (2.0 * target_base.x) / (L * L);
 
   double raw_steer = std::atan(car_L * curvature);
-  double steer_cmd = raw_steer * g_steergain;
+  double steer_cmd = raw_steer * g_steergain * steer_sign_;
 
   steer_cmd = std::clamp(steer_cmd, -max_angular_z_, max_angular_z_);
 
@@ -306,6 +307,9 @@ void GlobalControlNode::LoadParam()
 
     if (node["steer_debug"])
       steer_debug_        = node["steer_debug"].as<bool>();
+
+    if (node["steer_sign"])
+      steer_sign_         = node["steer_sign"].as<double>();
 
     if (node["align_to_path_start"])
       align_to_path_start_ = node["align_to_path_start"].as<bool>();
