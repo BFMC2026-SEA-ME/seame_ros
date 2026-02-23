@@ -2,7 +2,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 
-#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <visualization_msgs/msg/marker.hpp>
@@ -30,7 +30,7 @@ private:
 
   // ===== ROS callbacks / loop =====
   void on_path(const nav_msgs::msg::Path::SharedPtr msg);
-  void on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
+  void on_pose(const nav_msgs::msg::Odometry::SharedPtr msg);
   void on_timer();
 
   // ===== Pure pursuit helpers =====
@@ -52,7 +52,7 @@ private:
 private:
   // --- topics ---
   std::string path_topic_ = "/global_path";
-  std::string pose_topic_ = "/odom_base";
+  std::string pose_topic_ = "/odometry/filtered";
   std::string cmd_topic_  = "/ackermann_cmd";
 
   // --- pure pursuit params ---
@@ -72,13 +72,19 @@ private:
 
   bool steer_debug_          = false;
 
+  // --- start pose alignment (odom -> path frame) ---
+  bool align_to_path_start_  = true;
+  bool pose_offset_initialized_ = false;
+  double pose_offset_x_      = 0.0;
+  double pose_offset_y_      = 0.0;
+
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;
-  std::optional<geometry_msgs::msg::PoseStamped> latest_pose_;
+  std::optional<nav_msgs::msg::Odometry> latest_pose_;
 
   // --- ROS interface ---
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
-  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr pose_sub_;
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;

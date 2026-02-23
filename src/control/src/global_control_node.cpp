@@ -25,7 +25,7 @@ GlobalControlNode::GlobalControlNode()
     path_topic_, path_qos,
     std::bind(&GlobalControlNode::on_path, this, std::placeholders::_1));
 
-  pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
+  pose_sub_ = create_subscription<nav_msgs::msg::Odometry>(
     pose_topic_, pose_qos,
     std::bind(&GlobalControlNode::on_pose, this, std::placeholders::_1));
 
@@ -50,7 +50,7 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   latest_path_ = *msg;
 }
 
-void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
+void GlobalControlNode::on_pose(const nav_msgs::msg::Odometry::SharedPtr msg)
 {
   if (!msg) return;
   latest_pose_ = *msg;
@@ -170,10 +170,24 @@ void GlobalControlNode::on_timer()
   const auto & path = latest_path_.value();
   const auto & pose = latest_pose_.value();
 
-  // pose in map frame
-  const double x = pose.pose.position.x;
-  const double y = pose.pose.position.y;
-  const double yaw = yaw_from_quat(pose.pose.orientation);
+  // pose in odom frame -> align to path start (map frame) with a simple translation
+  const double odom_x = pose.pose.pose.position.x;
+  const double odom_y = pose.pose.pose.position.y;
+  const double yaw = yaw_from_quat(pose.pose.pose.orientation);
+
+  if (align_to_path_start_ && !pose_offset_initialized_ && !path.poses.empty())
+  {
+    const auto & first = path.poses.front().pose.position;
+    pose_offset_x_ = first.x - odom_x;
+    pose_offset_y_ = first.y - odom_y;
+    pose_offset_initialized_ = true;
+    RCLCPP_INFO(get_logger(),
+      "Align odom to path start: offset=(%.3f, %.3f) | odom=(%.3f, %.3f) -> map_start=(%.3f, %.3f)",
+      pose_offset_x_, pose_offset_y_, odom_x, odom_y, first.x, first.y);
+  }
+
+  const double x = odom_x + (pose_offset_initialized_ ? pose_offset_x_ : 0.0);
+  const double y = odom_y + (pose_offset_initialized_ ? pose_offset_y_ : 0.0);
 
   Point2D target_base{};
   geometry_msgs::msg::Point target_map{};
