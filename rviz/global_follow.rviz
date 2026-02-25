@@ -47,7 +47,7 @@ Visualization Manager:
       Alpha: 1
   Enabled: true
   Global Options:
-    Fixed Frame: map
+    Fixed Frame: odom
     Background Color: 48; 48; 48
   Name: root
   Tools:
