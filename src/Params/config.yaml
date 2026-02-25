@@ -118,7 +118,10 @@ car_L: 0.26 # 차량 축간 거리 (m)
 base_speed: 20.0 # 직선 기준 속도
 min_speed: 10.0 # 너무 느리면 제어 불안정하니 10 이상 사용하기 
 max_speed: 50.0 # 하드웨어 속도 상한값
-max_angular_z: 1.0  # steer max val
+
+# 조향 최대각 (rad). 25deg = 0.436332 rad
+max_angular_z: 0.436332  # steer max val
+
 
 # speed Pid params
 slope_speed_kp: 15.0
@@ -132,6 +135,14 @@ max_steer_jump: 1.5 # 변화량 제한값
 
 steer_debug: false # debugging
 path_topic: "/planning/path"
+# odom->map 정렬을 컨트롤러에서 추가로 보정할지 여부
+# map->odom TF를 이미 쓰고 있으면 보통 false 권장 (이중 보정 방지)
+# /global_pose를 사용하면 컨트롤러에서는 이 값들을 사용하지 않습니다.
+align_to_path_start: false
+# path 시작 방향(yaw)에 맞춰 초기 heading을 보정할지 여부
+# map->odom TF와 함께 쓰면 이중 보정이 될 수 있음
+# /global_pose를 사용하면 컨트롤러에서는 이 값들을 사용하지 않습니다.
+align_yaw_to_path: false
 
 ################################################ global path params later ##############################################################
 

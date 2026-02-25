@@ -2,11 +2,11 @@
 
 #include <rclcpp/rclcpp.hpp>
 
-#include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 #include <geometry_msgs/msg/quaternion.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
 
 #include <yaml-cpp/yaml.h>
 
@@ -31,7 +31,7 @@ private:
 
   // ===== ROS callbacks / loop =====
   void on_path(const nav_msgs::msg::Path::SharedPtr msg);
-  void on_pose(const nav_msgs::msg::Odometry::SharedPtr msg);
+  void on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
   void on_timer();
 
   // ===== Pure pursuit helpers =====
@@ -44,8 +44,6 @@ private:
     double & actual_ld) const;
 
   static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q);
-  static double normalize_angle(double a);
-  bool compute_path_start_yaw(const nav_msgs::msg::Path & path, double & yaw_out) const;
 
   void publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id);
   void publish_robot_pose_marker_map(double x, double y, double yaw, const std::string & frame_id);
@@ -56,7 +54,7 @@ private:
 private:
   // --- topics ---
   std::string path_topic_ = "/global_path";
-  std::string pose_topic_ = "/odometry/filtered";
+  std::string pose_topic_ = "/global_pose";
   std::string cmd_topic_  = "/ackermann_cmd";
   std::string config_file_ = "src/Params/config.yaml";
 
@@ -78,23 +76,13 @@ private:
 
   bool steer_debug_          = false;
 
-  // --- start pose alignment (odom -> path frame) ---
-  bool align_to_path_start_  = true;
-  bool align_yaw_to_path_    = true;
-  bool map_tf_initialized_   = false;
-  double map_tf_x_           = 0.0;
-  double map_tf_y_           = 0.0;
-  double map_tf_yaw_         = 0.0;
-  double map_tf_c_           = 1.0;
-  double map_tf_s_           = 0.0;
-
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;
-  std::optional<nav_msgs::msg::Odometry> latest_pose_;
+  std::optional<geometry_msgs::msg::PoseStamped> latest_pose_;
 
   // --- ROS interface ---
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr pose_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;

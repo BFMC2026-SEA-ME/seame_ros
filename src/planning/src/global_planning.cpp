@@ -1,6 +1,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <nav_msgs/msg/path.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 
@@ -14,6 +15,7 @@
 #include <queue>
 #include <limits>
 #include <fstream>
+#include <optional>
 
 // ============================
 // CONFIG (코드 상수)
@@ -93,12 +95,18 @@ public:
     map_odom_yaw_offset_ = declare_parameter("map_odom_yaw_offset", map_odom_yaw_offset_);
     map_frame_ = declare_parameter("map_frame", map_frame_);
     odom_frame_ = declare_parameter("odom_frame", odom_frame_);
+    odom_topic_ = declare_parameter("odom_topic", odom_topic_);
+    global_pose_topic_ = declare_parameter("global_pose_topic", global_pose_topic_);
 
     if (publish_map_odom_tf_) {
       static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(this);
     }
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(TOPIC_NAME, rclcpp::QoS(1).transient_local().reliable());
+    global_pose_pub_ = create_publisher<geometry_msgs::msg::PoseStamped>(global_pose_topic_, rclcpp::QoS(10));
+    odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+      odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
+      std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
 
     // 주기적으로:
     // - 그래프가 아직 없으면 로드 시도
@@ -126,6 +134,9 @@ public:
                 map_odom_use_path_yaw_ ? "true" : "false",
                 map_odom_x_offset_, map_odom_y_offset_, map_odom_yaw_offset_,
                 map_frame_.c_str(), odom_frame_.c_str());
+    RCLCPP_INFO(get_logger(),
+                "global_pose: topic=%s odom_topic=%s",
+                global_pose_topic_.c_str(), odom_topic_.c_str());
   }
 
 private:
@@ -456,36 +467,61 @@ private:
     return false;
   }
 
-  void maybe_publish_map_odom_tf(const std::vector<NodeXY>& pts)
+  static double normalize_angle(double a)
   {
-    if (!publish_map_odom_tf_ || map_odom_published_) return;
-    if (!static_tf_broadcaster_) return;
-    if (pts.empty()) return;
+    constexpr double kPi = 3.14159265358979323846;
+    while (a > kPi) a -= 2.0 * kPi;
+    while (a < -kPi) a += 2.0 * kPi;
+    return a;
+  }
 
-    double yaw = 0.0;
-    if (map_odom_use_path_yaw_) {
-      (void)compute_start_yaw(pts, yaw);
+  static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q)
+  {
+    const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+    const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+    return std::atan2(siny_cosp, cosy_cosp);
+  }
+
+  void init_map_tf_if_needed(const nav_msgs::msg::Odometry & odom)
+  {
+    if (map_tf_initialized_) return;
+    if (!graph_loaded_ || !path_start_valid_) return;
+
+    const double odom_x = odom.pose.pose.position.x;
+    const double odom_y = odom.pose.pose.position.y;
+    const double odom_yaw = yaw_from_quat(odom.pose.pose.orientation);
+
+    double yaw_offset = 0.0;
+    if (map_odom_use_path_yaw_ && path_start_yaw_valid_) {
+      yaw_offset = normalize_angle(path_start_yaw_ - odom_yaw);
     }
-    yaw += map_odom_yaw_offset_;
 
-    geometry_msgs::msg::TransformStamped tf;
-    tf.header.stamp = now();
-    tf.header.frame_id = map_frame_;
-    tf.child_frame_id = odom_frame_;
-    tf.transform.translation.x = pts.front().x + map_odom_x_offset_;
-    tf.transform.translation.y = pts.front().y + map_odom_y_offset_;
-    tf.transform.translation.z = 0.0;
-    tf.transform.rotation.x = 0.0;
-    tf.transform.rotation.y = 0.0;
-    tf.transform.rotation.z = std::sin(yaw * 0.5);
-    tf.transform.rotation.w = std::cos(yaw * 0.5);
+    map_tf_yaw_ = normalize_angle(yaw_offset + map_odom_yaw_offset_);
+    map_tf_c_ = std::cos(map_tf_yaw_);
+    map_tf_s_ = std::sin(map_tf_yaw_);
+    map_tf_x_ = path_start_.x + map_odom_x_offset_ - (map_tf_c_ * odom_x - map_tf_s_ * odom_y);
+    map_tf_y_ = path_start_.y + map_odom_y_offset_ - (map_tf_s_ * odom_x + map_tf_c_ * odom_y);
+    map_tf_initialized_ = true;
 
-    static_tf_broadcaster_->sendTransform(tf);
-    map_odom_published_ = true;
+    if (publish_map_odom_tf_ && static_tf_broadcaster_ && !map_odom_published_) {
+      geometry_msgs::msg::TransformStamped tf;
+      tf.header.stamp = now();
+      tf.header.frame_id = map_frame_;
+      tf.child_frame_id = odom_frame_;
+      tf.transform.translation.x = map_tf_x_;
+      tf.transform.translation.y = map_tf_y_;
+      tf.transform.translation.z = 0.0;
+      tf.transform.rotation.x = 0.0;
+      tf.transform.rotation.y = 0.0;
+      tf.transform.rotation.z = std::sin(map_tf_yaw_ * 0.5);
+      tf.transform.rotation.w = std::cos(map_tf_yaw_ * 0.5);
 
-    RCLCPP_INFO(get_logger(),
-                "Published static map->odom at (%.3f, %.3f, yaw=%.3f) from path start",
-                tf.transform.translation.x, tf.transform.translation.y, yaw);
+      static_tf_broadcaster_->sendTransform(tf);
+      map_odom_published_ = true;
+      RCLCPP_INFO(get_logger(),
+                  "Published static map->odom at (%.3f, %.3f, yaw=%.3f) from path start + odom",
+                  tf.transform.translation.x, tf.transform.translation.y, map_tf_yaw_);
+    }
   }
 
   // ---------------------------
@@ -527,7 +563,9 @@ private:
     cached_path_ = msg;
     graph_loaded_ = true;
 
-    maybe_publish_map_odom_tf(pts);
+    path_start_ = pts.front();
+    path_start_valid_ = true;
+    path_start_yaw_valid_ = compute_start_yaw(pts, path_start_yaw_);
 
     RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu (raw nodes=%zu)",
                 cached_path_.poses.size(), node_ids.size());
@@ -571,6 +609,37 @@ private:
     path_pub_->publish(cached_path_);
   }
 
+  void on_odom(const nav_msgs::msg::Odometry::SharedPtr msg)
+  {
+    if (!msg) return;
+    latest_odom_ = *msg;
+
+    if (!graph_loaded_) return;
+    init_map_tf_if_needed(*msg);
+    if (!map_tf_initialized_) return;
+
+    const double odom_x = msg->pose.pose.position.x;
+    const double odom_y = msg->pose.pose.position.y;
+    const double odom_yaw = yaw_from_quat(msg->pose.pose.orientation);
+
+    const double map_x = map_tf_c_ * odom_x - map_tf_s_ * odom_y + map_tf_x_;
+    const double map_y = map_tf_s_ * odom_x + map_tf_c_ * odom_y + map_tf_y_;
+    const double map_yaw = normalize_angle(odom_yaw + map_tf_yaw_);
+
+    geometry_msgs::msg::PoseStamped out;
+    out.header.stamp = msg->header.stamp;
+    out.header.frame_id = map_frame_;
+    out.pose.position.x = map_x;
+    out.pose.position.y = map_y;
+    out.pose.position.z = msg->pose.pose.position.z;
+    out.pose.orientation.x = 0.0;
+    out.pose.orientation.y = 0.0;
+    out.pose.orientation.z = std::sin(map_yaw * 0.5);
+    out.pose.orientation.w = std::cos(map_yaw * 0.5);
+
+    global_pose_pub_->publish(out);
+  }
+
 private:
   // graph
   std::unordered_map<std::string, NodeXY> nodes_;
@@ -579,6 +648,17 @@ private:
   // state
   bool graph_loaded_{false};
   nav_msgs::msg::Path cached_path_;
+  bool map_tf_initialized_{false};
+  double map_tf_x_{0.0};
+  double map_tf_y_{0.0};
+  double map_tf_yaw_{0.0};
+  double map_tf_c_{1.0};
+  double map_tf_s_{0.0};
+  bool path_start_valid_{false};
+  bool path_start_yaw_valid_{false};
+  NodeXY path_start_{0.0, 0.0};
+  double path_start_yaw_{0.0};
+  std::optional<nav_msgs::msg::Odometry> latest_odom_;
   bool publish_map_odom_tf_{true};
   bool map_odom_use_path_yaw_{true};
   double map_odom_x_offset_{0.0};
@@ -586,10 +666,14 @@ private:
   double map_odom_yaw_offset_{0.0};
   std::string map_frame_{"map"};
   std::string odom_frame_{"odom"};
+  std::string odom_topic_{"/odometry/filtered"};
+  std::string global_pose_topic_{"/global_pose"};
   bool map_odom_published_{false};
 
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_pub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;
