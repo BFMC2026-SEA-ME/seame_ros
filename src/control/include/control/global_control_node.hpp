@@ -48,6 +48,7 @@ private:
   bool compute_path_start_yaw(const nav_msgs::msg::Path & path, double & yaw_out) const;
 
   void publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id);
+  void publish_robot_pose_marker_map(double x, double y, double yaw, const std::string & frame_id);
 
   // ===== Params =====
   void LoadParam();
@@ -97,6 +98,7 @@ private:
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pose_marker_pub_;
 
   rclcpp::TimerBase::SharedPtr timer_;
 };
