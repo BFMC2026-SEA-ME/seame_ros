@@ -122,6 +122,10 @@ max_speed: 50.0 # 하드웨어 속도 상한값
 # 조향 최대각 (rad). 25deg = 0.436332 rad
 max_angular_z: 0.436332  # steer max val
 
+# 목표점(경로 마지막 점) 근처 정지 옵션
+stop_at_goal: true
+goal_stop_dist: 0.30 # [m]
+
 
 # speed Pid params
 slope_speed_kp: 15.0

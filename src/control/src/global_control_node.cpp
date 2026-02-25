@@ -18,6 +18,8 @@ GlobalControlNode::GlobalControlNode()
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   cmd_topic_   = declare_parameter("cmd_topic",   cmd_topic_);
   steer_sign_  = declare_parameter("steer_sign",  steer_sign_);
+  stop_at_goal_ = declare_parameter("stop_at_goal", stop_at_goal_);
+  goal_stop_dist_ = declare_parameter("goal_stop_dist", goal_stop_dist_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -52,6 +54,7 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
 {
   if (!msg || msg->poses.empty()) return;
   latest_path_ = *msg;
+  goal_reached_ = false;
 }
 
 void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -210,6 +213,37 @@ void GlobalControlNode::on_timer()
   const double y = pose.pose.position.y;
   const double yaw = yaw_from_quat(pose.pose.orientation);
 
+  // stop if near goal (last path point)
+  if (stop_at_goal_ && !path.poses.empty())
+  {
+    const auto & goal = path.poses.back().pose.position;
+    const double dist_to_goal = std::hypot(x - goal.x, y - goal.y);
+    if (dist_to_goal <= goal_stop_dist_)
+    {
+      goal_reached_ = true;
+    }
+
+    if (goal_reached_)
+    {
+      ackermann_msgs::msg::AckermannDriveStamped cmd;
+      cmd.header.stamp = this->now();
+      cmd.drive.speed = 0.0;
+      cmd.drive.steering_angle = 0.0;
+      cmd_pub_->publish(cmd);
+
+      const std::string frame_id = !pose.header.frame_id.empty()
+        ? pose.header.frame_id
+        : (path.header.frame_id.empty() ? "map" : path.header.frame_id);
+      geometry_msgs::msg::Point goal_pt;
+      goal_pt.x = goal.x;
+      goal_pt.y = goal.y;
+      goal_pt.z = goal.z;
+      publish_target_marker_map(goal_pt, frame_id);
+      publish_robot_pose_marker_map(x, y, yaw, frame_id);
+      return;
+    }
+  }
+
   Point2D target_base{};
   geometry_msgs::msg::Point target_map{};
   double actual_ld = 0.0;
@@ -293,6 +327,11 @@ void GlobalControlNode::LoadParam()
 
     if (node["steer_sign"])
       steer_sign_         = node["steer_sign"].as<double>();
+
+    if (node["stop_at_goal"])
+      stop_at_goal_       = node["stop_at_goal"].as<bool>();
+    if (node["goal_stop_dist"])
+      goal_stop_dist_     = node["goal_stop_dist"].as<double>();
 
     // (선택) topic override도 yaml에 넣고 싶으면
     if (node["global_path_topic"])
