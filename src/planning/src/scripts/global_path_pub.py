@@ -18,7 +18,7 @@ GRAPHML_PATH = "/home/team1/cmh/seame_ros/src/map/lab/lab_track_v1.graphml"  # T
 FRAME_ID = "map"            # Path 메시지의 frame_id
 
 START_NODE_ID = "1"
-GOAL_NODE_ID = "167"          # 목적지 노드 번호(문자열로)
+GOAL_NODE_ID = "47"          # 목적지 노드 번호(문자열로)
 
 RESAMPLE_DS = 0.10            # [m] 0이면 리샘플링 끔
 PUBLISH_RATE_HZ = 2.0         # Path 재발행 주기(스탬프 갱신용)
