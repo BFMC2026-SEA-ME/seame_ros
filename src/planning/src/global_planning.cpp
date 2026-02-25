@@ -2,8 +2,10 @@
 
 #include <nav_msgs/msg/path.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 
 #include <tinyxml2.h>
+#include <tf2_ros/static_transform_broadcaster.h>
 
 #include <cmath>
 #include <string>
@@ -84,6 +86,18 @@ public:
   GlobalPlanningNode()
   : Node("global_planning")
   {
+    publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
+    map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
+    map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
+    map_odom_y_offset_ = declare_parameter("map_odom_y_offset", map_odom_y_offset_);
+    map_odom_yaw_offset_ = declare_parameter("map_odom_yaw_offset", map_odom_yaw_offset_);
+    map_frame_ = declare_parameter("map_frame", map_frame_);
+    odom_frame_ = declare_parameter("odom_frame", odom_frame_);
+
+    if (publish_map_odom_tf_) {
+      static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(this);
+    }
+
     path_pub_ = create_publisher<nav_msgs::msg::Path>(TOPIC_NAME, rclcpp::QoS(1).transient_local().reliable());
 
     // 주기적으로:
@@ -106,6 +120,12 @@ public:
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 START_NODE_ID.c_str(), GOAL_NODE_ID.c_str(), RESAMPLE_DS);
+    RCLCPP_INFO(get_logger(),
+                "map->odom: publish=%s use_path_yaw=%s offset=(%.3f,%.3f, yaw=%.3f) map=%s odom=%s",
+                publish_map_odom_tf_ ? "true" : "false",
+                map_odom_use_path_yaw_ ? "true" : "false",
+                map_odom_x_offset_, map_odom_y_offset_, map_odom_yaw_offset_,
+                map_frame_.c_str(), odom_frame_.c_str());
   }
 
 private:
@@ -421,6 +441,53 @@ private:
     return out;
   }
 
+  static bool compute_start_yaw(const std::vector<NodeXY>& pts, double& yaw_out)
+  {
+    if (pts.size() < 2) return false;
+    const auto& p0 = pts.front();
+    for (size_t i = 1; i < pts.size(); ++i) {
+      const double dx = pts[i].x - p0.x;
+      const double dy = pts[i].y - p0.y;
+      if (std::hypot(dx, dy) > 1e-3) {
+        yaw_out = std::atan2(dy, dx);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void maybe_publish_map_odom_tf(const std::vector<NodeXY>& pts)
+  {
+    if (!publish_map_odom_tf_ || map_odom_published_) return;
+    if (!static_tf_broadcaster_) return;
+    if (pts.empty()) return;
+
+    double yaw = 0.0;
+    if (map_odom_use_path_yaw_) {
+      (void)compute_start_yaw(pts, yaw);
+    }
+    yaw += map_odom_yaw_offset_;
+
+    geometry_msgs::msg::TransformStamped tf;
+    tf.header.stamp = now();
+    tf.header.frame_id = map_frame_;
+    tf.child_frame_id = odom_frame_;
+    tf.transform.translation.x = pts.front().x + map_odom_x_offset_;
+    tf.transform.translation.y = pts.front().y + map_odom_y_offset_;
+    tf.transform.translation.z = 0.0;
+    tf.transform.rotation.x = 0.0;
+    tf.transform.rotation.y = 0.0;
+    tf.transform.rotation.z = std::sin(yaw * 0.5);
+    tf.transform.rotation.w = std::cos(yaw * 0.5);
+
+    static_tf_broadcaster_->sendTransform(tf);
+    map_odom_published_ = true;
+
+    RCLCPP_INFO(get_logger(),
+                "Published static map->odom at (%.3f, %.3f, yaw=%.3f) from path start",
+                tf.transform.translation.x, tf.transform.translation.y, yaw);
+  }
+
   // ---------------------------
   // Build cached nav_msgs/Path (never throw)
   // ---------------------------
@@ -459,6 +526,8 @@ private:
 
     cached_path_ = msg;
     graph_loaded_ = true;
+
+    maybe_publish_map_odom_tf(pts);
 
     RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu (raw nodes=%zu)",
                 cached_path_.poses.size(), node_ids.size());
@@ -510,9 +579,18 @@ private:
   // state
   bool graph_loaded_{false};
   nav_msgs::msg::Path cached_path_;
+  bool publish_map_odom_tf_{true};
+  bool map_odom_use_path_yaw_{true};
+  double map_odom_x_offset_{0.0};
+  double map_odom_y_offset_{0.0};
+  double map_odom_yaw_offset_{0.0};
+  std::string map_frame_{"map"};
+  std::string odom_frame_{"odom"};
+  bool map_odom_published_{false};
 
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;
 };

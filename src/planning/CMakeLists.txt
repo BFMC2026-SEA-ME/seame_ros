@@ -11,6 +11,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
 
 # 너 프로젝트가 실제로 perception을 써서 필요하면 유지
 find_package(perception REQUIRED)
@@ -98,6 +99,7 @@ ament_target_dependencies(global_planning
   nav_msgs
   visualization_msgs
   std_msgs
+  tf2_ros
   perception
 )
 
