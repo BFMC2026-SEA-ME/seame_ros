@@ -15,7 +15,7 @@ from geometry_msgs.msg import PoseStamped
 # ✅ CONFIG: 여기만 수정하면 됨
 # ============================================================
 GRAPHML_PATH = "/home/team1/cmh/seame_ros/src/map/lab/lab_track_v1.graphml"  # TODO: 절대경로로 수정
-FRAME_ID = "map"            # Path 메시지의 frame_id
+FRAME_ID = "odom"           # Path 메시지의 frame_id
 
 START_NODE_ID = "1"
 GOAL_NODE_ID = "167"          # 목적지 노드 번호(문자열로)

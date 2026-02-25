@@ -17,7 +17,7 @@
 // CONFIG (코드 상수)
 // ============================
 static const std::string GRAPHML_PATH = "/home/team1/cmh/seame_ros/src/map/lab/lab_track_v1.graphml";
-static const std::string FRAME_ID     = "map";
+static const std::string FRAME_ID     = "odom";
 static const std::string START_NODE_ID = "1";
 static const std::string GOAL_NODE_ID  = "167";
 
