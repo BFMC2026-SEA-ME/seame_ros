@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Launch global planning and control nodes together.
-Usage: ros2 launch <package> global_follow.launch.py [use_rviz:=true]
+Usage: ros2 launch <package> global_follow.launch.py [use_rviz:=true] [use_map_odom:=true]
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
@@ -48,6 +48,45 @@ def generate_launch_description() -> LaunchDescription:
         description="RViz config file",
     )
 
+    use_map_odom_arg = DeclareLaunchArgument(
+        "use_map_odom",
+        default_value="true",
+        description="Publish static map->odom transform",
+    )
+    map_odom_x_arg = DeclareLaunchArgument(
+        "map_odom_x",
+        default_value="0.0",
+        description="map->odom x translation",
+    )
+    map_odom_y_arg = DeclareLaunchArgument(
+        "map_odom_y",
+        default_value="0.0",
+        description="map->odom y translation",
+    )
+    map_odom_yaw_arg = DeclareLaunchArgument(
+        "map_odom_yaw",
+        default_value="0.0",
+        description="map->odom yaw (rad)",
+    )
+
+    map_odom_tf = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="map_odom_static_tf",
+        output="screen",
+        arguments=[
+            LaunchConfiguration("map_odom_x"),
+            LaunchConfiguration("map_odom_y"),
+            "0",
+            "0",
+            "0",
+            LaunchConfiguration("map_odom_yaw"),
+            "map",
+            "odom",
+        ],
+        condition=IfCondition(LaunchConfiguration("use_map_odom")),
+    )
+
     rviz_node = Node(
         package="rviz2",
         executable="rviz2",
@@ -60,7 +99,12 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         use_rviz_arg,
         rviz_config_arg,
+        use_map_odom_arg,
+        map_odom_x_arg,
+        map_odom_y_arg,
+        map_odom_yaw_arg,
         PlanningNode,
         controlNode,
+        map_odom_tf,
         rviz_node,
     ])

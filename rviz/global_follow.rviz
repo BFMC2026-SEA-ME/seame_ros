@@ -30,6 +30,7 @@ Visualization Manager:
       Topic:
         Value: /odometry/filtered
       Color: 0; 255; 255
+      Covariance: false
       Keep: 1
     - Class: rviz_default_plugins/Marker
       Enabled: true
@@ -47,7 +48,7 @@ Visualization Manager:
       Alpha: 1
   Enabled: true
   Global Options:
-    Fixed Frame: odom
+    Fixed Frame: map
     Background Color: 48; 48; 48
   Name: root
   Tools:
