@@ -21,7 +21,7 @@ class SimpleMapPublisher(Node):
         super().__init__('simple_map_publisher')
 
         # 파라미터
-        def _default_map_path() -> str:
+        def _candidate_map_paths():
             candidates = []
             try:
                 share_dir = get_package_share_directory('perception')
@@ -40,8 +40,10 @@ class SimpleMapPublisher(Node):
                 repo_root / 'src' / 'map' / 'lab' / 'lab_track.png',
                 repo_root / 'src' / 'map' / 'lab' / 'lab_track.jpg',
             ])
+            return candidates
 
-            for path in candidates:
+        def _default_map_path() -> str:
+            for path in _candidate_map_paths():
                 if path.exists():
                     return str(path)
             return ""
@@ -68,10 +70,21 @@ class SimpleMapPublisher(Node):
         publish_map_to_odom_tf = self.get_parameter('publish_map_to_odom_tf').get_parameter_value().bool_value
 
         if not image_path or not os.path.isfile(image_path):
-            self.get_logger().error(f"Invalid image_path: {image_path}")
+            self.get_logger().warn(
+                f"Invalid image_path: {image_path}. Trying fallback candidates."
+            )
+            image_path = ""
+            for candidate in _candidate_map_paths():
+                if candidate.exists():
+                    image_path = str(candidate)
+                    break
+
+        if not image_path or not os.path.isfile(image_path):
+            self.get_logger().error(f"No valid map image found. image_path: {image_path}")
             raise SystemExit
 
         # PGM 그대로 읽어서 occupancygrid로 변환
+        self.get_logger().info(f"Loading map image: {image_path}")
         img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
         if img is None:
             self.get_logger().error(f"Failed to load image: {image_path}")
