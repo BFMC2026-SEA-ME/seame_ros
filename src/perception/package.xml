@@ -15,11 +15,23 @@
 
   <!-- 공통 의존성 -->
   <depend>rclcpp</depend>
+  <depend>rclpy</depend>
+  <depend>rcl_interfaces</depend>
   <depend>sensor_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>visualization_msgs</depend>
   <depend>cv_bridge</depend>
   <depend>OpenCV</depend>
   <depend>Eigen3</depend>
   <depend>yaml-cpp</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>ament_index_python</depend>
+
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
 
   <!-- 이 패키지가 인터페이스 패키지라는 표시(권장) -->
   <member_of_group>rosidl_interface_packages</member_of_group>
