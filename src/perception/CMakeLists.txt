@@ -90,11 +90,13 @@ install(TARGETS
 
 install(PROGRAMS
   scripts/ipm_lane_detection.py
+  scripts/lab_map_making.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track_v1.graphml
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.png
   DESTINATION share/${PROJECT_NAME}/maps
 )
 

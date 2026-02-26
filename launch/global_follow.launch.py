@@ -119,6 +119,16 @@ def generate_launch_description() -> LaunchDescription:
         }],
     )
 
+    map_making = Node(
+        package="perception",
+        executable="lab_map_making.py",
+        name="map_making",
+        parameters=[{
+            "publish_map_to_odom_tf": False,
+            "use_sim_time": use_sim_time,
+        }],
+    )
+
     PlanningNode = Node(
         package="planning",
         executable="global_planning",
@@ -180,6 +190,7 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_yaw_arg,
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
+        map_making,
         lane_detection_ipm,
         pf_localizer,
         PlanningNode,

@@ -21,9 +21,32 @@ class SimpleMapPublisher(Node):
         super().__init__('simple_map_publisher')
 
         # 파라미터
-        default_image_path = str(
-            Path(get_package_share_directory('lab_test')) / 'maps' / 'lab_track.pgm'
-        )
+        def _default_map_path() -> str:
+            candidates = []
+            try:
+                share_dir = get_package_share_directory('perception')
+                candidates.extend([
+                    Path(share_dir) / 'maps' / 'lab_track.pgm',
+                    Path(share_dir) / 'maps' / 'lab_track.png',
+                    Path(share_dir) / 'maps' / 'lab_track.jpg',
+                ])
+            except Exception:
+                pass
+
+            # fallback: repo src/map/lab/
+            repo_root = Path(__file__).resolve().parents[3]
+            candidates.extend([
+                repo_root / 'src' / 'map' / 'lab' / 'lab_track.pgm',
+                repo_root / 'src' / 'map' / 'lab' / 'lab_track.png',
+                repo_root / 'src' / 'map' / 'lab' / 'lab_track.jpg',
+            ])
+
+            for path in candidates:
+                if path.exists():
+                    return str(path)
+            return ""
+
+        default_image_path = _default_map_path()
         self.declare_parameter('image_path', default_image_path)
         self.declare_parameter('resolution', 0.009444)
         # self.declare_parameter('resolution',0.002378 )
@@ -33,6 +56,7 @@ class SimpleMapPublisher(Node):
         self.declare_parameter('origin_yaw', 0.0)
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('publish_map_to_odom_tf', True)
+        self.declare_parameter('use_sim_time', False)
 
         image_path = self.get_parameter('image_path').get_parameter_value().string_value
         res = self.get_parameter('resolution').get_parameter_value().double_value
