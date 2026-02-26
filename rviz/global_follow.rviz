@@ -6,6 +6,14 @@ Panels:
 Visualization Manager:
   Class: ""
   Displays:
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Map
+      Topic:
+        Value: /map
+      Alpha: 1
+      Color Scheme: map
+      Draw Behind: true
     - Class: rviz_default_plugins/TF
       Enabled: true
       Name: TF
