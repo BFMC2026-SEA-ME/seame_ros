@@ -23,7 +23,7 @@ def generate_launch_description() -> LaunchDescription:
 
     use_map_odom_arg = DeclareLaunchArgument(
         "use_map_odom",
-        default_value="true",
+        default_value="false",
         description="Publish static map->odom transform from path start",
     )
     map_odom_x_arg = DeclareLaunchArgument(
@@ -108,7 +108,7 @@ def generate_launch_description() -> LaunchDescription:
             "init_allow_unknown": True,
             "tf_parent_frame": "map",
             "tf_child_frame": "odom",
-            "publish_map_odom_tf": False,
+            "publish_map_odom_tf": True,
             "map_odom_smoothing_gain": 0.30,
             "max_map_odom_yaw_step_deg": 6.0,
             "jump_dist_thresh_m": 1.20,
