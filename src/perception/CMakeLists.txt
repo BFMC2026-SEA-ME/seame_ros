@@ -97,6 +97,7 @@ install(PROGRAMS
 install(FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track_v1.graphml
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.png
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.pgm
   DESTINATION share/${PROJECT_NAME}/maps
 )
 

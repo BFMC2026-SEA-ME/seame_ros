@@ -61,6 +61,15 @@ def generate_launch_description() -> LaunchDescription:
     if not os.path.exists(lane_filtering_param):
         lane_filtering_param = str(params_dir / "lane_filtering.yaml")
 
+    # map image 경로 (repo map 우선, 없으면 perception share)
+    map_image_path = repo_root / "src" / "map" / "lab" / "lab_track.pgm"
+    if not map_image_path.exists():
+        map_image_path = repo_root / "src" / "map" / "lab" / "lab_track.png"
+    if not map_image_path.exists():
+        map_image_path = Path(perception_share) / "maps" / "lab_track.pgm"
+    if not map_image_path.exists():
+        map_image_path = Path(perception_share) / "maps" / "lab_track.png"
+
     lane_detection_params = []
     if lane_filtering_param and os.path.exists(lane_filtering_param):
         lane_detection_params.append(lane_filtering_param)
@@ -123,7 +132,9 @@ def generate_launch_description() -> LaunchDescription:
         package="perception",
         executable="lab_map_making.py",
         name="map_making",
+        output="screen",
         parameters=[{
+            "image_path": str(map_image_path),
             "publish_map_to_odom_tf": False,
             "use_sim_time": use_sim_time,
         }],
