@@ -58,7 +58,9 @@ class SimpleMapPublisher(Node):
         self.declare_parameter('origin_yaw', 0.0)
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('publish_map_to_odom_tf', True)
-        self.declare_parameter('use_sim_time', False)
+        # use_sim_time is often pre-declared by launch; avoid double declaration
+        if not self.has_parameter('use_sim_time'):
+            self.declare_parameter('use_sim_time', False)
 
         image_path = self.get_parameter('image_path').get_parameter_value().string_value
         res = self.get_parameter('resolution').get_parameter_value().double_value
