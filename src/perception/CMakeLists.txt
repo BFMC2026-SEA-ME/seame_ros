@@ -55,8 +55,10 @@ target_link_libraries(CameraProcessing
   yaml-cpp
 )
 
-rosidl_target_interfaces(CameraProcessing
-  ${PROJECT_NAME} "rosidl_typesupport_cpp"
+rosidl_get_typesupport_target(cpp_typesupport_target
+  ${PROJECT_NAME} "rosidl_typesupport_cpp")
+target_link_libraries(CameraProcessing
+  ${cpp_typesupport_target}
 )
 
 add_executable(new_lane_pf_localizer_nomod

@@ -32,6 +32,7 @@ def generate_launch_description():
     obstacle_roi_filter_param = os.path.join(perception_share, "params", "obstacle_roi_filter.yaml")
     if not os.path.exists(obstacle_roi_filter_param):
         obstacle_roi_filter_param = str(params_dir / "obstacle_roi_filter.yaml")
+        
     detections_msg_topic = "/yolo/detections"
     detections_map_topic = "/yolo/detections_map"
     detections_map_xy_topic = "/yolo/detections_map_xy"

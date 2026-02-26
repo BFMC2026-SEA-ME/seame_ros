@@ -3,9 +3,9 @@
     lane_width: 0.35
     cam_height: 0.2742
     cam_pitch: 0.421149
-    cam_x: 0.07
+    cam_x: -0.032
     cam_y: 0.0
-    cam_z: 0.2742
+    cam_z: 0.24
     x_min: 0.2
     x_max: 0.8
     y_min: -0.2

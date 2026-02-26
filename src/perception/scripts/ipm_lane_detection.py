@@ -15,14 +15,16 @@ from pathlib import Path
 from cv_bridge import CvBridge
 
 
+# 카메라 이미지 ipm 변환, 차선 마스크 추출 후 포인트 클라우드로 출력. 
+
 @dataclass
 class IpmLaneParams:
     lane_width: float = 0.35
     cam_height: float = 0.2742
     cam_pitch: float = 0.421149
-    cam_x: float = 0.07
+    cam_x: float = -0.032
     cam_y: float = 0.0
-    cam_z: float = 0.2742
+    cam_z: float = 0.24
 
     x_min: float = 0.2
     x_max: float = 1.5
