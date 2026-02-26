@@ -994,6 +994,34 @@ private:
   using LaneMsg = sensor_msgs::msg::PointCloud2;
   using PathMsg = nav_msgs::msg::Path;
 
+  bool try_init_from_path_start(const OdomMsg &odom_msg)
+  {
+    if (!cfg_.use_path_start_init_map_odom || !path_start_valid_ || path_start_init_done_) {
+      return false;
+    }
+
+    const double odom_x = odom_msg.pose.pose.position.x;
+    const double odom_y = odom_msg.pose.pose.position.y;
+    const double odom_yaw = quat_to_yaw(odom_msg.pose.pose.orientation);
+    const double path_yaw = normalize_angle(path_start_.yaw + cfg_.path_start_init_yaw_offset);
+    map_odom_yaw_ = normalize_angle(path_yaw - odom_yaw);
+    const double c = std::cos(map_odom_yaw_);
+    const double s = std::sin(map_odom_yaw_);
+    map_odom_x_ = path_start_.x + cfg_.path_start_init_x_offset - (c * odom_x - s * odom_y);
+    map_odom_y_ = path_start_.y + cfg_.path_start_init_y_offset - (s * odom_x + c * odom_y);
+    map_odom_valid_ = true;
+    if (cfg_.publish_map_odom_tf) {
+      publish_map_to_odom_tf(odom_msg.header.stamp);
+    }
+
+    const double map_x = c * odom_x - s * odom_y + map_odom_x_;
+    const double map_y = s * odom_x + c * odom_y + map_odom_y_;
+    const double map_yaw = normalize_angle(odom_yaw + map_odom_yaw_);
+    particle_filter_.initialize_from_pose(map_x, map_y, map_yaw, rng_);
+    path_start_init_done_ = true;
+    return true;
+  }
+
   void map_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
   {
     std::lock_guard<std::mutex> lock(pf_mutex_);
@@ -1171,6 +1199,9 @@ private:
 
     path_start_ = path_points_.front();
     path_start_valid_ = true;
+    if (!particle_filter_.initialized() && last_odom_valid_) {
+      try_init_from_path_start(last_odom_);
+    }
     if (last_path_nearest_idx_ < 0) {
       last_path_nearest_idx_ = 0;
       last_path_nearest_idx_valid_ = false;
@@ -1298,25 +1329,17 @@ private:
     }
 
     if (!particle_filter_.initialized()) {
-      if (cfg_.use_path_start_init_map_odom && path_start_valid_) {
-        const double odom_x = odom_msg.pose.pose.position.x;
-        const double odom_y = odom_msg.pose.pose.position.y;
-        const double odom_yaw = quat_to_yaw(odom_msg.pose.pose.orientation);
-        const double path_yaw = normalize_angle(path_start_.yaw + cfg_.path_start_init_yaw_offset);
-        map_odom_yaw_ = normalize_angle(path_yaw - odom_yaw);
-        const double c = std::cos(map_odom_yaw_);
-        const double s = std::sin(map_odom_yaw_);
-        map_odom_x_ = path_start_.x + cfg_.path_start_init_x_offset - (c * odom_x - s * odom_y);
-        map_odom_y_ = path_start_.y + cfg_.path_start_init_y_offset - (s * odom_x + c * odom_y);
-        map_odom_valid_ = true;
-        if (cfg_.publish_map_odom_tf) {
-          publish_map_to_odom_tf(odom_msg.header.stamp);
-        }
+      if (cfg_.use_path_start_init_map_odom && !path_start_valid_) {
+        // Wait for path to arrive so we can align map->odom to path start.
+        last_odom_ = odom_msg;
+        last_odom_valid_ = true;
+        return;
+      }
 
-        const double map_x = c * odom_x - s * odom_y + map_odom_x_;
-        const double map_y = s * odom_x + c * odom_y + map_odom_y_;
-        const double map_yaw = normalize_angle(odom_yaw + map_odom_yaw_);
-        particle_filter_.initialize_from_pose(map_x, map_y, map_yaw, rng_);
+      if (try_init_from_path_start(odom_msg)) {
+        last_odom_ = odom_msg;
+        last_odom_valid_ = true;
+        return;
       } else if (cfg_.init_mode == "global") {
         if (map_model_.has_map() && !map_model_.free_cells().empty()) {
           particle_filter_.initialize_global(map_model_, rng_);
@@ -1582,6 +1605,7 @@ private:
   bool last_path_nearest_idx_valid_{false};
   LanePFPoseEstimate path_start_{0.0, 0.0, 0.0};
   bool path_start_valid_{false};
+  bool path_start_init_done_{false};
 
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Subscription<OdomMsg>::SharedPtr odom_sub_;
