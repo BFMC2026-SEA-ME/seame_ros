@@ -16,8 +16,8 @@
     x_filter_min: 0.15
     x_filter_max: 1.0
     hsv_s_max: 60.0
-    hsv_v_min: 200.0
-    bgr_white_min: 200
+    hsv_v_min: 170.0
+    bgr_white_min: 180
     downsample_stride: 4
     target_points: 200
     morph_kernel_size: 3
