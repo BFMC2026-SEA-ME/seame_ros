@@ -94,14 +94,6 @@ def generate_launch_description():
         parameters=obj_detect_params,
     )
 
-    # 글로벌 경로 퍼블리셔 (GraphML 기반)
-    global_path = Node(
-        package='perception',
-        executable='global_path_debugging.py',
-        name='global_path',
-        parameters=[{'publish_rate_hz': LaunchConfiguration('path_publish_rate_hz')}],
-    )
-
     # 경로 추종 보조용 edge tracker
     edge_tracker = Node(
         package='planning',
@@ -268,7 +260,6 @@ def generate_launch_description():
         use_sim_time_arg,
         lane_detection_ipm,  # perception/ipm_lane_detection.py
         # lane_centerline,
-        global_path,
         pf_localizer2,
         # local_path,
         # obj_detect,

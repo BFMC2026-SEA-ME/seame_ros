@@ -27,6 +27,8 @@
 
 using std::placeholders::_1;
 
+// pf localizer 
+
 namespace
 {
 double normalize_angle(double a)
@@ -89,7 +91,7 @@ struct LanePFConfig
 
   // Keep estimated pose close to planned global path.
   bool use_path_proximity_filter = true;
-  std::string global_path_topic = "/track_path";
+  std::string global_path_topic = "/global_path";
   double path_soft_gate_dist_m = 0.45;
   double path_hard_gate_dist_m = 1.10;
   double path_pull_gain = 0.45;

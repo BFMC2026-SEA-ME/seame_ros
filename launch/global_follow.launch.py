@@ -9,6 +9,8 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import os
+from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -44,6 +46,78 @@ def generate_launch_description() -> LaunchDescription:
         default_value="true",
         description="Use path start yaw when publishing map->odom",
     )
+    use_sim_time_arg = DeclareLaunchArgument(
+        "use_sim_time",
+        default_value="true",
+        description="Use simulation time (true for rosbag --clock)",
+    )
+    use_sim_time = LaunchConfiguration("use_sim_time")
+
+    # perception 파라미터 경로 (perception -> src/Params fallback)
+    perception_share = get_package_share_directory("perception")
+    repo_root = Path(__file__).resolve().parent.parent
+    params_dir = repo_root / "src" / "Params"
+    lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
+    if not os.path.exists(lane_filtering_param):
+        lane_filtering_param = str(params_dir / "lane_filtering.yaml")
+
+    lane_detection_params = []
+    if lane_filtering_param and os.path.exists(lane_filtering_param):
+        lane_detection_params.append(lane_filtering_param)
+    lane_detection_params.append({"use_sim_time": use_sim_time})
+    lane_detection_ipm = Node(
+        package="perception",
+        executable="ipm_lane_detection.py",
+        name="lane_detection",
+        parameters=lane_detection_params,
+    )
+
+    pf_localizer = Node(
+        package="perception",
+        executable="new_lane_pf_localizer_nomod",
+        name="pf_localizer",
+        parameters=[{
+            "use_sim_time": use_sim_time,
+            "odom_topic": "/odometry/filtered",
+            "lane_center_topic": "/lane_points_base",
+            "pf_pose_topic": "/lane_pf_pose",
+            "global_pose_topic": "/global_pose_odom",
+            "global_pose_stamped_topic": "/global_pose",
+            "motion_xy_noise": 0.01,
+            "motion_yaw_noise_deg": 2.0,
+            "init_sigma_xy": 0.05,
+            "init_sigma_yaw_deg": 180.0,
+            "max_lane_points": 60,
+            "occ_high": 70,
+            "occ_mid": 30,
+            "max_worker_threads": 4,
+            "reset_on_weight_collapse": False,
+            "init_mode": "odom",
+            "init_allow_unknown": True,
+            "tf_parent_frame": "map",
+            "tf_child_frame": "odom",
+            "map_odom_smoothing_gain": 0.30,
+            "max_map_odom_yaw_step_deg": 6.0,
+            "jump_dist_thresh_m": 1.20,
+            "jump_yaw_thresh_deg": 90.0,
+            "max_pose_speed_mps": 2.00,
+            "max_pose_yaw_rate_deg_s": 240.0,
+            "ema_alpha_min": 0.20,
+            "ema_alpha_max": 0.85,
+            "use_path_proximity_filter": True,
+            "global_path_topic": "/global_path",
+            "path_soft_gate_dist_m": 0.10,
+            "path_hard_gate_dist_m": 0.20,
+            "path_pull_gain": 0.65,
+            "use_path_prior": True,
+            "path_prior_sigma_m": 0.12,
+            "path_prior_mix_base": 0.30,
+            "path_prior_uncertainty_gain": 0.60,
+            "path_downsample_stride": 3,
+            "path_local_search_window": 220,
+            "path_local_failover_dist_m": 1.00,
+        }],
+    )
 
     PlanningNode = Node(
         package="planning",
@@ -56,6 +130,8 @@ def generate_launch_description() -> LaunchDescription:
             "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
             "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
             "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
+            # global_planning이 내보내는 pose는 raw로 분리 (PF 보정 pose와 충돌 방지)
+            "global_pose_topic": "/global_pose_raw",
         }],
     )
 
@@ -67,7 +143,12 @@ def generate_launch_description() -> LaunchDescription:
         executable="global_control_node",
         name="global_control_node",
         output="screen",
-        parameters=[{"config_file": config_path}],
+        parameters=[{
+            "config_file": config_path,
+            # 보정된 pose와 global_planning path 사용
+            "pose_topic": "/global_pose",
+            "path_topic": "/global_path",
+        }],
     )
 
     use_rviz_arg = DeclareLaunchArgument(
@@ -98,6 +179,9 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_y_arg,
         map_odom_yaw_arg,
         map_odom_use_path_yaw_arg,
+        use_sim_time_arg,
+        lane_detection_ipm,
+        pf_localizer,
         PlanningNode,
         controlNode,
         rviz_node,

@@ -90,7 +90,6 @@ install(TARGETS
 
 install(PROGRAMS
   scripts/ipm_lane_detection.py
-  scripts/global_path_debugging.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
