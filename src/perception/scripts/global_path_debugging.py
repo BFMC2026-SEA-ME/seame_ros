@@ -77,17 +77,17 @@ class GraphPathPublisher(Node):
         self.publish_rate_hz = float(self.get_parameter('publish_rate_hz').value)
 
         # 전체 Path publisher (MPC에서 보는 path)
-        self.path_pub = self.create_publisher(NavPath, 'track_path', 10)
+        self.path_pub = self.create_publisher(NavPath, 'global_path', 10)
         self.edge_ids_pub = self.create_publisher(
-            Int32MultiArray, 'track_path_edge_ids', 10
+            Int32MultiArray, 'global_path_edge_ids', 10
         )
         self.node_ids_pub = self.create_publisher(
-            Int32MultiArray, 'track_path_node_ids', 10
+            Int32MultiArray, 'global_path_node_ids', 10
         )
 
         # lane을 강하게 쓸 구간만 따로 모은 Path publisher
         self.lane_strong_pub = self.create_publisher(
-            NavPath, 'track_path_lane_strong', 10
+            NavPath, 'global_path_lane_strong', 10
         )
         self.marker_pub = self.create_publisher(MarkerArray, 'graph_markers', 1)
 
