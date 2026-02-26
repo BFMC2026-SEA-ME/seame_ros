@@ -95,6 +95,8 @@ struct LanePFConfig
   double path_soft_gate_dist_m = 0.45;
   double path_hard_gate_dist_m = 1.10;
   double path_pull_gain = 0.45;
+  bool use_path_yaw_prior = true;
+  double path_yaw_gain = 0.35;
   bool use_path_prior = true;
   double path_prior_sigma_m = 0.12;
   double path_prior_mix_base = 0.30;
@@ -160,6 +162,10 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
     "path_hard_gate_dist_m", cfg.path_hard_gate_dist_m);
   cfg.path_pull_gain = node.declare_parameter<double>(
     "path_pull_gain", cfg.path_pull_gain);
+  cfg.use_path_yaw_prior = node.declare_parameter<bool>(
+    "use_path_yaw_prior", cfg.use_path_yaw_prior);
+  cfg.path_yaw_gain = node.declare_parameter<double>(
+    "path_yaw_gain", cfg.path_yaw_gain);
   cfg.use_path_prior = node.declare_parameter<bool>(
     "use_path_prior", cfg.use_path_prior);
   cfg.path_prior_sigma_m = node.declare_parameter<double>(
@@ -194,6 +200,7 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
     cfg.path_hard_gate_dist_m = cfg.path_soft_gate_dist_m;
   }
   cfg.path_pull_gain = std::clamp(cfg.path_pull_gain, 0.0, 1.0);
+  cfg.path_yaw_gain = std::clamp(cfg.path_yaw_gain, 0.0, 1.0);
   if (cfg.path_prior_sigma_m < 0.03) cfg.path_prior_sigma_m = 0.03;
   cfg.path_prior_mix_base = std::clamp(cfg.path_prior_mix_base, 0.0, 1.0);
   cfg.path_prior_uncertainty_gain = std::clamp(cfg.path_prior_uncertainty_gain, 0.0, 1.0);
@@ -1041,7 +1048,7 @@ private:
       path_points_.push_back({
           pose.position.x,
           pose.position.y,
-          quat_to_yaw(pose.orientation)});
+          0.0});
     }
 
     const std::size_t last_idx = path_msg->poses.size() - 1;
@@ -1050,12 +1057,50 @@ private:
       path_points_.push_back({
           pose.position.x,
           pose.position.y,
-          quat_to_yaw(pose.orientation)});
+          0.0});
     }
 
     if (path_points_.empty()) {
       last_path_nearest_idx_valid_ = false;
       return;
+    }
+
+    // Derive path yaw from positions (robust even when orientation is empty).
+    if (path_points_.size() == 1) {
+      path_points_[0].yaw = 0.0;
+    } else {
+      auto compute_yaw = [&](std::size_t idx) -> double {
+        constexpr double kEps = 1e-6;
+        const std::size_t n = path_points_.size();
+        auto dir_yaw = [&](std::size_t a, std::size_t b, double &yaw_out) -> bool {
+          const double dx = path_points_[b].x - path_points_[a].x;
+          const double dy = path_points_[b].y - path_points_[a].y;
+          if (std::hypot(dx, dy) <= kEps) {
+            return false;
+          }
+          yaw_out = std::atan2(dy, dx);
+          return true;
+        };
+
+        double yaw = 0.0;
+        if (idx + 1 < n && dir_yaw(idx, idx + 1, yaw)) {
+          return yaw;
+        }
+        if (idx > 0 && dir_yaw(idx - 1, idx, yaw)) {
+          return yaw;
+        }
+        for (std::size_t j = idx + 1; j < n; ++j) {
+          if (dir_yaw(idx, j, yaw)) return yaw;
+        }
+        for (std::size_t j = idx; j > 0; --j) {
+          if (dir_yaw(j - 1, idx, yaw)) return yaw;
+        }
+        return yaw;
+      };
+
+      for (std::size_t i = 0; i < path_points_.size(); ++i) {
+        path_points_[i].yaw = compute_yaw(i);
+      }
     }
     if (last_path_nearest_idx_ < 0) {
       last_path_nearest_idx_ = 0;
@@ -1165,6 +1210,11 @@ private:
       const double scale = cfg_.path_hard_gate_dist_m / dist_after_pull;
       pose.x = nearest.x + dx * scale;
       pose.y = nearest.y + dy * scale;
+    }
+
+    if (cfg_.use_path_yaw_prior) {
+      const double yaw_err = normalize_angle(nearest.yaw - pose.yaw);
+      pose.yaw = normalize_angle(pose.yaw + cfg_.path_yaw_gain * yaw_err);
     }
   }
 
