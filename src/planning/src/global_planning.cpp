@@ -7,6 +7,7 @@
 
 #include <tinyxml2.h>
 #include <tf2_ros/static_transform_broadcaster.h>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 
 #include <cmath>
 #include <string>
@@ -16,11 +17,11 @@
 #include <limits>
 #include <fstream>
 #include <optional>
+#include <filesystem>
 
 // ============================
 // CONFIG (코드 상수)
 // ============================
-static const std::string GRAPHML_PATH = "/home/team1/cmh/seame_ros/src/map/lab/lab_track_v1.graphml";
 static const std::string FRAME_ID     = "map";
 static const std::string START_NODE_ID = "1";
 static const std::string GOAL_NODE_ID  = "27";
@@ -79,6 +80,20 @@ static std::vector<tinyxml2::XMLElement*> children_by_local(tinyxml2::XMLElement
   return out;
 }
 
+static std::string resolve_graphml_path_default()
+{
+  namespace fs = std::filesystem;
+  try {
+    const auto share = ament_index_cpp::get_package_share_directory("perception");
+    fs::path p = fs::path(share) / "maps" / "lab_track_v1.graphml";
+    if (fs::exists(p)) {
+      return p.string();
+    }
+  } catch (...) {
+  }
+  return std::string("lab_track_v1.graphml");
+}
+
 // ============================
 // GraphML Loader + Planner Node
 // ============================
@@ -88,6 +103,7 @@ public:
   GlobalPlanningNode()
   : Node("global_planning")
   {
+    graphml_path_ = declare_parameter("graphml_path", resolve_graphml_path_default());
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
@@ -124,7 +140,7 @@ public:
     );
 
     RCLCPP_INFO(get_logger(), "global_planning node started.");
-    RCLCPP_INFO(get_logger(), "GraphML: %s", GRAPHML_PATH.c_str());
+    RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 START_NODE_ID.c_str(), GOAL_NODE_ID.c_str(), RESAMPLE_DS);
@@ -146,6 +162,11 @@ private:
   bool load_graphml_safe(const std::string& path)
   {
     using namespace tinyxml2;
+
+    if (path.empty()) {
+      RCLCPP_ERROR(get_logger(), "GraphML path is empty. Set parameter 'graphml_path'.");
+      return false;
+    }
 
     // 파일 존재/읽기 가능 확인
     {
@@ -583,11 +604,11 @@ private:
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
                          "Graph not loaded yet. Retrying load...");
 
-    const bool ok = load_graphml_safe(GRAPHML_PATH);
+    const bool ok = load_graphml_safe(graphml_path_);
     if (!ok) {
       // 실패해도 그냥 살아있기
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
-                            "Failed to load graphml (will retry): %s", GRAPHML_PATH.c_str());
+                            "Failed to load graphml (will retry): %s", graphml_path_.c_str());
     }
   }
 
@@ -668,6 +689,7 @@ private:
   std::string odom_frame_{"odom"};
   std::string odom_topic_{"/odometry/filtered"};
   std::string global_pose_topic_{"/global_pose"};
+  std::string graphml_path_{};
   bool map_odom_published_{false};
 
   // ros

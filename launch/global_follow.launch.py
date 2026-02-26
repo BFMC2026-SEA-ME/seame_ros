@@ -73,6 +73,16 @@ def generate_launch_description() -> LaunchDescription:
             map_image_path = candidate
             break
 
+    # graphml 경로 (repo 우선, 없으면 perception share)
+    graphml_path = None
+    for candidate in (
+        repo_root / "src" / "map" / "lab" / "lab_track_v1.graphml",
+        Path(perception_share) / "maps" / "lab_track_v1.graphml",
+    ):
+        if candidate.exists():
+            graphml_path = candidate
+            break
+
     lane_detection_params = []
     if lane_filtering_param and os.path.exists(lane_filtering_param):
         lane_detection_params.append(lane_filtering_param)
@@ -167,6 +177,7 @@ def generate_launch_description() -> LaunchDescription:
             "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
             # global_planning이 내보내는 pose는 raw로 분리 (PF 보정 pose와 충돌 방지)
             "global_pose_topic": "/global_pose_raw",
+            "graphml_path": str(graphml_path) if graphml_path is not None else "",
         }],
     )
 
