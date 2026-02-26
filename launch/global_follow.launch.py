@@ -23,7 +23,7 @@ def generate_launch_description() -> LaunchDescription:
 
     use_map_odom_arg = DeclareLaunchArgument(
         "use_map_odom",
-        default_value="true",
+        default_value="false",
         description="Publish static map->odom transform from path start",
     )
     map_odom_x_arg = DeclareLaunchArgument(
