@@ -50,7 +50,7 @@ class SimpleMapPublisher(Node):
 
         default_image_path = _default_map_path()
         self.declare_parameter('image_path', default_image_path)
-        self.declare_parameter('resolution', 0.009444)
+        self.declare_parameter('resolution', 0.01008072)
         # self.declare_parameter('resolution',0.002378 )
         self.declare_parameter('frame_id', 'map')
         self.declare_parameter('origin_x', 0.0)

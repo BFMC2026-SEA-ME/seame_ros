@@ -6,1380 +6,1380 @@
   <ns0:key id="d3" for="edge" attr.name="length" attr.type="double" />
   <ns0:graph edgedefault="directed">
     <ns0:node id="1">
-      <ns0:data key="d0">0.4273</ns0:data>
-      <ns0:data key="d1">0.5203</ns0:data>
+      <ns0:data key="d0">0.4135</ns0:data>
+      <ns0:data key="d1">0.5289</ns0:data>
     </ns0:node>
     <ns0:node id="2">
-      <ns0:data key="d0">0.6965</ns0:data>
-      <ns0:data key="d1">0.5147</ns0:data>
+      <ns0:data key="d0">0.6739</ns0:data>
+      <ns0:data key="d1">0.5232</ns0:data>
     </ns0:node>
     <ns0:node id="3">
-      <ns0:data key="d0">0.9657</ns0:data>
-      <ns0:data key="d1">0.5315</ns0:data>
+      <ns0:data key="d0">0.9343</ns0:data>
+      <ns0:data key="d1">0.5402</ns0:data>
     </ns0:node>
     <ns0:node id="4">
-      <ns0:data key="d0">1.2692</ns0:data>
-      <ns0:data key="d1">0.5482</ns0:data>
+      <ns0:data key="d0">1.2280</ns0:data>
+      <ns0:data key="d1">0.5573</ns0:data>
     </ns0:node>
     <ns0:node id="5">
-      <ns0:data key="d0">1.5212</ns0:data>
-      <ns0:data key="d1">0.5315</ns0:data>
+      <ns0:data key="d0">1.4718</ns0:data>
+      <ns0:data key="d1">0.5402</ns0:data>
     </ns0:node>
     <ns0:node id="6">
-      <ns0:data key="d0">1.7962</ns0:data>
-      <ns0:data key="d1">0.5426</ns0:data>
+      <ns0:data key="d0">1.7378</ns0:data>
+      <ns0:data key="d1">0.5516</ns0:data>
     </ns0:node>
     <ns0:node id="7">
-      <ns0:data key="d0">2.0367</ns0:data>
-      <ns0:data key="d1">0.5426</ns0:data>
+      <ns0:data key="d0">1.9705</ns0:data>
+      <ns0:data key="d1">0.5516</ns0:data>
     </ns0:node>
     <ns0:node id="8">
-      <ns0:data key="d0">2.3173</ns0:data>
-      <ns0:data key="d1">0.5426</ns0:data>
+      <ns0:data key="d0">2.2420</ns0:data>
+      <ns0:data key="d1">0.5516</ns0:data>
     </ns0:node>
     <ns0:node id="9">
-      <ns0:data key="d0">2.5579</ns0:data>
-      <ns0:data key="d1">0.5370</ns0:data>
+      <ns0:data key="d0">2.4747</ns0:data>
+      <ns0:data key="d1">0.5459</ns0:data>
     </ns0:node>
     <ns0:node id="10">
-      <ns0:data key="d0">2.8099</ns0:data>
-      <ns0:data key="d1">0.5315</ns0:data>
+      <ns0:data key="d0">2.7186</ns0:data>
+      <ns0:data key="d1">0.5402</ns0:data>
     </ns0:node>
     <ns0:node id="11">
-      <ns0:data key="d0">3.0275</ns0:data>
-      <ns0:data key="d1">0.5315</ns0:data>
+      <ns0:data key="d0">2.9291</ns0:data>
+      <ns0:data key="d1">0.5402</ns0:data>
     </ns0:node>
     <ns0:node id="12">
-      <ns0:data key="d0">3.2394</ns0:data>
-      <ns0:data key="d1">0.5259</ns0:data>
+      <ns0:data key="d0">3.1341</ns0:data>
+      <ns0:data key="d1">0.5345</ns0:data>
     </ns0:node>
     <ns0:node id="13">
-      <ns0:data key="d0">4.1672</ns0:data>
-      <ns0:data key="d1">0.7885</ns0:data>
+      <ns0:data key="d0">4.0318</ns0:data>
+      <ns0:data key="d1">0.8015</ns0:data>
     </ns0:node>
     <ns0:node id="14">
-      <ns0:data key="d0">4.8259</ns0:data>
-      <ns0:data key="d1">0.5426</ns0:data>
+      <ns0:data key="d0">4.6690</ns0:data>
+      <ns0:data key="d1">0.5516</ns0:data>
     </ns0:node>
     <ns0:node id="15">
-      <ns0:data key="d0">5.0550</ns0:data>
-      <ns0:data key="d1">0.5370</ns0:data>
+      <ns0:data key="d0">4.8907</ns0:data>
+      <ns0:data key="d1">0.5459</ns0:data>
     </ns0:node>
     <ns0:node id="16">
-      <ns0:data key="d0">5.2726</ns0:data>
-      <ns0:data key="d1">0.5315</ns0:data>
+      <ns0:data key="d0">5.1012</ns0:data>
+      <ns0:data key="d1">0.5402</ns0:data>
     </ns0:node>
     <ns0:node id="17">
-      <ns0:data key="d0">5.5074</ns0:data>
-      <ns0:data key="d1">0.5594</ns0:data>
+      <ns0:data key="d0">5.3284</ns0:data>
+      <ns0:data key="d1">0.5686</ns0:data>
     </ns0:node>
     <ns0:node id="18">
-      <ns0:data key="d0">5.7652</ns0:data>
-      <ns0:data key="d1">0.5370</ns0:data>
+      <ns0:data key="d0">5.5778</ns0:data>
+      <ns0:data key="d1">0.5459</ns0:data>
     </ns0:node>
     <ns0:node id="19">
-      <ns0:data key="d0">6.0515</ns0:data>
-      <ns0:data key="d1">0.5426</ns0:data>
+      <ns0:data key="d0">5.8548</ns0:data>
+      <ns0:data key="d1">0.5516</ns0:data>
     </ns0:node>
     <ns0:node id="20">
-      <ns0:data key="d0">6.3150</ns0:data>
-      <ns0:data key="d1">0.5482</ns0:data>
+      <ns0:data key="d0">6.1097</ns0:data>
+      <ns0:data key="d1">0.5573</ns0:data>
     </ns0:node>
     <ns0:node id="21">
-      <ns0:data key="d0">6.5612</ns0:data>
-      <ns0:data key="d1">0.5873</ns0:data>
+      <ns0:data key="d0">6.3480</ns0:data>
+      <ns0:data key="d1">0.5970</ns0:data>
     </ns0:node>
     <ns0:node id="22">
-      <ns0:data key="d0">6.7961</ns0:data>
-      <ns0:data key="d1">0.6823</ns0:data>
+      <ns0:data key="d0">6.5752</ns0:data>
+      <ns0:data key="d1">0.6936</ns0:data>
     </ns0:node>
     <ns0:node id="23">
-      <ns0:data key="d0">6.9736</ns0:data>
-      <ns0:data key="d1">0.7885</ns0:data>
+      <ns0:data key="d0">6.7469</ns0:data>
+      <ns0:data key="d1">0.8015</ns0:data>
     </ns0:node>
     <ns0:node id="24">
-      <ns0:data key="d0">7.1397</ns0:data>
-      <ns0:data key="d1">0.9338</ns0:data>
+      <ns0:data key="d0">6.9076</ns0:data>
+      <ns0:data key="d1">0.9492</ns0:data>
     </ns0:node>
     <ns0:node id="25">
-      <ns0:data key="d0">7.2542</ns0:data>
-      <ns0:data key="d1">1.1070</ns0:data>
+      <ns0:data key="d0">7.0185</ns0:data>
+      <ns0:data key="d1">1.1253</ns0:data>
     </ns0:node>
     <ns0:node id="26">
-      <ns0:data key="d0">7.3459</ns0:data>
-      <ns0:data key="d1">1.3082</ns0:data>
+      <ns0:data key="d0">7.1071</ns0:data>
+      <ns0:data key="d1">1.3298</ns0:data>
     </ns0:node>
     <ns0:node id="27">
-      <ns0:data key="d0">7.3688</ns0:data>
-      <ns0:data key="d1">1.5597</ns0:data>
+      <ns0:data key="d0">7.1293</ns0:data>
+      <ns0:data key="d1">1.5854</ns0:data>
     </ns0:node>
     <ns0:node id="28">
-      <ns0:data key="d0">7.3745</ns0:data>
-      <ns0:data key="d1">1.7609</ns0:data>
+      <ns0:data key="d0">7.1348</ns0:data>
+      <ns0:data key="d1">1.7899</ns0:data>
     </ns0:node>
     <ns0:node id="29">
-      <ns0:data key="d0">7.3802</ns0:data>
-      <ns0:data key="d1">1.9900</ns0:data>
+      <ns0:data key="d0">7.1404</ns0:data>
+      <ns0:data key="d1">2.0228</ns0:data>
     </ns0:node>
     <ns0:node id="30">
-      <ns0:data key="d0">7.1340</ns0:data>
-      <ns0:data key="d1">2.7779</ns0:data>
+      <ns0:data key="d0">6.9021</ns0:data>
+      <ns0:data key="d1">2.8238</ns0:data>
     </ns0:node>
     <ns0:node id="31">
-      <ns0:data key="d0">7.3745</ns0:data>
-      <ns0:data key="d1">3.5491</ns0:data>
+      <ns0:data key="d0">7.1348</ns0:data>
+      <ns0:data key="d1">3.6077</ns0:data>
     </ns0:node>
     <ns0:node id="32">
-      <ns0:data key="d0">7.3745</ns0:data>
-      <ns0:data key="d1">3.7503</ns0:data>
+      <ns0:data key="d0">7.1348</ns0:data>
+      <ns0:data key="d1">3.8122</ns0:data>
     </ns0:node>
     <ns0:node id="33">
-      <ns0:data key="d0">7.3631</ns0:data>
-      <ns0:data key="d1">3.9962</ns0:data>
+      <ns0:data key="d0">7.1237</ns0:data>
+      <ns0:data key="d1">4.0621</ns0:data>
     </ns0:node>
     <ns0:node id="34">
-      <ns0:data key="d0">7.3516</ns0:data>
-      <ns0:data key="d1">4.2029</ns0:data>
+      <ns0:data key="d0">7.1127</ns0:data>
+      <ns0:data key="d1">4.2723</ns0:data>
     </ns0:node>
     <ns0:node id="35">
-      <ns0:data key="d0">7.3344</ns0:data>
-      <ns0:data key="d1">4.4209</ns0:data>
+      <ns0:data key="d0">7.0960</ns0:data>
+      <ns0:data key="d1">4.4938</ns0:data>
     </ns0:node>
     <ns0:node id="36">
-      <ns0:data key="d0">7.2657</ns0:data>
-      <ns0:data key="d1">4.6165</ns0:data>
+      <ns0:data key="d0">7.0295</ns0:data>
+      <ns0:data key="d1">4.6926</ns0:data>
     </ns0:node>
     <ns0:node id="37">
-      <ns0:data key="d0">7.1512</ns0:data>
-      <ns0:data key="d1">4.8288</ns0:data>
+      <ns0:data key="d0">6.9187</ns0:data>
+      <ns0:data key="d1">4.9085</ns0:data>
     </ns0:node>
     <ns0:node id="38">
-      <ns0:data key="d0">6.9736</ns0:data>
-      <ns0:data key="d1">4.9797</ns0:data>
+      <ns0:data key="d0">6.7469</ns0:data>
+      <ns0:data key="d1">5.0619</ns0:data>
     </ns0:node>
     <ns0:node id="39">
-      <ns0:data key="d0">6.8190</ns0:data>
-      <ns0:data key="d1">5.1194</ns0:data>
+      <ns0:data key="d0">6.5973</ns0:data>
+      <ns0:data key="d1">5.2039</ns0:data>
     </ns0:node>
     <ns0:node id="40">
-      <ns0:data key="d0">6.6128</ns0:data>
-      <ns0:data key="d1">5.1920</ns0:data>
+      <ns0:data key="d0">6.3979</ns0:data>
+      <ns0:data key="d1">5.2777</ns0:data>
     </ns0:node>
     <ns0:node id="41">
-      <ns0:data key="d0">6.4009</ns0:data>
-      <ns0:data key="d1">5.2200</ns0:data>
+      <ns0:data key="d0">6.1928</ns0:data>
+      <ns0:data key="d1">5.3061</ns0:data>
     </ns0:node>
     <ns0:node id="42">
-      <ns0:data key="d0">6.1890</ns0:data>
-      <ns0:data key="d1">5.2367</ns0:data>
+      <ns0:data key="d0">5.9878</ns0:data>
+      <ns0:data key="d1">5.3232</ns0:data>
     </ns0:node>
     <ns0:node id="43">
-      <ns0:data key="d0">5.9599</ns0:data>
-      <ns0:data key="d1">5.2367</ns0:data>
+      <ns0:data key="d0">5.7662</ns0:data>
+      <ns0:data key="d1">5.3232</ns0:data>
     </ns0:node>
     <ns0:node id="44">
-      <ns0:data key="d0">5.7079</ns0:data>
-      <ns0:data key="d1">5.2479</ns0:data>
+      <ns0:data key="d0">5.5224</ns0:data>
+      <ns0:data key="d1">5.3345</ns0:data>
     </ns0:node>
     <ns0:node id="45">
-      <ns0:data key="d0">5.4902</ns0:data>
-      <ns0:data key="d1">5.2479</ns0:data>
+      <ns0:data key="d0">5.3118</ns0:data>
+      <ns0:data key="d1">5.3345</ns0:data>
     </ns0:node>
     <ns0:node id="46">
-      <ns0:data key="d0">5.3184</ns0:data>
-      <ns0:data key="d1">5.2479</ns0:data>
+      <ns0:data key="d0">5.1456</ns0:data>
+      <ns0:data key="d1">5.3345</ns0:data>
     </ns0:node>
     <ns0:node id="47">
-      <ns0:data key="d0">5.0779</ns0:data>
-      <ns0:data key="d1">5.2312</ns0:data>
+      <ns0:data key="d0">4.9128</ns0:data>
+      <ns0:data key="d1">5.3175</ns0:data>
     </ns0:node>
     <ns0:node id="48">
-      <ns0:data key="d0">4.7801</ns0:data>
-      <ns0:data key="d1">5.2367</ns0:data>
+      <ns0:data key="d0">4.6247</ns0:data>
+      <ns0:data key="d1">5.3232</ns0:data>
     </ns0:node>
     <ns0:node id="49">
-      <ns0:data key="d0">4.6140</ns0:data>
-      <ns0:data key="d1">5.2479</ns0:data>
+      <ns0:data key="d0">4.4640</ns0:data>
+      <ns0:data key="d1">5.3345</ns0:data>
     </ns0:node>
     <ns0:node id="50">
-      <ns0:data key="d0">4.4479</ns0:data>
-      <ns0:data key="d1">5.2367</ns0:data>
+      <ns0:data key="d0">4.3033</ns0:data>
+      <ns0:data key="d1">5.3232</ns0:data>
     </ns0:node>
     <ns0:node id="51">
-      <ns0:data key="d0">4.2761</ns0:data>
-      <ns0:data key="d1">5.2423</ns0:data>
+      <ns0:data key="d0">4.1371</ns0:data>
+      <ns0:data key="d1">5.3289</ns0:data>
     </ns0:node>
     <ns0:node id="52">
-      <ns0:data key="d0">4.1329</ns0:data>
-      <ns0:data key="d1">5.2423</ns0:data>
+      <ns0:data key="d0">3.9986</ns0:data>
+      <ns0:data key="d1">5.3289</ns0:data>
     </ns0:node>
     <ns0:node id="53">
-      <ns0:data key="d0">3.9553</ns0:data>
-      <ns0:data key="d1">5.2479</ns0:data>
+      <ns0:data key="d0">3.8268</ns0:data>
+      <ns0:data key="d1">5.3345</ns0:data>
     </ns0:node>
     <ns0:node id="54">
-      <ns0:data key="d0">3.8064</ns0:data>
-      <ns0:data key="d1">5.2591</ns0:data>
+      <ns0:data key="d0">3.6827</ns0:data>
+      <ns0:data key="d1">5.3459</ns0:data>
     </ns0:node>
     <ns0:node id="55">
-      <ns0:data key="d0">3.6232</ns0:data>
-      <ns0:data key="d1">5.2591</ns0:data>
+      <ns0:data key="d0">3.5054</ns0:data>
+      <ns0:data key="d1">5.3459</ns0:data>
     </ns0:node>
     <ns0:node id="56">
-      <ns0:data key="d0">3.4227</ns0:data>
-      <ns0:data key="d1">5.2591</ns0:data>
+      <ns0:data key="d0">3.3115</ns0:data>
+      <ns0:data key="d1">5.3459</ns0:data>
     </ns0:node>
     <ns0:node id="57">
-      <ns0:data key="d0">3.1421</ns0:data>
-      <ns0:data key="d1">5.2647</ns0:data>
+      <ns0:data key="d0">3.0399</ns0:data>
+      <ns0:data key="d1">5.3516</ns0:data>
     </ns0:node>
     <ns0:node id="58">
-      <ns0:data key="d0">2.9531</ns0:data>
-      <ns0:data key="d1">5.2703</ns0:data>
+      <ns0:data key="d0">2.8571</ns0:data>
+      <ns0:data key="d1">5.3573</ns0:data>
     </ns0:node>
     <ns0:node id="59">
-      <ns0:data key="d0">2.7354</ns0:data>
-      <ns0:data key="d1">5.2703</ns0:data>
+      <ns0:data key="d0">2.6465</ns0:data>
+      <ns0:data key="d1">5.3573</ns0:data>
     </ns0:node>
     <ns0:node id="60">
-      <ns0:data key="d0">2.5350</ns0:data>
-      <ns0:data key="d1">5.2759</ns0:data>
+      <ns0:data key="d0">2.4526</ns0:data>
+      <ns0:data key="d1">5.3629</ns0:data>
     </ns0:node>
     <ns0:node id="61">
-      <ns0:data key="d0">2.2085</ns0:data>
-      <ns0:data key="d1">5.2535</ns0:data>
+      <ns0:data key="d0">2.1367</ns0:data>
+      <ns0:data key="d1">5.3402</ns0:data>
     </ns0:node>
     <ns0:node id="62">
-      <ns0:data key="d0">1.9794</ns0:data>
-      <ns0:data key="d1">5.2312</ns0:data>
+      <ns0:data key="d0">1.9151</ns0:data>
+      <ns0:data key="d1">5.3175</ns0:data>
     </ns0:node>
     <ns0:node id="63">
-      <ns0:data key="d0">1.7732</ns0:data>
-      <ns0:data key="d1">5.2256</ns0:data>
+      <ns0:data key="d0">1.7156</ns0:data>
+      <ns0:data key="d1">5.3118</ns0:data>
     </ns0:node>
     <ns0:node id="64">
-      <ns0:data key="d0">1.6014</ns0:data>
-      <ns0:data key="d1">5.1809</ns0:data>
+      <ns0:data key="d0">1.5494</ns0:data>
+      <ns0:data key="d1">5.2664</ns0:data>
     </ns0:node>
     <ns0:node id="65">
-      <ns0:data key="d0">1.4296</ns0:data>
-      <ns0:data key="d1">5.1082</ns0:data>
+      <ns0:data key="d0">1.3831</ns0:data>
+      <ns0:data key="d1">5.1925</ns0:data>
     </ns0:node>
     <ns0:node id="66">
-      <ns0:data key="d0">1.2521</ns0:data>
-      <ns0:data key="d1">5.0467</ns0:data>
+      <ns0:data key="d0">1.2114</ns0:data>
+      <ns0:data key="d1">5.1300</ns0:data>
     </ns0:node>
     <ns0:node id="67">
-      <ns0:data key="d0">1.0917</ns0:data>
-      <ns0:data key="d1">4.9462</ns0:data>
+      <ns0:data key="d0">1.0562</ns0:data>
+      <ns0:data key="d1">5.0278</ns0:data>
     </ns0:node>
     <ns0:node id="68">
-      <ns0:data key="d0">0.9485</ns0:data>
-      <ns0:data key="d1">4.8176</ns0:data>
+      <ns0:data key="d0">0.9177</ns0:data>
+      <ns0:data key="d1">4.8971</ns0:data>
     </ns0:node>
     <ns0:node id="69">
-      <ns0:data key="d0">0.8454</ns0:data>
-      <ns0:data key="d1">4.6444</ns0:data>
+      <ns0:data key="d0">0.8180</ns0:data>
+      <ns0:data key="d1">4.7210</ns0:data>
     </ns0:node>
     <ns0:node id="70">
-      <ns0:data key="d0">0.7652</ns0:data>
-      <ns0:data key="d1">4.4432</ns0:data>
+      <ns0:data key="d0">0.7404</ns0:data>
+      <ns0:data key="d1">4.5165</ns0:data>
     </ns0:node>
     <ns0:node id="71">
-      <ns0:data key="d0">0.7423</ns0:data>
-      <ns0:data key="d1">4.2197</ns0:data>
+      <ns0:data key="d0">0.7182</ns0:data>
+      <ns0:data key="d1">4.2893</ns0:data>
     </ns0:node>
     <ns0:node id="72">
-      <ns0:data key="d0">0.7309</ns0:data>
-      <ns0:data key="d1">3.9682</ns0:data>
+      <ns0:data key="d0">0.7071</ns0:data>
+      <ns0:data key="d1">4.0337</ns0:data>
     </ns0:node>
     <ns0:node id="73">
-      <ns0:data key="d0">0.7309</ns0:data>
-      <ns0:data key="d1">3.7223</ns0:data>
+      <ns0:data key="d0">0.7071</ns0:data>
+      <ns0:data key="d1">3.7838</ns0:data>
     </ns0:node>
     <ns0:node id="74">
-      <ns0:data key="d0">1.0287</ns0:data>
-      <ns0:data key="d1">2.8617</ns0:data>
+      <ns0:data key="d0">0.9953</ns0:data>
+      <ns0:data key="d1">2.9090</ns0:data>
     </ns0:node>
     <ns0:node id="75">
-      <ns0:data key="d0">0.7309</ns0:data>
-      <ns0:data key="d1">1.9900</ns0:data>
+      <ns0:data key="d0">0.7071</ns0:data>
+      <ns0:data key="d1">2.0228</ns0:data>
     </ns0:node>
     <ns0:node id="76">
-      <ns0:data key="d0">0.7080</ns0:data>
-      <ns0:data key="d1">1.7665</ns0:data>
+      <ns0:data key="d0">0.6850</ns0:data>
+      <ns0:data key="d1">1.7956</ns0:data>
     </ns0:node>
     <ns0:node id="77">
-      <ns0:data key="d0">0.7252</ns0:data>
-      <ns0:data key="d1">1.4982</ns0:data>
+      <ns0:data key="d0">0.7016</ns0:data>
+      <ns0:data key="d1">1.5229</ns0:data>
     </ns0:node>
     <ns0:node id="78">
-      <ns0:data key="d0">0.7824</ns0:data>
-      <ns0:data key="d1">1.2579</ns0:data>
+      <ns0:data key="d0">0.7570</ns0:data>
+      <ns0:data key="d1">1.2787</ns0:data>
     </ns0:node>
     <ns0:node id="79">
-      <ns0:data key="d0">0.8912</ns0:data>
-      <ns0:data key="d1">1.0344</ns0:data>
+      <ns0:data key="d0">0.8623</ns0:data>
+      <ns0:data key="d1">1.0515</ns0:data>
     </ns0:node>
     <ns0:node id="80">
-      <ns0:data key="d0">1.0402</ns0:data>
-      <ns0:data key="d1">0.8779</ns0:data>
+      <ns0:data key="d0">1.0063</ns0:data>
+      <ns0:data key="d1">0.8924</ns0:data>
     </ns0:node>
     <ns0:node id="81">
-      <ns0:data key="d0">1.1432</ns0:data>
-      <ns0:data key="d1">1.9565</ns0:data>
+      <ns0:data key="d0">1.1061</ns0:data>
+      <ns0:data key="d1">1.9887</ns0:data>
     </ns0:node>
     <ns0:node id="82">
-      <ns0:data key="d0">1.1490</ns0:data>
-      <ns0:data key="d1">1.6994</ns0:data>
+      <ns0:data key="d0">1.1116</ns0:data>
+      <ns0:data key="d1">1.7274</ns0:data>
     </ns0:node>
     <ns0:node id="83">
-      <ns0:data key="d0">1.1547</ns0:data>
-      <ns0:data key="d1">1.4367</ns0:data>
+      <ns0:data key="d0">1.1172</ns0:data>
+      <ns0:data key="d1">1.4605</ns0:data>
     </ns0:node>
     <ns0:node id="84">
-      <ns0:data key="d0">1.2521</ns0:data>
-      <ns0:data key="d1">1.1685</ns0:data>
+      <ns0:data key="d0">1.2114</ns0:data>
+      <ns0:data key="d1">1.1878</ns0:data>
     </ns0:node>
     <ns0:node id="85">
-      <ns0:data key="d0">1.4353</ns0:data>
-      <ns0:data key="d1">1.0009</ns0:data>
+      <ns0:data key="d0">1.3887</ns0:data>
+      <ns0:data key="d1">1.0174</ns0:data>
     </ns0:node>
     <ns0:node id="86">
-      <ns0:data key="d0">1.6873</ns0:data>
-      <ns0:data key="d1">0.8891</ns0:data>
+      <ns0:data key="d0">1.6325</ns0:data>
+      <ns0:data key="d1">0.9038</ns0:data>
     </ns0:node>
     <ns0:node id="87">
-      <ns0:data key="d0">1.9622</ns0:data>
-      <ns0:data key="d1">0.8779</ns0:data>
+      <ns0:data key="d0">1.8985</ns0:data>
+      <ns0:data key="d1">0.8924</ns0:data>
     </ns0:node>
     <ns0:node id="88">
-      <ns0:data key="d0">2.2601</ns0:data>
-      <ns0:data key="d1">0.8947</ns0:data>
+      <ns0:data key="d0">2.1866</ns0:data>
+      <ns0:data key="d1">0.9095</ns0:data>
     </ns0:node>
     <ns0:node id="89">
-      <ns0:data key="d0">2.5636</ns0:data>
-      <ns0:data key="d1">0.9003</ns0:data>
+      <ns0:data key="d0">2.4803</ns0:data>
+      <ns0:data key="d1">0.9151</ns0:data>
     </ns0:node>
     <ns0:node id="90">
-      <ns0:data key="d0">2.8500</ns0:data>
-      <ns0:data key="d1">0.9059</ns0:data>
+      <ns0:data key="d0">2.7573</ns0:data>
+      <ns0:data key="d1">0.9208</ns0:data>
     </ns0:node>
     <ns0:node id="91">
-      <ns0:data key="d0">3.1764</ns0:data>
-      <ns0:data key="d1">0.9170</ns0:data>
+      <ns0:data key="d0">3.0732</ns0:data>
+      <ns0:data key="d1">0.9322</ns0:data>
     </ns0:node>
     <ns0:node id="92">
-      <ns0:data key="d0">4.8373</ns0:data>
-      <ns0:data key="d1">0.8835</ns0:data>
+      <ns0:data key="d0">4.6801</ns0:data>
+      <ns0:data key="d1">0.8981</ns0:data>
     </ns0:node>
     <ns0:node id="93">
-      <ns0:data key="d0">5.1008</ns0:data>
-      <ns0:data key="d1">0.8779</ns0:data>
+      <ns0:data key="d0">4.9350</ns0:data>
+      <ns0:data key="d1">0.8924</ns0:data>
     </ns0:node>
     <ns0:node id="94">
-      <ns0:data key="d0">5.3700</ns0:data>
-      <ns0:data key="d1">0.8835</ns0:data>
+      <ns0:data key="d0">5.1954</ns0:data>
+      <ns0:data key="d1">0.8981</ns0:data>
     </ns0:node>
     <ns0:node id="95">
-      <ns0:data key="d0">5.6735</ns0:data>
-      <ns0:data key="d1">0.9003</ns0:data>
+      <ns0:data key="d0">5.4891</ns0:data>
+      <ns0:data key="d1">0.9151</ns0:data>
     </ns0:node>
     <ns0:node id="96">
-      <ns0:data key="d0">5.9599</ns0:data>
-      <ns0:data key="d1">0.9003</ns0:data>
+      <ns0:data key="d0">5.7662</ns0:data>
+      <ns0:data key="d1">0.9151</ns0:data>
     </ns0:node>
     <ns0:node id="97">
-      <ns0:data key="d0">6.2749</ns0:data>
-      <ns0:data key="d1">0.9115</ns0:data>
+      <ns0:data key="d0">6.0709</ns0:data>
+      <ns0:data key="d1">0.9265</ns0:data>
     </ns0:node>
     <ns0:node id="98">
-      <ns0:data key="d0">6.5441</ns0:data>
-      <ns0:data key="d1">0.9953</ns0:data>
+      <ns0:data key="d0">6.3314</ns0:data>
+      <ns0:data key="d1">1.0117</ns0:data>
     </ns0:node>
     <ns0:node id="99">
-      <ns0:data key="d0">6.7846</ns0:data>
-      <ns0:data key="d1">1.1629</ns0:data>
+      <ns0:data key="d0">6.5641</ns0:data>
+      <ns0:data key="d1">1.1821</ns0:data>
     </ns0:node>
     <ns0:node id="100">
-      <ns0:data key="d0">6.9221</ns0:data>
-      <ns0:data key="d1">1.3920</ns0:data>
+      <ns0:data key="d0">6.6971</ns0:data>
+      <ns0:data key="d1">1.4150</ns0:data>
     </ns0:node>
     <ns0:node id="101">
-      <ns0:data key="d0">6.9507</ns0:data>
-      <ns0:data key="d1">1.6659</ns0:data>
+      <ns0:data key="d0">6.7248</ns0:data>
+      <ns0:data key="d1">1.6934</ns0:data>
     </ns0:node>
     <ns0:node id="102">
-      <ns0:data key="d0">6.9679</ns0:data>
-      <ns0:data key="d1">1.9565</ns0:data>
+      <ns0:data key="d0">6.7414</ns0:data>
+      <ns0:data key="d1">1.9887</ns0:data>
     </ns0:node>
     <ns0:node id="103">
-      <ns0:data key="d0">6.9736</ns0:data>
-      <ns0:data key="d1">3.6162</ns0:data>
+      <ns0:data key="d0">6.7469</ns0:data>
+      <ns0:data key="d1">3.6758</ns0:data>
     </ns0:node>
     <ns0:node id="104">
-      <ns0:data key="d0">6.9679</ns0:data>
-      <ns0:data key="d1">3.8285</ns0:data>
+      <ns0:data key="d0">6.7414</ns0:data>
+      <ns0:data key="d1">3.8917</ns0:data>
     </ns0:node>
     <ns0:node id="105">
-      <ns0:data key="d0">6.9507</ns0:data>
-      <ns0:data key="d1">4.1470</ns0:data>
+      <ns0:data key="d0">6.7248</ns0:data>
+      <ns0:data key="d1">4.2155</ns0:data>
     </ns0:node>
     <ns0:node id="106">
-      <ns0:data key="d0">6.9049</ns0:data>
-      <ns0:data key="d1">4.4097</ns0:data>
+      <ns0:data key="d0">6.6805</ns0:data>
+      <ns0:data key="d1">4.4825</ns0:data>
     </ns0:node>
     <ns0:node id="107">
-      <ns0:data key="d0">6.7674</ns0:data>
-      <ns0:data key="d1">4.6165</ns0:data>
+      <ns0:data key="d0">6.5475</ns0:data>
+      <ns0:data key="d1">4.6926</ns0:data>
     </ns0:node>
     <ns0:node id="108">
-      <ns0:data key="d0">6.5498</ns0:data>
-      <ns0:data key="d1">4.7673</ns0:data>
+      <ns0:data key="d0">6.3369</ns0:data>
+      <ns0:data key="d1">4.8460</ns0:data>
     </ns0:node>
     <ns0:node id="109">
-      <ns0:data key="d0">6.3264</ns0:data>
-      <ns0:data key="d1">4.8232</ns0:data>
+      <ns0:data key="d0">6.1208</ns0:data>
+      <ns0:data key="d1">4.9028</ns0:data>
     </ns0:node>
     <ns0:node id="110">
-      <ns0:data key="d0">6.0687</ns0:data>
-      <ns0:data key="d1">4.8400</ns0:data>
+      <ns0:data key="d0">5.8715</ns0:data>
+      <ns0:data key="d1">4.9199</ns0:data>
     </ns0:node>
     <ns0:node id="111">
-      <ns0:data key="d0">5.8396</ns0:data>
-      <ns0:data key="d1">4.8512</ns0:data>
+      <ns0:data key="d0">5.6498</ns0:data>
+      <ns0:data key="d1">4.9312</ns0:data>
     </ns0:node>
     <ns0:node id="112">
-      <ns0:data key="d0">5.6392</ns0:data>
-      <ns0:data key="d1">4.8512</ns0:data>
+      <ns0:data key="d0">5.4559</ns0:data>
+      <ns0:data key="d1">4.9312</ns0:data>
     </ns0:node>
     <ns0:node id="113">
-      <ns0:data key="d0">5.4215</ns0:data>
-      <ns0:data key="d1">4.8567</ns0:data>
+      <ns0:data key="d0">5.2453</ns0:data>
+      <ns0:data key="d1">4.9369</ns0:data>
     </ns0:node>
     <ns0:node id="114">
-      <ns0:data key="d0">5.1695</ns0:data>
-      <ns0:data key="d1">4.8567</ns0:data>
+      <ns0:data key="d0">5.0015</ns0:data>
+      <ns0:data key="d1">4.9369</ns0:data>
     </ns0:node>
     <ns0:node id="115">
-      <ns0:data key="d0">4.1787</ns0:data>
-      <ns0:data key="d1">4.7282</ns0:data>
+      <ns0:data key="d0">4.0429</ns0:data>
+      <ns0:data key="d1">4.8062</ns0:data>
     </ns0:node>
     <ns0:node id="116">
-      <ns0:data key="d0">3.2280</ns0:data>
-      <ns0:data key="d1">4.8623</ns0:data>
+      <ns0:data key="d0">3.1231</ns0:data>
+      <ns0:data key="d1">4.9426</ns0:data>
     </ns0:node>
     <ns0:node id="117">
-      <ns0:data key="d0">3.0676</ns0:data>
-      <ns0:data key="d1">4.8512</ns0:data>
+      <ns0:data key="d0">2.9679</ns0:data>
+      <ns0:data key="d1">4.9312</ns0:data>
     </ns0:node>
     <ns0:node id="118">
-      <ns0:data key="d0">2.8672</ns0:data>
-      <ns0:data key="d1">4.8512</ns0:data>
+      <ns0:data key="d0">2.7740</ns0:data>
+      <ns0:data key="d1">4.9312</ns0:data>
     </ns0:node>
     <ns0:node id="119">
-      <ns0:data key="d0">2.6839</ns0:data>
-      <ns0:data key="d1">4.8567</ns0:data>
+      <ns0:data key="d0">2.5967</ns0:data>
+      <ns0:data key="d1">4.9369</ns0:data>
     </ns0:node>
     <ns0:node id="120">
-      <ns0:data key="d0">2.5063</ns0:data>
-      <ns0:data key="d1">4.8623</ns0:data>
+      <ns0:data key="d0">2.4249</ns0:data>
+      <ns0:data key="d1">4.9426</ns0:data>
     </ns0:node>
     <ns0:node id="121">
-      <ns0:data key="d0">2.2944</ns0:data>
-      <ns0:data key="d1">4.8623</ns0:data>
+      <ns0:data key="d0">2.2199</ns0:data>
+      <ns0:data key="d1">4.9426</ns0:data>
     </ns0:node>
     <ns0:node id="122">
-      <ns0:data key="d0">2.0940</ns0:data>
-      <ns0:data key="d1">4.8512</ns0:data>
+      <ns0:data key="d0">2.0259</ns0:data>
+      <ns0:data key="d1">4.9312</ns0:data>
     </ns0:node>
     <ns0:node id="123">
-      <ns0:data key="d0">1.8534</ns0:data>
-      <ns0:data key="d1">4.8344</ns0:data>
+      <ns0:data key="d0">1.7932</ns0:data>
+      <ns0:data key="d1">4.9142</ns0:data>
     </ns0:node>
     <ns0:node id="124">
-      <ns0:data key="d0">1.6243</ns0:data>
-      <ns0:data key="d1">4.8120</ns0:data>
+      <ns0:data key="d0">1.5715</ns0:data>
+      <ns0:data key="d1">4.8915</ns0:data>
     </ns0:node>
     <ns0:node id="125">
-      <ns0:data key="d0">1.4468</ns0:data>
-      <ns0:data key="d1">4.7170</ns0:data>
+      <ns0:data key="d0">1.3998</ns0:data>
+      <ns0:data key="d1">4.7949</ns0:data>
     </ns0:node>
     <ns0:node id="126">
-      <ns0:data key="d0">1.2463</ns0:data>
-      <ns0:data key="d1">4.5550</ns0:data>
+      <ns0:data key="d0">1.2058</ns0:data>
+      <ns0:data key="d1">4.6302</ns0:data>
     </ns0:node>
     <ns0:node id="127">
-      <ns0:data key="d0">1.1490</ns0:data>
-      <ns0:data key="d1">4.3315</ns0:data>
+      <ns0:data key="d0">1.1116</ns0:data>
+      <ns0:data key="d1">4.4029</ns0:data>
     </ns0:node>
     <ns0:node id="128">
-      <ns0:data key="d0">1.1375</ns0:data>
-      <ns0:data key="d1">4.0912</ns0:data>
+      <ns0:data key="d0">1.1005</ns0:data>
+      <ns0:data key="d1">4.1587</ns0:data>
     </ns0:node>
     <ns0:node id="129">
-      <ns0:data key="d0">1.1490</ns0:data>
-      <ns0:data key="d1">3.8285</ns0:data>
+      <ns0:data key="d0">1.1116</ns0:data>
+      <ns0:data key="d1">3.8917</ns0:data>
     </ns0:node>
     <ns0:node id="130">
-      <ns0:data key="d0">2.2372</ns0:data>
-      <ns0:data key="d1">3.0797</ns0:data>
+      <ns0:data key="d0">2.1644</ns0:data>
+      <ns0:data key="d1">3.1305</ns0:data>
     </ns0:node>
     <ns0:node id="131">
-      <ns0:data key="d0">2.4147</ns0:data>
-      <ns0:data key="d1">3.0741</ns0:data>
+      <ns0:data key="d0">2.3362</ns0:data>
+      <ns0:data key="d1">3.1248</ns0:data>
     </ns0:node>
     <ns0:node id="132">
-      <ns0:data key="d0">2.6495</ns0:data>
-      <ns0:data key="d1">3.0797</ns0:data>
+      <ns0:data key="d0">2.5634</ns0:data>
+      <ns0:data key="d1">3.1305</ns0:data>
     </ns0:node>
     <ns0:node id="133">
-      <ns0:data key="d0">2.9187</ns0:data>
-      <ns0:data key="d1">3.0685</ns0:data>
+      <ns0:data key="d0">2.8238</ns0:data>
+      <ns0:data key="d1">3.1192</ns0:data>
     </ns0:node>
     <ns0:node id="134">
-      <ns0:data key="d0">3.1993</ns0:data>
-      <ns0:data key="d1">3.0685</ns0:data>
+      <ns0:data key="d0">3.0954</ns0:data>
+      <ns0:data key="d1">3.1192</ns0:data>
     </ns0:node>
     <ns0:node id="135">
-      <ns0:data key="d0">2.1512</ns0:data>
-      <ns0:data key="d1">2.6829</ns0:data>
+      <ns0:data key="d0">2.0813</ns0:data>
+      <ns0:data key="d1">2.7272</ns0:data>
     </ns0:node>
     <ns0:node id="136">
-      <ns0:data key="d0">2.3689</ns0:data>
-      <ns0:data key="d1">2.6662</ns0:data>
+      <ns0:data key="d0">2.2919</ns0:data>
+      <ns0:data key="d1">2.7102</ns0:data>
     </ns0:node>
     <ns0:node id="137">
-      <ns0:data key="d0">2.5922</ns0:data>
-      <ns0:data key="d1">2.6438</ns0:data>
+      <ns0:data key="d0">2.5080</ns0:data>
+      <ns0:data key="d1">2.6874</ns0:data>
     </ns0:node>
     <ns0:node id="138">
-      <ns0:data key="d0">2.8213</ns0:data>
-      <ns0:data key="d1">2.6438</ns0:data>
+      <ns0:data key="d0">2.7296</ns0:data>
+      <ns0:data key="d1">2.6874</ns0:data>
     </ns0:node>
     <ns0:node id="139">
-      <ns0:data key="d0">3.1249</ns0:data>
-      <ns0:data key="d1">2.6438</ns0:data>
+      <ns0:data key="d0">3.0233</ns0:data>
+      <ns0:data key="d1">2.6874</ns0:data>
     </ns0:node>
     <ns0:node id="140">
-      <ns0:data key="d0">3.9095</ns0:data>
-      <ns0:data key="d1">1.5541</ns0:data>
+      <ns0:data key="d0">3.7824</ns0:data>
+      <ns0:data key="d1">1.5797</ns0:data>
     </ns0:node>
     <ns0:node id="141">
-      <ns0:data key="d0">3.8866</ns0:data>
-      <ns0:data key="d1">1.7832</ns0:data>
+      <ns0:data key="d0">3.7603</ns0:data>
+      <ns0:data key="d1">1.8126</ns0:data>
     </ns0:node>
     <ns0:node id="142">
-      <ns0:data key="d0">3.8866</ns0:data>
-      <ns0:data key="d1">2.0291</ns0:data>
+      <ns0:data key="d0">3.7603</ns0:data>
+      <ns0:data key="d1">2.0626</ns0:data>
     </ns0:node>
     <ns0:node id="143">
-      <ns0:data key="d0">4.3162</ns0:data>
-      <ns0:data key="d1">1.4870</ns0:data>
+      <ns0:data key="d0">4.1759</ns0:data>
+      <ns0:data key="d1">1.5116</ns0:data>
     </ns0:node>
     <ns0:node id="144">
-      <ns0:data key="d0">4.3276</ns0:data>
-      <ns0:data key="d1">1.6882</ns0:data>
+      <ns0:data key="d0">4.1870</ns0:data>
+      <ns0:data key="d1">1.7161</ns0:data>
     </ns0:node>
     <ns0:node id="145">
-      <ns0:data key="d0">4.3333</ns0:data>
-      <ns0:data key="d1">1.9900</ns0:data>
+      <ns0:data key="d0">4.1925</ns0:data>
+      <ns0:data key="d1">2.0228</ns0:data>
     </ns0:node>
     <ns0:node id="146">
-      <ns0:data key="d0">4.9118</ns0:data>
-      <ns0:data key="d1">2.6662</ns0:data>
+      <ns0:data key="d0">4.7521</ns0:data>
+      <ns0:data key="d1">2.7102</ns0:data>
     </ns0:node>
     <ns0:node id="147">
-      <ns0:data key="d0">5.1352</ns0:data>
-      <ns0:data key="d1">2.6662</ns0:data>
+      <ns0:data key="d0">4.9682</ns0:data>
+      <ns0:data key="d1">2.7102</ns0:data>
     </ns0:node>
     <ns0:node id="148">
-      <ns0:data key="d0">5.3872</ns0:data>
-      <ns0:data key="d1">2.6662</ns0:data>
+      <ns0:data key="d0">5.2121</ns0:data>
+      <ns0:data key="d1">2.7102</ns0:data>
     </ns0:node>
     <ns0:node id="149">
-      <ns0:data key="d0">5.6392</ns0:data>
-      <ns0:data key="d1">2.6494</ns0:data>
+      <ns0:data key="d0">5.4559</ns0:data>
+      <ns0:data key="d1">2.6931</ns0:data>
     </ns0:node>
     <ns0:node id="150">
-      <ns0:data key="d0">5.9026</ns0:data>
-      <ns0:data key="d1">2.6494</ns0:data>
+      <ns0:data key="d0">5.7108</ns0:data>
+      <ns0:data key="d1">2.6931</ns0:data>
     </ns0:node>
     <ns0:node id="151">
-      <ns0:data key="d0">4.9003</ns0:data>
-      <ns0:data key="d1">3.0685</ns0:data>
+      <ns0:data key="d0">4.7411</ns0:data>
+      <ns0:data key="d1">3.1192</ns0:data>
     </ns0:node>
     <ns0:node id="152">
-      <ns0:data key="d0">5.1409</ns0:data>
-      <ns0:data key="d1">3.0517</ns0:data>
+      <ns0:data key="d0">4.9738</ns0:data>
+      <ns0:data key="d1">3.1021</ns0:data>
     </ns0:node>
     <ns0:node id="153">
-      <ns0:data key="d0">5.3700</ns0:data>
-      <ns0:data key="d1">3.0462</ns0:data>
+      <ns0:data key="d0">5.1954</ns0:data>
+      <ns0:data key="d1">3.0964</ns0:data>
     </ns0:node>
     <ns0:node id="154">
-      <ns0:data key="d0">5.6392</ns0:data>
-      <ns0:data key="d1">3.0462</ns0:data>
+      <ns0:data key="d0">5.4559</ns0:data>
+      <ns0:data key="d1">3.0964</ns0:data>
     </ns0:node>
     <ns0:node id="155">
-      <ns0:data key="d0">5.9370</ns0:data>
-      <ns0:data key="d1">3.0629</ns0:data>
+      <ns0:data key="d0">5.7440</ns0:data>
+      <ns0:data key="d1">3.1135</ns0:data>
     </ns0:node>
     <ns0:node id="156">
-      <ns0:data key="d0">4.3047</ns0:data>
-      <ns0:data key="d1">4.1582</ns0:data>
+      <ns0:data key="d0">4.1648</ns0:data>
+      <ns0:data key="d1">4.2268</ns0:data>
     </ns0:node>
     <ns0:node id="157">
-      <ns0:data key="d0">4.3162</ns0:data>
-      <ns0:data key="d1">3.9459</ns0:data>
+      <ns0:data key="d0">4.1759</ns0:data>
+      <ns0:data key="d1">4.0110</ns0:data>
     </ns0:node>
     <ns0:node id="158">
-      <ns0:data key="d0">4.3104</ns0:data>
-      <ns0:data key="d1">3.7223</ns0:data>
+      <ns0:data key="d0">4.1703</ns0:data>
+      <ns0:data key="d1">3.7838</ns0:data>
     </ns0:node>
     <ns0:node id="159">
-      <ns0:data key="d0">3.8981</ns0:data>
-      <ns0:data key="d1">4.2085</ns0:data>
+      <ns0:data key="d0">3.7714</ns0:data>
+      <ns0:data key="d1">4.2780</ns0:data>
     </ns0:node>
     <ns0:node id="160">
-      <ns0:data key="d0">3.8981</ns0:data>
-      <ns0:data key="d1">4.0017</ns0:data>
+      <ns0:data key="d0">3.7714</ns0:data>
+      <ns0:data key="d1">4.0678</ns0:data>
     </ns0:node>
     <ns0:node id="161">
-      <ns0:data key="d0">3.9152</ns0:data>
-      <ns0:data key="d1">3.7670</ns0:data>
+      <ns0:data key="d0">3.7880</ns0:data>
+      <ns0:data key="d1">3.8292</ns0:data>
     </ns0:node>
     <ns0:node id="162">
-      <ns0:data key="d0">3.4800</ns0:data>
-      <ns0:data key="d1">2.8953</ns0:data>
+      <ns0:data key="d0">3.3669</ns0:data>
+      <ns0:data key="d1">2.9431</ns0:data>
     </ns0:node>
     <ns0:node id="163">
-      <ns0:data key="d0">4.1214</ns0:data>
-      <ns0:data key="d1">2.2750</ns0:data>
+      <ns0:data key="d0">3.9875</ns0:data>
+      <ns0:data key="d1">2.3125</ns0:data>
     </ns0:node>
     <ns0:node id="164">
-      <ns0:data key="d0">4.7113</ns0:data>
-      <ns0:data key="d1">2.8506</ns0:data>
+      <ns0:data key="d0">4.5582</ns0:data>
+      <ns0:data key="d1">2.8976</ns0:data>
     </ns0:node>
     <ns0:node id="165">
-      <ns0:data key="d0">4.1157</ns0:data>
-      <ns0:data key="d1">3.5100</ns0:data>
+      <ns0:data key="d0">3.9819</ns0:data>
+      <ns0:data key="d1">3.5679</ns0:data>
     </ns0:node>
     <ns0:node id="166">
-      <ns0:data key="d0">3.7205</ns0:data>
-      <ns0:data key="d1">3.3200</ns0:data>
+      <ns0:data key="d0">3.5996</ns0:data>
+      <ns0:data key="d1">3.3748</ns0:data>
     </ns0:node>
     <ns0:node id="167">
-      <ns0:data key="d0">4.5223</ns0:data>
-      <ns0:data key="d1">3.2865</ns0:data>
+      <ns0:data key="d0">4.3753</ns0:data>
+      <ns0:data key="d1">3.3407</ns0:data>
     </ns0:node>
     <ns0:node id="168">
-      <ns0:data key="d0">3.6461</ns0:data>
-      <ns0:data key="d1">2.4370</ns0:data>
+      <ns0:data key="d0">3.5276</ns0:data>
+      <ns0:data key="d1">2.4773</ns0:data>
     </ns0:node>
     <ns0:node id="169">
-      <ns0:data key="d0">4.5510</ns0:data>
-      <ns0:data key="d1">2.4315</ns0:data>
+      <ns0:data key="d0">4.4031</ns0:data>
+      <ns0:data key="d1">2.4716</ns0:data>
     </ns0:node>
     <edge source="1" target="2">
       <data key="d2">false</data>
-      <data key="d3">0.2693</data>
+      <data key="d3">0.2605</data>
     </edge>
     <edge source="2" target="3">
       <data key="d2">false</data>
-      <data key="d3">0.2697</data>
+      <data key="d3">0.2610</data>
     </edge>
     <edge source="3" target="4">
       <data key="d2">false</data>
-      <data key="d3">0.3040</data>
+      <data key="d3">0.2942</data>
     </edge>
     <edge source="4" target="5">
       <data key="d2">false</data>
-      <data key="d3">0.2526</data>
+      <data key="d3">0.2444</data>
     </edge>
     <edge source="5" target="6">
       <data key="d2">false</data>
-      <data key="d3">0.2752</data>
+      <data key="d3">0.2662</data>
     </edge>
     <edge source="6" target="7">
       <data key="d2">false</data>
-      <data key="d3">0.2405</data>
+      <data key="d3">0.2327</data>
     </edge>
     <edge source="7" target="8">
       <data key="d2">false</data>
-      <data key="d3">0.2806</data>
+      <data key="d3">0.2715</data>
     </edge>
     <edge source="8" target="9">
       <data key="d2">false</data>
-      <data key="d3">0.2407</data>
+      <data key="d3">0.2328</data>
     </edge>
     <edge source="9" target="10">
       <data key="d2">false</data>
-      <data key="d3">0.2521</data>
+      <data key="d3">0.2439</data>
     </edge>
     <edge source="10" target="11">
       <data key="d2">false</data>
-      <data key="d3">0.2176</data>
+      <data key="d3">0.2106</data>
     </edge>
     <edge source="11" target="12">
       <data key="d2">false</data>
-      <data key="d3">0.2120</data>
+      <data key="d3">0.2051</data>
     </edge>
     <edge source="14" target="15">
       <data key="d2">false</data>
-      <data key="d3">0.2292</data>
+      <data key="d3">0.2217</data>
     </edge>
     <edge source="15" target="16">
       <data key="d2">false</data>
-      <data key="d3">0.2177</data>
+      <data key="d3">0.2106</data>
     </edge>
     <edge source="16" target="17">
       <data key="d2">false</data>
-      <data key="d3">0.2365</data>
+      <data key="d3">0.2290</data>
     </edge>
     <edge source="17" target="18">
       <data key="d2">false</data>
-      <data key="d3">0.2588</data>
+      <data key="d3">0.2504</data>
     </edge>
     <edge source="18" target="19">
       <data key="d2">false</data>
-      <data key="d3">0.2864</data>
+      <data key="d3">0.2771</data>
     </edge>
     <edge source="19" target="20">
       <data key="d2">false</data>
-      <data key="d3">0.2636</data>
+      <data key="d3">0.2550</data>
     </edge>
     <edge source="20" target="21">
       <data key="d2">false</data>
-      <data key="d3">0.2493</data>
+      <data key="d3">0.2416</data>
     </edge>
     <edge source="21" target="22">
       <data key="d2">false</data>
-      <data key="d3">0.2534</data>
+      <data key="d3">0.2469</data>
     </edge>
     <edge source="22" target="23">
       <data key="d2">false</data>
-      <data key="d3">0.2068</data>
+      <data key="d3">0.2029</data>
     </edge>
     <edge source="23" target="24">
       <data key="d2">false</data>
-      <data key="d3">0.2207</data>
+      <data key="d3">0.2183</data>
     </edge>
     <edge source="24" target="25">
       <data key="d2">false</data>
-      <data key="d3">0.2076</data>
+      <data key="d3">0.2081</data>
     </edge>
     <edge source="25" target="26">
       <data key="d2">false</data>
-      <data key="d3">0.2211</data>
+      <data key="d3">0.2229</data>
     </edge>
     <edge source="26" target="27">
       <data key="d2">false</data>
-      <data key="d3">0.2525</data>
+      <data key="d3">0.2566</data>
     </edge>
     <edge source="27" target="28">
       <data key="d2">false</data>
-      <data key="d3">0.2013</data>
+      <data key="d3">0.2046</data>
     </edge>
     <edge source="28" target="29">
       <data key="d2">false</data>
-      <data key="d3">0.2292</data>
+      <data key="d3">0.2330</data>
     </edge>
     <edge source="31" target="32">
       <data key="d2">false</data>
-      <data key="d3">0.2012</data>
+      <data key="d3">0.2045</data>
     </edge>
     <edge source="32" target="33">
       <data key="d2">false</data>
-      <data key="d3">0.2462</data>
+      <data key="d3">0.2502</data>
     </edge>
     <edge source="33" target="34">
       <data key="d2">false</data>
-      <data key="d3">0.2070</data>
+      <data key="d3">0.2105</data>
     </edge>
     <edge source="34" target="35">
       <data key="d2">false</data>
-      <data key="d3">0.2187</data>
+      <data key="d3">0.2222</data>
     </edge>
     <edge source="35" target="36">
       <data key="d2">false</data>
-      <data key="d3">0.2073</data>
+      <data key="d3">0.2096</data>
     </edge>
     <edge source="36" target="37">
       <data key="d2">false</data>
-      <data key="d3">0.2412</data>
+      <data key="d3">0.2426</data>
     </edge>
     <edge source="37" target="38">
       <data key="d2">false</data>
-      <data key="d3">0.2331</data>
+      <data key="d3">0.2303</data>
     </edge>
     <edge source="38" target="39">
       <data key="d2">false</data>
-      <data key="d3">0.2084</data>
+      <data key="d3">0.2063</data>
     </edge>
     <edge source="39" target="40">
       <data key="d2">false</data>
-      <data key="d3">0.2186</data>
+      <data key="d3">0.2127</data>
     </edge>
     <edge source="40" target="41">
       <data key="d2">false</data>
-      <data key="d3">0.2137</data>
+      <data key="d3">0.2070</data>
     </edge>
     <edge source="41" target="42">
       <data key="d2">false</data>
-      <data key="d3">0.2126</data>
+      <data key="d3">0.2057</data>
     </edge>
     <edge source="42" target="43">
       <data key="d2">false</data>
-      <data key="d3">0.2291</data>
+      <data key="d3">0.2216</data>
     </edge>
     <edge source="43" target="44">
       <data key="d2">false</data>
-      <data key="d3">0.2522</data>
+      <data key="d3">0.2441</data>
     </edge>
     <edge source="44" target="45">
       <data key="d2">false</data>
-      <data key="d3">0.2177</data>
+      <data key="d3">0.2106</data>
     </edge>
     <edge source="45" target="46">
       <data key="d2">false</data>
-      <data key="d3">0.1718</data>
+      <data key="d3">0.1662</data>
     </edge>
     <edge source="46" target="47">
       <data key="d2">false</data>
-      <data key="d3">0.2411</data>
+      <data key="d3">0.2334</data>
     </edge>
     <edge source="47" target="48">
       <data key="d2">false</data>
-      <data key="d3">0.2979</data>
+      <data key="d3">0.2882</data>
     </edge>
     <edge source="48" target="49">
       <data key="d2">false</data>
-      <data key="d3">0.1665</data>
+      <data key="d3">0.1611</data>
     </edge>
     <edge source="49" target="50">
       <data key="d2">false</data>
-      <data key="d3">0.1665</data>
+      <data key="d3">0.1611</data>
     </edge>
     <edge source="50" target="51">
       <data key="d2">false</data>
-      <data key="d3">0.1719</data>
+      <data key="d3">0.1663</data>
     </edge>
     <edge source="51" target="52">
       <data key="d2">false</data>
-      <data key="d3">0.1432</data>
+      <data key="d3">0.1385</data>
     </edge>
     <edge source="52" target="53">
       <data key="d2">false</data>
-      <data key="d3">0.1777</data>
+      <data key="d3">0.1719</data>
     </edge>
     <edge source="53" target="54">
       <data key="d2">false</data>
-      <data key="d3">0.1493</data>
+      <data key="d3">0.1445</data>
     </edge>
     <edge source="54" target="55">
       <data key="d2">false</data>
-      <data key="d3">0.1832</data>
+      <data key="d3">0.1773</data>
     </edge>
     <edge source="55" target="56">
       <data key="d2">false</data>
-      <data key="d3">0.2005</data>
+      <data key="d3">0.1939</data>
     </edge>
     <edge source="56" target="57">
       <data key="d2">false</data>
-      <data key="d3">0.2807</data>
+      <data key="d3">0.2716</data>
     </edge>
     <edge source="57" target="58">
       <data key="d2">false</data>
-      <data key="d3">0.1891</data>
+      <data key="d3">0.1829</data>
     </edge>
     <edge source="58" target="59">
       <data key="d2">false</data>
-      <data key="d3">0.2177</data>
+      <data key="d3">0.2106</data>
     </edge>
     <edge source="59" target="60">
       <data key="d2">false</data>
-      <data key="d3">0.2005</data>
+      <data key="d3">0.1940</data>
     </edge>
     <edge source="60" target="61">
       <data key="d2">false</data>
-      <data key="d3">0.3273</data>
+      <data key="d3">0.3167</data>
     </edge>
     <edge source="61" target="62">
       <data key="d2">false</data>
-      <data key="d3">0.2302</data>
+      <data key="d3">0.2228</data>
     </edge>
     <edge source="62" target="63">
       <data key="d2">false</data>
-      <data key="d3">0.2063</data>
+      <data key="d3">0.1996</data>
     </edge>
     <edge source="63" target="64">
       <data key="d2">false</data>
-      <data key="d3">0.1775</data>
+      <data key="d3">0.1723</data>
     </edge>
     <edge source="64" target="65">
       <data key="d2">false</data>
-      <data key="d3">0.1865</data>
+      <data key="d3">0.1819</data>
     </edge>
     <edge source="65" target="66">
       <data key="d2">false</data>
-      <data key="d3">0.1879</data>
+      <data key="d3">0.1828</data>
     </edge>
     <edge source="66" target="67">
       <data key="d2">false</data>
-      <data key="d3">0.1893</data>
+      <data key="d3">0.1858</data>
     </edge>
     <edge source="67" target="68">
       <data key="d2">false</data>
-      <data key="d3">0.1925</data>
+      <data key="d3">0.1904</data>
     </edge>
     <edge source="68" target="69">
       <data key="d2">false</data>
-      <data key="d3">0.2016</data>
+      <data key="d3">0.2024</data>
     </edge>
     <edge source="69" target="70">
       <data key="d2">false</data>
-      <data key="d3">0.2166</data>
+      <data key="d3">0.2187</data>
     </edge>
     <edge source="70" target="71">
       <data key="d2">false</data>
-      <data key="d3">0.2247</data>
+      <data key="d3">0.2283</data>
     </edge>
     <edge source="71" target="72">
       <data key="d2">false</data>
-      <data key="d3">0.2518</data>
+      <data key="d3">0.2559</data>
     </edge>
     <edge source="72" target="73">
       <data key="d2">false</data>
-      <data key="d3">0.2459</data>
+      <data key="d3">0.2499</data>
     </edge>
     <edge source="75" target="76">
       <data key="d2">false</data>
-      <data key="d3">0.2247</data>
+      <data key="d3">0.2283</data>
     </edge>
     <edge source="76" target="77">
       <data key="d2">false</data>
-      <data key="d3">0.2689</data>
+      <data key="d3">0.2732</data>
     </edge>
     <edge source="77" target="78">
       <data key="d2">false</data>
-      <data key="d3">0.2470</data>
+      <data key="d3">0.2505</data>
     </edge>
     <edge source="78" target="79">
       <data key="d2">false</data>
-      <data key="d3">0.2486</data>
+      <data key="d3">0.2504</data>
     </edge>
     <edge source="79" target="80">
       <data key="d2">false</data>
-      <data key="d3">0.2161</data>
+      <data key="d3">0.2146</data>
     </edge>
     <edge source="12" target="13">
       <data key="d2">false</data>
-      <data key="d3">0.9642</data>
+      <data key="d3">0.9365</data>
     </edge>
     <edge source="13" target="14">
       <data key="d2">false</data>
-      <data key="d3">0.7031</data>
+      <data key="d3">0.6845</data>
     </edge>
     <edge source="29" target="30">
       <data key="d2">false</data>
-      <data key="d3">0.8255</data>
+      <data key="d3">0.8356</data>
     </edge>
     <edge source="30" target="31">
       <data key="d2">false</data>
-      <data key="d3">0.8078</data>
+      <data key="d3">0.8177</data>
     </edge>
     <edge source="73" target="74">
       <data key="d2">false</data>
-      <data key="d3">0.9107</data>
+      <data key="d3">0.9210</data>
     </edge>
     <edge source="74" target="75">
       <data key="d2">false</data>
-      <data key="d3">0.9212</data>
+      <data key="d3">0.9318</data>
     </edge>
     <edge source="80" target="5">
       <data key="d2">false</data>
-      <data key="d3">0.5928</data>
+      <data key="d3">0.5837</data>
     </edge>
     <edge source="74" target="135">
       <data key="d2">false</data>
-      <data key="d3">1.1367</data>
+      <data key="d3">1.1012</data>
     </edge>
     <edge source="13" target="143">
       <data key="d2">false</data>
-      <data key="d3">0.7142</data>
+      <data key="d3">0.7245</data>
     </edge>
     <edge source="30" target="155">
       <data key="d2">false</data>
-      <data key="d3">1.2305</data>
+      <data key="d3">1.1938</data>
     </edge>
     <edge source="81" target="74">
       <data key="d2">false</data>
-      <data key="d3">0.9124</data>
+      <data key="d3">0.9269</data>
     </edge>
     <edge source="74" target="129">
       <data key="d2">false</data>
-      <data key="d3">0.9743</data>
+      <data key="d3">0.9896</data>
     </edge>
     <edge source="103" target="30">
       <data key="d2">false</data>
-      <data key="d3">0.8535</data>
+      <data key="d3">0.8661</data>
     </edge>
     <edge source="30" target="102">
       <data key="d2">false</data>
-      <data key="d3">0.8380</data>
+      <data key="d3">0.8503</data>
     </edge>
     <edge source="92" target="13">
       <data key="d2">false</data>
-      <data key="d3">0.6768</data>
+      <data key="d3">0.6555</data>
     </edge>
     <edge source="13" target="91">
       <data key="d2">false</data>
-      <data key="d3">0.9991</data>
+      <data key="d3">0.9675</data>
     </edge>
     <edge source="161" target="166">
       <data key="d2">false</data>
-      <data key="d3">0.4876</data>
+      <data key="d3">0.4919</data>
     </edge>
     <edge source="166" target="134">
       <data key="d2">false</data>
-      <data key="d3">0.5787</data>
+      <data key="d3">0.5653</data>
     </edge>
     <edge source="166" target="162">
       <data key="d2">false</data>
-      <data key="d3">0.4881</data>
+      <data key="d3">0.4904</data>
     </edge>
     <edge source="162" target="168">
       <data key="d2">false</data>
-      <data key="d3">0.4875</data>
+      <data key="d3">0.4927</data>
     </edge>
     <edge source="139" target="168">
       <data key="d2">false</data>
-      <data key="d3">0.5607</data>
+      <data key="d3">0.5463</data>
     </edge>
     <edge source="168" target="142">
       <data key="d2">false</data>
-      <data key="d3">0.4735</data>
+      <data key="d3">0.4755</data>
     </edge>
     <edge source="168" target="163">
       <data key="d2">false</data>
-      <data key="d3">0.5021</data>
+      <data key="d3">0.4885</data>
     </edge>
     <edge source="163" target="169">
       <data key="d2">false</data>
-      <data key="d3">0.4572</data>
+      <data key="d3">0.4450</data>
     </edge>
     <edge source="169" target="164">
       <data key="d2">false</data>
-      <data key="d3">0.4487</data>
+      <data key="d3">0.4534</data>
     </edge>
     <edge source="145" target="169">
       <data key="d2">false</data>
-      <data key="d3">0.4923</data>
+      <data key="d3">0.4957</data>
     </edge>
     <edge source="169" target="146">
       <data key="d2">false</data>
-      <data key="d3">0.4304</data>
+      <data key="d3">0.4228</data>
     </edge>
     <edge source="164" target="167">
       <data key="d2">false</data>
-      <data key="d3">0.4751</data>
+      <data key="d3">0.4793</data>
     </edge>
     <edge source="167" target="165">
       <data key="d2">false</data>
-      <data key="d3">0.4640</data>
+      <data key="d3">0.4543</data>
     </edge>
     <edge source="151" target="167">
       <data key="d2">false</data>
-      <data key="d3">0.4364</data>
+      <data key="d3">0.4276</data>
     </edge>
     <edge source="167" target="158">
       <data key="d2">false</data>
-      <data key="d3">0.4846</data>
+      <data key="d3">0.4882</data>
     </edge>
     <edge source="165" target="166">
       <data key="d2">false</data>
-      <data key="d3">0.4385</data>
+      <data key="d3">0.4283</data>
     </edge>
     <edge source="135" target="136">
       <data key="d2">false</data>
-      <data key="d3">0.2183</data>
+      <data key="d3">0.2113</data>
     </edge>
     <edge source="136" target="137">
       <data key="d2">false</data>
-      <data key="d3">0.2244</data>
+      <data key="d3">0.2173</data>
     </edge>
     <edge source="137" target="138">
       <data key="d2">false</data>
-      <data key="d3">0.2291</data>
+      <data key="d3">0.2216</data>
     </edge>
     <edge source="138" target="139">
       <data key="d2">false</data>
-      <data key="d3">0.3036</data>
+      <data key="d3">0.2937</data>
     </edge>
     <edge source="142" target="141">
       <data key="d2">false</data>
-      <data key="d3">0.2459</data>
+      <data key="d3">0.2499</data>
     </edge>
     <edge source="141" target="140">
       <data key="d2">false</data>
-      <data key="d3">0.2302</data>
+      <data key="d3">0.2340</data>
     </edge>
     <edge source="91" target="90">
       <data key="d2">false</data>
-      <data key="d3">0.3266</data>
+      <data key="d3">0.3160</data>
     </edge>
     <edge source="90" target="89">
       <data key="d2">false</data>
-      <data key="d3">0.2865</data>
+      <data key="d3">0.2771</data>
     </edge>
     <edge source="89" target="88">
       <data key="d2">false</data>
-      <data key="d3">0.3036</data>
+      <data key="d3">0.2937</data>
     </edge>
     <edge source="88" target="87">
       <data key="d2">false</data>
-      <data key="d3">0.2984</data>
+      <data key="d3">0.2886</data>
     </edge>
     <edge source="87" target="86">
       <data key="d2">false</data>
-      <data key="d3">0.2751</data>
+      <data key="d3">0.2662</data>
     </edge>
     <edge source="86" target="85">
       <data key="d2">false</data>
-      <data key="d3">0.2757</data>
+      <data key="d3">0.2690</data>
     </edge>
     <edge source="85" target="84">
       <data key="d2">false</data>
-      <data key="d3">0.2483</data>
+      <data key="d3">0.2459</data>
     </edge>
     <edge source="84" target="83">
       <data key="d2">false</data>
-      <data key="d3">0.2853</data>
+      <data key="d3">0.2885</data>
     </edge>
     <edge source="83" target="82">
       <data key="d2">false</data>
-      <data key="d3">0.2628</data>
+      <data key="d3">0.2670</data>
     </edge>
     <edge source="82" target="81">
       <data key="d2">false</data>
-      <data key="d3">0.2572</data>
+      <data key="d3">0.2614</data>
     </edge>
     <edge source="143" target="144">
       <data key="d2">false</data>
-      <data key="d3">0.2015</data>
+      <data key="d3">0.2048</data>
     </edge>
     <edge source="144" target="145">
       <data key="d2">false</data>
-      <data key="d3">0.3019</data>
+      <data key="d3">0.3068</data>
     </edge>
     <edge source="102" target="101">
       <data key="d2">false</data>
-      <data key="d3">0.2911</data>
+      <data key="d3">0.2959</data>
     </edge>
     <edge source="101" target="100">
       <data key="d2">false</data>
-      <data key="d3">0.2754</data>
+      <data key="d3">0.2797</data>
     </edge>
     <edge source="100" target="99">
       <data key="d2">false</data>
-      <data key="d3">0.2672</data>
+      <data key="d3">0.2682</data>
     </edge>
     <edge source="99" target="98">
       <data key="d2">false</data>
-      <data key="d3">0.2931</data>
+      <data key="d3">0.2884</data>
     </edge>
     <edge source="98" target="97">
       <data key="d2">false</data>
-      <data key="d3">0.2819</data>
+      <data key="d3">0.2740</data>
     </edge>
     <edge source="97" target="96">
       <data key="d2">false</data>
-      <data key="d3">0.3152</data>
+      <data key="d3">0.3050</data>
     </edge>
     <edge source="96" target="95">
       <data key="d2">false</data>
-      <data key="d3">0.2864</data>
+      <data key="d3">0.2771</data>
     </edge>
     <edge source="95" target="94">
       <data key="d2">false</data>
-      <data key="d3">0.3040</data>
+      <data key="d3">0.2942</data>
     </edge>
     <edge source="94" target="93">
       <data key="d2">false</data>
-      <data key="d3">0.2693</data>
+      <data key="d3">0.2605</data>
     </edge>
     <edge source="93" target="92">
       <data key="d2">false</data>
-      <data key="d3">0.2636</data>
+      <data key="d3">0.2550</data>
     </edge>
     <edge source="129" target="128">
       <data key="d2">false</data>
-      <data key="d3">0.2630</data>
+      <data key="d3">0.2672</data>
     </edge>
     <edge source="128" target="127">
       <data key="d2">false</data>
-      <data key="d3">0.2406</data>
+      <data key="d3">0.2445</data>
     </edge>
     <edge source="127" target="126">
       <data key="d2">false</data>
-      <data key="d3">0.2438</data>
+      <data key="d3">0.2460</data>
     </edge>
     <edge source="126" target="125">
       <data key="d2">false</data>
-      <data key="d3">0.2578</data>
+      <data key="d3">0.2545</data>
     </edge>
     <edge source="125" target="124">
       <data key="d2">false</data>
-      <data key="d3">0.2013</data>
+      <data key="d3">0.1971</data>
     </edge>
     <edge source="124" target="123">
       <data key="d2">false</data>
-      <data key="d3">0.2302</data>
+      <data key="d3">0.2228</data>
     </edge>
     <edge source="123" target="122">
       <data key="d2">false</data>
-      <data key="d3">0.2412</data>
+      <data key="d3">0.2334</data>
     </edge>
     <edge source="122" target="121">
       <data key="d2">false</data>
-      <data key="d3">0.2007</data>
+      <data key="d3">0.1943</data>
     </edge>
     <edge source="121" target="120">
       <data key="d2">false</data>
-      <data key="d3">0.2119</data>
+      <data key="d3">0.2050</data>
     </edge>
     <edge source="120" target="119">
       <data key="d2">false</data>
-      <data key="d3">0.1777</data>
+      <data key="d3">0.1719</data>
     </edge>
     <edge source="119" target="118">
       <data key="d2">false</data>
-      <data key="d3">0.1834</data>
+      <data key="d3">0.1774</data>
     </edge>
     <edge source="118" target="117">
       <data key="d2">false</data>
-      <data key="d3">0.2004</data>
+      <data key="d3">0.1939</data>
     </edge>
     <edge source="117" target="116">
       <data key="d2">false</data>
-      <data key="d3">0.1608</data>
+      <data key="d3">0.1556</data>
     </edge>
     <edge source="116" target="115">
       <data key="d2">false</data>
-      <data key="d3">0.9601</data>
+      <data key="d3">0.9299</data>
     </edge>
     <edge source="115" target="114">
       <data key="d2">false</data>
-      <data key="d3">0.9991</data>
+      <data key="d3">0.9675</data>
     </edge>
     <edge source="114" target="113">
       <data key="d2">false</data>
-      <data key="d3">0.2520</data>
+      <data key="d3">0.2438</data>
     </edge>
     <edge source="113" target="112">
       <data key="d2">false</data>
-      <data key="d3">0.2178</data>
+      <data key="d3">0.2106</data>
     </edge>
     <edge source="112" target="111">
       <data key="d2">false</data>
-      <data key="d3">0.2004</data>
+      <data key="d3">0.1939</data>
     </edge>
     <edge source="111" target="110">
       <data key="d2">false</data>
-      <data key="d3">0.2294</data>
+      <data key="d3">0.2219</data>
     </edge>
     <edge source="110" target="109">
       <data key="d2">false</data>
-      <data key="d3">0.2582</data>
+      <data key="d3">0.2499</data>
     </edge>
     <edge source="109" target="108">
       <data key="d2">false</data>
-      <data key="d3">0.2303</data>
+      <data key="d3">0.2234</data>
     </edge>
     <edge source="108" target="107">
       <data key="d2">false</data>
-      <data key="d3">0.2647</data>
+      <data key="d3">0.2605</data>
     </edge>
     <edge source="107" target="106">
       <data key="d2">false</data>
-      <data key="d3">0.2483</data>
+      <data key="d3">0.2487</data>
     </edge>
     <edge source="106" target="105">
       <data key="d2">false</data>
-      <data key="d3">0.2667</data>
+      <data key="d3">0.2706</data>
     </edge>
     <edge source="105" target="104">
       <data key="d2">false</data>
-      <data key="d3">0.3190</data>
+      <data key="d3">0.3242</data>
     </edge>
     <edge source="104" target="103">
       <data key="d2">false</data>
-      <data key="d3">0.2124</data>
+      <data key="d3">0.2159</data>
     </edge>
     <edge source="134" target="133">
       <data key="d2">false</data>
-      <data key="d3">0.2806</data>
+      <data key="d3">0.2715</data>
     </edge>
     <edge source="133" target="132">
       <data key="d2">false</data>
-      <data key="d3">0.2694</data>
+      <data key="d3">0.2607</data>
     </edge>
     <edge source="132" target="131">
       <data key="d2">false</data>
-      <data key="d3">0.2349</data>
+      <data key="d3">0.2273</data>
     </edge>
     <edge source="131" target="130">
       <data key="d2">false</data>
-      <data key="d3">0.1776</data>
+      <data key="d3">0.1719</data>
     </edge>
     <edge source="155" target="154">
       <data key="d2">false</data>
-      <data key="d3">0.2983</data>
+      <data key="d3">0.2886</data>
     </edge>
     <edge source="154" target="153">
       <data key="d2">false</data>
-      <data key="d3">0.2692</data>
+      <data key="d3">0.2604</data>
     </edge>
     <edge source="153" target="152">
       <data key="d2">false</data>
-      <data key="d3">0.2292</data>
+      <data key="d3">0.2217</data>
     </edge>
     <edge source="152" target="151">
       <data key="d2">false</data>
-      <data key="d3">0.2412</data>
+      <data key="d3">0.2334</data>
     </edge>
     <edge source="146" target="147">
       <data key="d2">false</data>
-      <data key="d3">0.2234</data>
+      <data key="d3">0.2161</data>
     </edge>
     <edge source="147" target="148">
       <data key="d2">false</data>
-      <data key="d3">0.2520</data>
+      <data key="d3">0.2438</data>
     </edge>
     <edge source="148" target="149">
       <data key="d2">false</data>
-      <data key="d3">0.2526</data>
+      <data key="d3">0.2444</data>
     </edge>
     <edge source="149" target="150">
       <data key="d2">false</data>
-      <data key="d3">0.2634</data>
+      <data key="d3">0.2549</data>
     </edge>
     <edge source="159" target="160">
       <data key="d2">false</data>
-      <data key="d3">0.2068</data>
+      <data key="d3">0.2102</data>
     </edge>
     <edge source="160" target="161">
       <data key="d2">false</data>
-      <data key="d3">0.2353</data>
+      <data key="d3">0.2392</data>
     </edge>
     <edge source="158" target="157">
       <data key="d2">false</data>
-      <data key="d3">0.2237</data>
+      <data key="d3">0.2273</data>
     </edge>
     <edge source="157" target="156">
       <data key="d2">false</data>
-      <data key="d3">0.2126</data>
+      <data key="d3">0.2161</data>
     </edge>
   </ns0:graph>
 </ns0:graphml>
