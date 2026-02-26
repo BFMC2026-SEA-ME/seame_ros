@@ -101,6 +101,10 @@ struct LanePFConfig
   bool use_odom_yaw_prior = false;
   double odom_yaw_prior_sigma_deg = 10.0;
   double odom_yaw_prior_mix = 0.5;
+  bool use_path_start_init_map_odom = true;
+  double path_start_init_x_offset = 0.0;
+  double path_start_init_y_offset = 0.0;
+  double path_start_init_yaw_offset = 0.0;
   bool use_path_prior = true;
   double path_prior_sigma_m = 0.12;
   double path_prior_mix_base = 0.30;
@@ -178,6 +182,14 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
     "odom_yaw_prior_sigma_deg", cfg.odom_yaw_prior_sigma_deg);
   cfg.odom_yaw_prior_mix = node.declare_parameter<double>(
     "odom_yaw_prior_mix", cfg.odom_yaw_prior_mix);
+  cfg.use_path_start_init_map_odom = node.declare_parameter<bool>(
+    "use_path_start_init_map_odom", cfg.use_path_start_init_map_odom);
+  cfg.path_start_init_x_offset = node.declare_parameter<double>(
+    "path_start_init_x_offset", cfg.path_start_init_x_offset);
+  cfg.path_start_init_y_offset = node.declare_parameter<double>(
+    "path_start_init_y_offset", cfg.path_start_init_y_offset);
+  cfg.path_start_init_yaw_offset = node.declare_parameter<double>(
+    "path_start_init_yaw_offset", cfg.path_start_init_yaw_offset);
   cfg.use_path_prior = node.declare_parameter<bool>(
     "use_path_prior", cfg.use_path_prior);
   cfg.path_prior_sigma_m = node.declare_parameter<double>(
@@ -482,6 +494,22 @@ public:
     const double y0 = msg.pose.pose.position.y;
     const double yaw0 = quat_to_yaw(msg.pose.pose.orientation);
 
+    std::normal_distribution<double> dist_xy(0.0, init_sigma_xy_);
+    std::normal_distribution<double> dist_yaw(0.0, init_sigma_yaw_);
+
+    for (int i = 0; i < N_; ++i) {
+      particles_[i] = {
+        x0 + dist_xy(rng),
+        y0 + dist_xy(rng),
+        normalize_angle(yaw0 + dist_yaw(rng))};
+      weights_[i] = 1.0 / static_cast<double>(N_);
+    }
+
+    initialized_ = true;
+  }
+
+  void initialize_from_pose(double x0, double y0, double yaw0, std::mt19937 &rng)
+  {
     std::normal_distribution<double> dist_xy(0.0, init_sigma_xy_);
     std::normal_distribution<double> dist_yaw(0.0, init_sigma_yaw_);
 
@@ -1140,6 +1168,9 @@ private:
         path_points_[i].yaw = compute_yaw(i);
       }
     }
+
+    path_start_ = path_points_.front();
+    path_start_valid_ = true;
     if (last_path_nearest_idx_ < 0) {
       last_path_nearest_idx_ = 0;
       last_path_nearest_idx_valid_ = false;
@@ -1267,7 +1298,26 @@ private:
     }
 
     if (!particle_filter_.initialized()) {
-      if (cfg_.init_mode == "global") {
+      if (cfg_.use_path_start_init_map_odom && path_start_valid_) {
+        const double odom_x = odom_msg.pose.pose.position.x;
+        const double odom_y = odom_msg.pose.pose.position.y;
+        const double odom_yaw = quat_to_yaw(odom_msg.pose.pose.orientation);
+        const double path_yaw = normalize_angle(path_start_.yaw + cfg_.path_start_init_yaw_offset);
+        map_odom_yaw_ = normalize_angle(path_yaw - odom_yaw);
+        const double c = std::cos(map_odom_yaw_);
+        const double s = std::sin(map_odom_yaw_);
+        map_odom_x_ = path_start_.x + cfg_.path_start_init_x_offset - (c * odom_x - s * odom_y);
+        map_odom_y_ = path_start_.y + cfg_.path_start_init_y_offset - (s * odom_x + c * odom_y);
+        map_odom_valid_ = true;
+        if (cfg_.publish_map_odom_tf) {
+          publish_map_to_odom_tf(odom_msg.header.stamp);
+        }
+
+        const double map_x = c * odom_x - s * odom_y + map_odom_x_;
+        const double map_y = s * odom_x + c * odom_y + map_odom_y_;
+        const double map_yaw = normalize_angle(odom_yaw + map_odom_yaw_);
+        particle_filter_.initialize_from_pose(map_x, map_y, map_yaw, rng_);
+      } else if (cfg_.init_mode == "global") {
         if (map_model_.has_map() && !map_model_.free_cells().empty()) {
           particle_filter_.initialize_global(map_model_, rng_);
         }
@@ -1530,6 +1580,8 @@ private:
   std::vector<LanePFPoseEstimate> path_points_;
   int last_path_nearest_idx_{0};
   bool last_path_nearest_idx_valid_{false};
+  LanePFPoseEstimate path_start_{0.0, 0.0, 0.0};
+  bool path_start_valid_{false};
 
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Subscription<OdomMsg>::SharedPtr odom_sub_;
