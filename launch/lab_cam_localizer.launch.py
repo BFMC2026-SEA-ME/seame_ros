@@ -8,55 +8,36 @@ from launch.substitutions import LaunchConfiguration
 from launch.event_handlers import OnProcessStart
 from launch_ros.actions import Node
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from ament_index_python.packages import get_package_share_directory, PackageNotFoundError
+from ament_index_python.packages import get_package_share_directory
 
 def generate_launch_description():
 
-    def _optional_package_share(name: str):
-        try:
-            return get_package_share_directory(name)
-        except PackageNotFoundError:
-            return None
-
-    def _optional_path(base: str, *parts: str):
-        if not base:
-            return None
-        path = os.path.join(base, *parts)
-        return path if os.path.exists(path) else None
-
+    # repo 루트 계산 (launch/ -> repo root)
     def _repo_root():
-        # launch/ -> repo root
         return Path(__file__).resolve().parent.parent
 
-    lab_test_share = _optional_package_share("lab_test")
-    perception_share = _optional_package_share("perception")
+    # perception 패키지 기준 경로
+    perception_share = get_package_share_directory("perception")
     repo_root = _repo_root()
     params_dir = repo_root / "src" / "Params"
 
     # planning_share = get_package_share_directory("planning")
-    camera_param = (
-        _optional_path(lab_test_share, "config", "camera.yaml")
-        or _optional_path(perception_share, "config", "camera.yaml")
-        or str(params_dir / "camera.yaml")
-    )
-    lane_filtering_param = (
-        _optional_path(lab_test_share, "config", "lane_filtering.yaml")
-        or _optional_path(perception_share, "config", "lane_filtering.yaml")
-        or str(params_dir / "lane_filtering.yaml")
-    )
-    obstacle_roi_filter_param = (
-        _optional_path(lab_test_share, "params", "obstacle_roi_filter.yaml")
-        or _optional_path(perception_share, "params", "obstacle_roi_filter.yaml")
-        or str(params_dir / "obstacle_roi_filter.yaml")
-    )
-    lab_no_gps_odom_launch = _optional_path(
-        lab_test_share, "launch", "lab_no_gps_odom.launch.py"
-    )
+    # 파라미터 파일 경로: perception -> src/Params 순으로 fallback
+    camera_param = os.path.join(perception_share, "config", "camera.yaml")
+    if not os.path.exists(camera_param):
+        camera_param = str(params_dir / "camera.yaml")
+    lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
+    if not os.path.exists(lane_filtering_param):
+        lane_filtering_param = str(params_dir / "lane_filtering.yaml")
+    obstacle_roi_filter_param = os.path.join(perception_share, "params", "obstacle_roi_filter.yaml")
+    if not os.path.exists(obstacle_roi_filter_param):
+        obstacle_roi_filter_param = str(params_dir / "obstacle_roi_filter.yaml")
     detections_msg_topic = "/yolo/detections"
     detections_map_topic = "/yolo/detections_map"
     detections_map_xy_topic = "/yolo/detections_map_xy"
 
 
+    # 런치 인자 설정
     path_publish_rate_arg = DeclareLaunchArgument(
         'path_publish_rate_hz',
         default_value='10.0',
@@ -69,6 +50,7 @@ def generate_launch_description():
     )
     use_sim_time = LaunchConfiguration('use_sim_time')
 
+    # IPM 기반 차선 검출 (perception)
     lane_detection_params = []
     if lane_filtering_param and os.path.exists(lane_filtering_param):
         lane_detection_params.append(lane_filtering_param)
@@ -88,6 +70,7 @@ def generate_launch_description():
         # parameters=[lane_filtering_param],
     # )
 
+    # 객체 인식 노드 파라미터 구성
     obj_detect_params = []
     if camera_param and os.path.exists(camera_param):
         obj_detect_params.append(camera_param)
@@ -110,6 +93,7 @@ def generate_launch_description():
         parameters=obj_detect_params,
     )
 
+    # 글로벌 경로 퍼블리셔 (GraphML 기반)
     global_path = Node(
         package='perception',
         executable='global_path_debugging.py',
@@ -117,6 +101,7 @@ def generate_launch_description():
         parameters=[{'publish_rate_hz': LaunchConfiguration('path_publish_rate_hz')}],
     )
 
+    # 경로 추종 보조용 edge tracker
     edge_tracker = Node(
         package='planning',
         executable='edge_tracker.py',
@@ -136,6 +121,7 @@ def generate_launch_description():
         }],
     )
 
+    # 로컬 경로 생성
     local_path = Node(
         package='planning',
         executable='local_path_separated.py',
@@ -146,6 +132,7 @@ def generate_launch_description():
         }],
     )
 
+    # 장애물 ROI 필터
     obstacle_roi_filter_params = []
     if obstacle_roi_filter_param and os.path.exists(obstacle_roi_filter_param):
         obstacle_roi_filter_params.append(obstacle_roi_filter_param)
@@ -160,15 +147,9 @@ def generate_launch_description():
         parameters=obstacle_roi_filter_params,
     )
 
-    map_making = None
-    if lab_test_share:
-        map_making = Node(
-            package='lab_test',
-            executable='lab_map_making.py',
-            name='map_making',
-            parameters=[{'publish_map_to_odom_tf': False}, {'use_sim_time': use_sim_time}],
-        )
+    # map_making은 lab_test에만 존재하므로 제거
 
+    # 기존 PF 로컬라이저 설정 (현재는 사용하지 않음)
     pf_localizer_params = {
         'use_sim_time': use_sim_time,
         'odom_topic': '/odometry/global',
@@ -204,6 +185,7 @@ def generate_launch_description():
         parameters=[pf_localizer_params],
     )
 
+    # 새 PF 로컬라이저 (NoMod 버전, 현재 사용)
     pf_localizer2 = Node(
         package='perception',
         executable='new_lane_pf_localizer_nomod',
@@ -251,6 +233,7 @@ def generate_launch_description():
         }],
     )
 
+    # 제어 노드들
     pure_pursuit = Node(
         package='control',
         executable='pf_control_odom_cpp',
@@ -278,6 +261,7 @@ def generate_launch_description():
         )
     )
 
+    # 기본 실행 액션 구성
     actions = [
         path_publish_rate_arg,
         use_sim_time_arg,
@@ -291,13 +275,4 @@ def generate_launch_description():
         # edge_tracker,
         # pure_pursuit_delayed,  # ✅ pure_pursuit 대신 이걸 넣습니다
     ]
-    if lab_no_gps_odom_launch:
-        actions.insert(
-            2,
-            IncludeLaunchDescription(
-                PythonLaunchDescriptionSource(lab_no_gps_odom_launch)
-            )
-        )
-    if map_making:
-        actions.insert(4, map_making)
     return LaunchDescription(actions)

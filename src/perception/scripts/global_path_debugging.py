@@ -23,7 +23,7 @@ class GraphPathPublisher(Node):
         super().__init__('graph_path_publisher')
 
         def _default_graph_path() -> str:
-            for pkg in ("perception", "lab_test"):
+            for pkg in ("perception",):
                 try:
                     share_dir = get_package_share_directory(pkg)
                 except Exception:

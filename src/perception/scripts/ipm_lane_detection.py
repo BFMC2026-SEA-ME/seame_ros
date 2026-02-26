@@ -554,7 +554,7 @@ def main(args=None) -> None:
     argv = sys.argv if args is None else args
     if not _has_params_file_arg(argv):
         param_path = None
-        for pkg in ("perception", "lab_test"):
+        for pkg in ("perception",):
             try:
                 share_dir = get_package_share_directory(pkg)
             except Exception:
