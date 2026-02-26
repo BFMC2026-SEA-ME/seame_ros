@@ -98,6 +98,9 @@ struct LanePFConfig
   double path_pull_gain = 0.45;
   bool use_path_yaw_prior = true;
   double path_yaw_gain = 0.35;
+  bool use_odom_yaw_prior = false;
+  double odom_yaw_prior_sigma_deg = 10.0;
+  double odom_yaw_prior_mix = 0.5;
   bool use_path_prior = true;
   double path_prior_sigma_m = 0.12;
   double path_prior_mix_base = 0.30;
@@ -169,6 +172,12 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
     "use_path_yaw_prior", cfg.use_path_yaw_prior);
   cfg.path_yaw_gain = node.declare_parameter<double>(
     "path_yaw_gain", cfg.path_yaw_gain);
+  cfg.use_odom_yaw_prior = node.declare_parameter<bool>(
+    "use_odom_yaw_prior", cfg.use_odom_yaw_prior);
+  cfg.odom_yaw_prior_sigma_deg = node.declare_parameter<double>(
+    "odom_yaw_prior_sigma_deg", cfg.odom_yaw_prior_sigma_deg);
+  cfg.odom_yaw_prior_mix = node.declare_parameter<double>(
+    "odom_yaw_prior_mix", cfg.odom_yaw_prior_mix);
   cfg.use_path_prior = node.declare_parameter<bool>(
     "use_path_prior", cfg.use_path_prior);
   cfg.path_prior_sigma_m = node.declare_parameter<double>(
@@ -204,6 +213,8 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
   }
   cfg.path_pull_gain = std::clamp(cfg.path_pull_gain, 0.0, 1.0);
   cfg.path_yaw_gain = std::clamp(cfg.path_yaw_gain, 0.0, 1.0);
+  if (cfg.odom_yaw_prior_sigma_deg < 0.5) cfg.odom_yaw_prior_sigma_deg = 0.5;
+  cfg.odom_yaw_prior_mix = std::clamp(cfg.odom_yaw_prior_mix, 0.0, 1.0);
   if (cfg.path_prior_sigma_m < 0.03) cfg.path_prior_sigma_m = 0.03;
   cfg.path_prior_mix_base = std::clamp(cfg.path_prior_mix_base, 0.0, 1.0);
   cfg.path_prior_uncertainty_gain = std::clamp(cfg.path_prior_uncertainty_gain, 0.0, 1.0);
@@ -674,6 +685,24 @@ public:
     }
   }
 
+  void apply_yaw_prior(double ref_yaw, double sigma_yaw, double mix)
+  {
+    if (N_ <= 0 || mix <= 1e-6 || sigma_yaw <= 1e-6) {
+      return;
+    }
+    if (weights_.empty() || new_weights_.size() < static_cast<std::size_t>(N_)) {
+      return;
+    }
+
+    const double sigma_sq = sigma_yaw * sigma_yaw;
+    for (int i = 0; i < N_; ++i) {
+      const double yaw_err = normalize_angle(particles_[i].yaw - ref_yaw);
+      const double prior = std::exp(-0.5 * (yaw_err * yaw_err) / sigma_sq);
+      const double factor = (1.0 - mix) + mix * prior;
+      new_weights_[i] *= std::max(1e-4, factor);
+    }
+  }
+
   void normalize_weights(
     bool reset_on_weight_collapse,
     bool last_odom_valid,
@@ -1010,6 +1039,12 @@ private:
         cfg_.path_prior_sigma_m,
         cfg_.path_prior_mix_base,
         cfg_.path_prior_uncertainty_gain);
+    }
+    if (cfg_.use_odom_yaw_prior && last_odom_valid_ && map_odom_valid_) {
+      const double odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
+      const double map_yaw_prior = normalize_angle(odom_yaw + map_odom_yaw_);
+      const double sigma = cfg_.odom_yaw_prior_sigma_deg * M_PI / 180.0;
+      particle_filter_.apply_yaw_prior(map_yaw_prior, sigma, cfg_.odom_yaw_prior_mix);
     }
     particle_filter_.normalize_weights(
       cfg_.reset_on_weight_collapse,
