@@ -73,6 +73,7 @@ struct LanePFConfig
 
   std::string tf_parent_frame = "map";
   std::string tf_child_frame = "odom";
+  bool publish_map_odom_tf = true;
   double map_odom_smoothing_gain = 0.25;
   double max_map_odom_yaw_step_deg = 8.0;
 
@@ -137,6 +138,8 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
 
   cfg.tf_parent_frame = node.declare_parameter<std::string>("tf_parent_frame", cfg.tf_parent_frame);
   cfg.tf_child_frame = node.declare_parameter<std::string>("tf_child_frame", cfg.tf_child_frame);
+  cfg.publish_map_odom_tf = node.declare_parameter<bool>(
+    "publish_map_odom_tf", cfg.publish_map_odom_tf);
   cfg.map_odom_smoothing_gain = node.declare_parameter<double>(
     "map_odom_smoothing_gain", cfg.map_odom_smoothing_gain);
   cfg.max_map_odom_yaw_step_deg = node.declare_parameter<double>(
@@ -1269,7 +1272,7 @@ private:
     particle_filter_.predict(dx_local, dy_local, dyaw, rng_);
     last_odom_ = odom_msg;
 
-    if (map_odom_valid_) {
+    if (cfg_.publish_map_odom_tf && map_odom_valid_) {
       publish_map_to_odom_tf(odom_msg.header.stamp);
     }
   }
@@ -1391,7 +1394,7 @@ private:
     global_pose_stamped_msg.pose = msg.pose.pose;
     global_pose_stamped_pub_->publish(global_pose_stamped_msg);
 
-    if (last_odom_valid_) {
+    if (cfg_.publish_map_odom_tf && last_odom_valid_) {
       const double odom_x = last_odom_.pose.pose.position.x;
       const double odom_y = last_odom_.pose.pose.position.y;
       const double odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
