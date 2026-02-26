@@ -92,6 +92,11 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
+install(FILES
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track_v1.graphml
+  DESTINATION share/${PROJECT_NAME}/maps
+)
+
 ament_export_dependencies(
   rclcpp
   geometry_msgs

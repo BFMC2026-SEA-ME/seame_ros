@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, TimerAction, RegisterEventHandler, IncludeLaunchDescription
@@ -7,18 +8,50 @@ from launch.substitutions import LaunchConfiguration
 from launch.event_handlers import OnProcessStart
 from launch_ros.actions import Node
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_share_directory, PackageNotFoundError
 
 def generate_launch_description():
 
-    lab_test_share = get_package_share_directory("lab_test")
+    def _optional_package_share(name: str):
+        try:
+            return get_package_share_directory(name)
+        except PackageNotFoundError:
+            return None
+
+    def _optional_path(base: str, *parts: str):
+        if not base:
+            return None
+        path = os.path.join(base, *parts)
+        return path if os.path.exists(path) else None
+
+    def _repo_root():
+        # launch/ -> repo root
+        return Path(__file__).resolve().parent.parent
+
+    lab_test_share = _optional_package_share("lab_test")
+    perception_share = _optional_package_share("perception")
+    repo_root = _repo_root()
+    params_dir = repo_root / "src" / "Params"
+
     # planning_share = get_package_share_directory("planning")
-    camera_param = os.path.join(lab_test_share, "config", "camera.yaml")
-    lane_filtering_param = os.path.join(lab_test_share, "config", "lane_filtering.yaml")
-    obstacle_roi_filter_param = os.path.join(
-        lab_test_share, "params", "obstacle_roi_filter.yaml"
+    camera_param = (
+        _optional_path(lab_test_share, "config", "camera.yaml")
+        or _optional_path(perception_share, "config", "camera.yaml")
+        or str(params_dir / "camera.yaml")
     )
-    lab_no_gps_odom_launch = os.path.join(lab_test_share, "launch", "lab_no_gps_odom.launch.py")
+    lane_filtering_param = (
+        _optional_path(lab_test_share, "config", "lane_filtering.yaml")
+        or _optional_path(perception_share, "config", "lane_filtering.yaml")
+        or str(params_dir / "lane_filtering.yaml")
+    )
+    obstacle_roi_filter_param = (
+        _optional_path(lab_test_share, "params", "obstacle_roi_filter.yaml")
+        or _optional_path(perception_share, "params", "obstacle_roi_filter.yaml")
+        or str(params_dir / "obstacle_roi_filter.yaml")
+    )
+    lab_no_gps_odom_launch = _optional_path(
+        lab_test_share, "launch", "lab_no_gps_odom.launch.py"
+    )
     detections_msg_topic = "/yolo/detections"
     detections_map_topic = "/yolo/detections_map"
     detections_map_xy_topic = "/yolo/detections_map_xy"
@@ -36,11 +69,15 @@ def generate_launch_description():
     )
     use_sim_time = LaunchConfiguration('use_sim_time')
 
+    lane_detection_params = []
+    if lane_filtering_param and os.path.exists(lane_filtering_param):
+        lane_detection_params.append(lane_filtering_param)
+    lane_detection_params.append({'use_sim_time': use_sim_time})
     lane_detection_ipm = Node(
         package='perception',
         executable='ipm_lane_detection.py',
         name='lane_detection',
-        parameters=[lane_filtering_param, {'use_sim_time': use_sim_time}],
+        parameters=lane_detection_params,
     )
 
 
@@ -51,25 +88,26 @@ def generate_launch_description():
         # parameters=[lane_filtering_param],
     # )
 
+    obj_detect_params = []
+    if camera_param and os.path.exists(camera_param):
+        obj_detect_params.append(camera_param)
+    obj_detect_params.append({
+        'detections_msg_topic': detections_msg_topic,
+        'detections_map_topic': detections_map_topic,
+        'detections_map_xy_topic': detections_map_xy_topic,
+        'publish_detections_msg': True,
+        'publish_detections_json': False,
+        'publish_detections_map': False,
+        'publish_detections_map_xy': True,
+        'map_frame': 'map',
+        'use_tf_latest': True,
+    })
     obj_detect = Node(
         package='perception',
         executable='new_obj_detect_lane_node',
         name='obj_detect',
         output='screen',
-        parameters=[
-            camera_param,
-            {
-                'detections_msg_topic': detections_msg_topic,
-                'detections_map_topic': detections_map_topic,
-                'detections_map_xy_topic': detections_map_xy_topic,
-                'publish_detections_msg': True,
-                'publish_detections_json': False,
-                'publish_detections_map': False,
-                'publish_detections_map_xy': True,
-                'map_frame': 'map',
-                'use_tf_latest': True,
-            },
-        ],
+        parameters=obj_detect_params,
     )
 
     global_path = Node(
@@ -108,25 +146,28 @@ def generate_launch_description():
         }],
     )
 
+    obstacle_roi_filter_params = []
+    if obstacle_roi_filter_param and os.path.exists(obstacle_roi_filter_param):
+        obstacle_roi_filter_params.append(obstacle_roi_filter_param)
+    obstacle_roi_filter_params.append({
+        'publish_rate_hz': LaunchConfiguration('path_publish_rate_hz'),
+        'detections_topic': detections_msg_topic,
+    })
     obstacle_roi_filter = Node(
         package='perception',
         executable='obstacle_roi_filter.py',
         name='obstacle_roi_filter',
-        parameters=[
-            obstacle_roi_filter_param,
-            {
-                'publish_rate_hz': LaunchConfiguration('path_publish_rate_hz'),
-                'detections_topic': detections_msg_topic,
-            },
-        ],
+        parameters=obstacle_roi_filter_params,
     )
 
-    map_making = Node(
-        package='lab_test',
-        executable='lab_map_making.py',
-        name='map_making',
-        parameters=[{'publish_map_to_odom_tf': False}, {'use_sim_time': use_sim_time}],
-    )
+    map_making = None
+    if lab_test_share:
+        map_making = Node(
+            package='lab_test',
+            executable='lab_map_making.py',
+            name='map_making',
+            parameters=[{'publish_map_to_odom_tf': False}, {'use_sim_time': use_sim_time}],
+        )
 
     pf_localizer_params = {
         'use_sim_time': use_sim_time,
@@ -237,20 +278,26 @@ def generate_launch_description():
         )
     )
 
-    return LaunchDescription([
+    actions = [
         path_publish_rate_arg,
         use_sim_time_arg,
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(lab_no_gps_odom_launch)
-        ),
         lane_detection_ipm,  # perception/ipm_lane_detection.py
         # lane_centerline,
         global_path,
-        map_making,
         pf_localizer2,
         # local_path,
         # obj_detect,
         # obstacle_roi_filter,
         # edge_tracker,
         # pure_pursuit_delayed,  # ✅ pure_pursuit 대신 이걸 넣습니다
-    ])
+    ]
+    if lab_no_gps_odom_launch:
+        actions.insert(
+            2,
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(lab_no_gps_odom_launch)
+            )
+        )
+    if map_making:
+        actions.insert(4, map_making)
+    return LaunchDescription(actions)

@@ -11,6 +11,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import CameraInfo, CompressedImage, PointCloud2, PointField, Image
 from ament_index_python.packages import get_package_share_directory
+from pathlib import Path
 from cv_bridge import CvBridge
 
 
@@ -552,12 +553,24 @@ def _has_params_file_arg(argv: List[str]) -> bool:
 def main(args=None) -> None:
     argv = sys.argv if args is None else args
     if not _has_params_file_arg(argv):
-        try:
-            share_dir = get_package_share_directory("lab_test")
-            param_path = f"{share_dir}/config/lane_filtering.yaml"
+        param_path = None
+        for pkg in ("perception", "lab_test"):
+            try:
+                share_dir = get_package_share_directory(pkg)
+            except Exception:
+                continue
+            candidate = Path(share_dir) / "config" / "lane_filtering.yaml"
+            if candidate.exists():
+                param_path = str(candidate)
+                break
+        if not param_path:
+            # fallback to repo src/Params when running from source
+            repo_root = Path(__file__).resolve().parents[3]
+            candidate = repo_root / "src" / "Params" / "lane_filtering.yaml"
+            if candidate.exists():
+                param_path = str(candidate)
+        if param_path:
             argv = list(argv) + ["--ros-args", "--params-file", param_path]
-        except Exception as exc:
-            print(f"Failed to load default params file: {exc}")
 
     rclpy.init(args=argv)
     node = IpmLaneDetectionCompressedPy()

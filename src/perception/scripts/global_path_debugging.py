@@ -22,9 +22,21 @@ class GraphPathPublisher(Node):
     def __init__(self):
         super().__init__('graph_path_publisher')
 
-        default_graph_path = str(
-            Path(get_package_share_directory('lab_test')) / 'maps' / 'lab_track_v1.graphml'
-        )
+        def _default_graph_path() -> str:
+            for pkg in ("perception", "lab_test"):
+                try:
+                    share_dir = get_package_share_directory(pkg)
+                except Exception:
+                    continue
+                candidate = Path(share_dir) / 'maps' / 'lab_track_v1.graphml'
+                if candidate.exists():
+                    return str(candidate)
+            # fallback for workspace-only runs
+            return str(
+                (Path(__file__).resolve().parents[3] / 'src' / 'map' / 'lab' / 'lab_track_v1.graphml')
+            )
+
+        default_graph_path = _default_graph_path()
 
         # ===== 파라미터 =====
         self.declare_parameter(
