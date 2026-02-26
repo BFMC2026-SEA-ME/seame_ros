@@ -138,13 +138,13 @@ def generate_launch_description() -> LaunchDescription:
     if map_image_path is not None:
         map_making_params["image_path"] = str(map_image_path)
 
-    map_making = Node(
-        package="perception",
-        executable="lab_map_making.py",
-        name="map_making",
-        output="screen",
-        parameters=[map_making_params],
-    )
+    # map_making = Node(
+    #     package="perception",
+    #     executable="lab_map_making.py",
+    #     name="map_making",
+    #     output="screen",
+    #     parameters=[map_making_params],
+    # )
 
     PlanningNode = Node(
         package="planning",
@@ -207,7 +207,7 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_yaw_arg,
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
-        map_making,
+        # map_making,
         lane_detection_ipm,
         pf_localizer,
         PlanningNode,
