@@ -26,7 +26,7 @@ static const std::string FRAME_ID     = "map";
 static const std::string START_NODE_ID = "1";
 static const std::string GOAL_NODE_ID  = "45";
 
-static const double RESAMPLE_DS = 0.10;      // [m]
+static const double RESAMPLE_DS = 0.05;      // [m]
 static const double PUBLISH_RATE_HZ = 2.0;   // publish / stamp refresh
 static const std::string TOPIC_NAME = "/global_path";
 
