@@ -109,8 +109,8 @@ centerline_offset: 0.008  #(m)
 
 ################################################ control params ##############################################################
 # pure pursuit param
-lookahead_distance: 0.45 # 기본 lookahead (m)
-min_lookahead: 0.45 # 최소 lookahead
+lookahead_distance: 0.25 # 기본 lookahead (m)
+min_lookahead: 0.25 # 최소 lookahead
 max_lookahead: 0.70 # 최대 lookahead
 car_L: 0.26 # 차량 축간 거리 (m)
 
