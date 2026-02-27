@@ -177,6 +177,9 @@ def generate_launch_description() -> LaunchDescription:
             "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
             # global_planning이 내보내는 pose는 raw로 분리 (PF 보정 pose와 충돌 방지)
             "global_pose_topic": "/global_pose_raw",
+            "start_pose_topic": "/global_pose",
+            "goal_topic": "/global_planning/goal_node_id",
+            "replan_rate_hz": 0.0,
             "graphml_path": str(graphml_path) if graphml_path is not None else "",
         }],
     )

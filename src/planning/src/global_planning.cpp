@@ -4,6 +4,8 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 
 #include <tinyxml2.h>
 #include <tf2_ros/static_transform_broadcaster.h>
@@ -23,8 +25,8 @@
 // CONFIG (코드 상수)
 // ============================
 static const std::string FRAME_ID     = "map";
-static const std::string START_NODE_ID = "1";
-static const std::string GOAL_NODE_ID  = "29";
+static const std::string DEFAULT_START_NODE_ID = "1";
+static const std::string DEFAULT_GOAL_NODE_ID  = "29";
 
 static const double RESAMPLE_DS = 0.05;      // [m]
 static const double PUBLISH_RATE_HZ = 2.0;   // publish / stamp refresh
@@ -104,6 +106,11 @@ public:
   : Node("global_planning")
   {
     graphml_path_ = declare_parameter("graphml_path", resolve_graphml_path_default());
+    start_node_id_ = declare_parameter("start_node_id", start_node_id_);
+    goal_node_id_ = declare_parameter("goal_node_id", goal_node_id_);
+    start_pose_topic_ = declare_parameter("start_pose_topic", start_pose_topic_);
+    goal_topic_ = declare_parameter("goal_topic", goal_topic_);
+    replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
@@ -120,6 +127,16 @@ public:
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(TOPIC_NAME, rclcpp::QoS(1).transient_local().reliable());
     global_pose_pub_ = create_publisher<geometry_msgs::msg::PoseStamped>(global_pose_topic_, rclcpp::QoS(10));
+    start_goal_pub_ = create_publisher<std_msgs::msg::String>(
+      "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
+    start_goal_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(
+      "/global_planning/start_goal_markers", rclcpp::QoS(1).transient_local().reliable());
+    start_pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
+      start_pose_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      std::bind(&GlobalPlanningNode::on_start_pose, this, std::placeholders::_1));
+    goal_sub_ = create_subscription<std_msgs::msg::String>(
+      goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      std::bind(&GlobalPlanningNode::on_goal_msg, this, std::placeholders::_1));
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
       std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
@@ -139,11 +156,19 @@ public:
       std::bind(&GlobalPlanningNode::on_retry_timer, this)
     );
 
+    if (replan_rate_hz_ > 0.0) {
+      const double replan_period = 1.0 / std::max(0.1, replan_rate_hz_);
+      replan_timer_ = create_wall_timer(
+        std::chrono::duration<double>(replan_period),
+        std::bind(&GlobalPlanningNode::on_replan_timer, this)
+      );
+    }
+
     RCLCPP_INFO(get_logger(), "global_planning node started.");
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
-                START_NODE_ID.c_str(), GOAL_NODE_ID.c_str(), RESAMPLE_DS);
+                start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(get_logger(),
                 "map->odom: publish=%s use_path_yaw=%s offset=(%.3f,%.3f, yaw=%.3f) map=%s odom=%s",
                 publish_map_odom_tf_ ? "true" : "false",
@@ -352,17 +377,17 @@ private:
                 parsed_edge_elems, stored_edges);
 
     // validate start/goal existence
-    if (!nodes_.count(START_NODE_ID)) {
-      RCLCPP_ERROR(get_logger(), "Start node id not found: %s", START_NODE_ID.c_str());
+    if (!nodes_.count(start_node_id_)) {
+      RCLCPP_ERROR(get_logger(), "Start node id not found: %s", start_node_id_.c_str());
       return false;
     }
-    if (!nodes_.count(GOAL_NODE_ID)) {
-      RCLCPP_ERROR(get_logger(), "Goal node id not found: %s", GOAL_NODE_ID.c_str());
+    if (!nodes_.count(goal_node_id_)) {
+      RCLCPP_ERROR(get_logger(), "Goal node id not found: %s", goal_node_id_.c_str());
       return false;
     }
 
     // Build path now
-    return build_path_cached_safe(START_NODE_ID, GOAL_NODE_ID);
+    return build_path_cached_safe(start_node_id_, goal_node_id_);
   }
 
   // ---------------------------
@@ -590,7 +615,118 @@ private:
 
     RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu (raw nodes=%zu)",
                 cached_path_.poses.size(), node_ids.size());
+    publish_start_goal_info();
     return true;
+  }
+
+  static std::string trim_copy(const std::string& s)
+  {
+    const char* ws = " \t\r\n";
+    const auto b = s.find_first_not_of(ws);
+    if (b == std::string::npos) return {};
+    const auto e = s.find_last_not_of(ws);
+    return s.substr(b, e - b + 1);
+  }
+
+  std::string find_nearest_node_id(double x, double y) const
+  {
+    std::string best_id;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (const auto& kv : nodes_) {
+      const double dx = kv.second.x - x;
+      const double dy = kv.second.y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best_d2 = d2;
+        best_id = kv.first;
+      }
+    }
+    return best_id;
+  }
+
+  bool replan_from_current_pose(bool force)
+  {
+    if (!graph_loaded_ || !latest_start_pose_) {
+      return false;
+    }
+    const auto& p = latest_start_pose_.value();
+    const std::string start_id = find_nearest_node_id(p.pose.position.x, p.pose.position.y);
+    if (start_id.empty() || goal_node_id_.empty()) {
+      return false;
+    }
+    if (!force && start_id == last_planned_start_ && goal_node_id_ == last_planned_goal_) {
+      return false;
+    }
+    start_node_id_ = start_id;
+    if (!build_path_cached_safe(start_node_id_, goal_node_id_)) {
+      return false;
+    }
+    last_planned_start_ = start_node_id_;
+    last_planned_goal_ = goal_node_id_;
+    return true;
+  }
+
+  void on_start_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
+  {
+    if (!msg) return;
+    latest_start_pose_ = *msg;
+  }
+
+  void on_goal_msg(const std_msgs::msg::String::SharedPtr msg)
+  {
+    if (!msg) return;
+    const std::string goal = trim_copy(msg->data);
+    if (goal.empty()) return;
+    goal_node_id_ = goal;
+    replan_from_current_pose(true);
+  }
+
+  void publish_start_goal_info()
+  {
+    if (start_goal_pub_) {
+      std_msgs::msg::String msg;
+      msg.data = "start=" + start_node_id_ + " goal=" + goal_node_id_;
+      start_goal_pub_->publish(msg);
+    }
+
+    if (!start_goal_marker_pub_) {
+      return;
+    }
+
+    auto it_s = nodes_.find(start_node_id_);
+    auto it_g = nodes_.find(goal_node_id_);
+    if (it_s == nodes_.end() || it_g == nodes_.end()) {
+      return;
+    }
+
+    visualization_msgs::msg::MarkerArray arr;
+    const rclcpp::Time stamp = now();
+
+    auto make_marker = [&](int id, const NodeXY& p, float r, float g, float b) {
+      visualization_msgs::msg::Marker m;
+      m.header.frame_id = map_frame_;
+      m.header.stamp = stamp;
+      m.ns = "global_planning_start_goal";
+      m.id = id;
+      m.type = visualization_msgs::msg::Marker::SPHERE;
+      m.action = visualization_msgs::msg::Marker::ADD;
+      m.pose.position.x = p.x;
+      m.pose.position.y = p.y;
+      m.pose.position.z = 0.0;
+      m.pose.orientation.w = 1.0;
+      m.scale.x = 0.20;
+      m.scale.y = 0.20;
+      m.scale.z = 0.20;
+      m.color.r = r;
+      m.color.g = g;
+      m.color.b = b;
+      m.color.a = 0.9f;
+      return m;
+    };
+
+    arr.markers.push_back(make_marker(0, it_s->second, 0.0f, 1.0f, 0.0f));
+    arr.markers.push_back(make_marker(1, it_g->second, 1.0f, 0.0f, 0.0f));
+    start_goal_marker_pub_->publish(arr);
   }
 
   // ---------------------------
@@ -610,6 +746,14 @@ private:
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
                             "Failed to load graphml (will retry): %s", graphml_path_.c_str());
     }
+  }
+
+  void on_replan_timer()
+  {
+    if (replan_rate_hz_ <= 0.0) {
+      return;
+    }
+    replan_from_current_pose(false);
   }
 
   void on_timer()
@@ -689,16 +833,29 @@ private:
   std::string odom_frame_{"odom"};
   std::string odom_topic_{"/odometry/filtered"};
   std::string global_pose_topic_{"/global_pose"};
+  std::string start_pose_topic_{"/global_pose"};
+  std::string goal_topic_{"/global_planning/goal_node_id"};
+  double replan_rate_hz_{0.0};
+  std::string start_node_id_{DEFAULT_START_NODE_ID};
+  std::string goal_node_id_{DEFAULT_GOAL_NODE_ID};
   std::string graphml_path_{};
   bool map_odom_published_{false};
+  std::string last_planned_start_;
+  std::string last_planned_goal_;
+  std::optional<geometry_msgs::msg::PoseStamped> latest_start_pose_;
 
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr goal_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;
+  rclcpp::TimerBase::SharedPtr replan_timer_;
 };
 
 int main(int argc, char** argv)
