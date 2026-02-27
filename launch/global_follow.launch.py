@@ -180,7 +180,9 @@ def generate_launch_description() -> LaunchDescription:
             "start_pose_topic": "/global_pose",
             "goal_topic": "/global_planning/goal_node_id",
             "replan_rate_hz": 0.0,
-            "smoothing_iterations": 1,
+            "smoothing_method": "cubic",
+            "spline_sample_ds": 0.03,
+            "spline_alpha": 0.5,
             "graphml_path": str(graphml_path) if graphml_path is not None else "",
         }],
     )

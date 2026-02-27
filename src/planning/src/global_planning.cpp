@@ -78,6 +78,73 @@ static std::vector<NodeXY> chaikin_smooth(const std::vector<NodeXY>& pts, int it
   return cur;
 }
 
+static std::vector<NodeXY> catmull_rom_spline(
+  const std::vector<NodeXY>& pts,
+  double sample_ds,
+  double alpha)
+{
+  if (pts.size() < 4 || sample_ds <= 1e-6) {
+    return pts;
+  }
+
+  auto tj = [&](const NodeXY& a, const NodeXY& b, double t) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double d = std::sqrt(dx * dx + dy * dy);
+    return t + std::pow(d, alpha);
+  };
+
+  auto interp = [](const NodeXY& a, const NodeXY& b, double t, double ta, double tb) {
+    if (std::abs(tb - ta) < 1e-9) return a;
+    const double w = (t - ta) / (tb - ta);
+    return NodeXY{
+      a.x + (b.x - a.x) * w,
+      a.y + (b.y - a.y) * w
+    };
+  };
+
+  std::vector<NodeXY> out;
+  out.reserve(pts.size() * 4);
+
+  const size_t n = pts.size();
+  for (size_t i = 0; i + 1 < n; ++i) {
+    const NodeXY& p0 = (i == 0) ? pts[i] : pts[i - 1];
+    const NodeXY& p1 = pts[i];
+    const NodeXY& p2 = pts[i + 1];
+    const NodeXY& p3 = (i + 2 < n) ? pts[i + 2] : pts[i + 1];
+
+    double t0 = 0.0;
+    double t1 = tj(p0, p1, t0);
+    double t2 = tj(p1, p2, t1);
+    double t3 = tj(p2, p3, t2);
+    if (t2 - t1 < 1e-9) {
+      if (out.empty()) out.push_back(p1);
+      out.push_back(p2);
+      continue;
+    }
+
+    const double seg_len = dist2d(p1.x, p1.y, p2.x, p2.y);
+    const int num = std::max(2, static_cast<int>(std::ceil(seg_len / sample_ds)));
+
+    for (int k = 0; k < num; ++k) {
+      if (i > 0 && k == 0) continue;  // avoid duplicate at segment boundary
+      const double u = static_cast<double>(k) / static_cast<double>(num - 1);
+      const double t = t1 + (t2 - t1) * u;
+
+      const NodeXY A1 = interp(p0, p1, t, t0, t1);
+      const NodeXY A2 = interp(p1, p2, t, t1, t2);
+      const NodeXY A3 = interp(p2, p3, t, t2, t3);
+
+      const NodeXY B1 = interp(A1, A2, t, t0, t2);
+      const NodeXY B2 = interp(A2, A3, t, t1, t3);
+
+      const NodeXY C = interp(B1, B2, t, t1, t2);
+      out.push_back(C);
+    }
+  }
+  return out;
+}
+
 // ---- XML helpers (namespace/prefix-safe) ----
 static std::string local_name(const char* name)
 {
@@ -137,6 +204,9 @@ public:
     goal_topic_ = declare_parameter("goal_topic", goal_topic_);
     replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
     smoothing_iterations_ = declare_parameter("smoothing_iterations", smoothing_iterations_);
+    smoothing_method_ = declare_parameter("smoothing_method", smoothing_method_);
+    spline_sample_ds_ = declare_parameter("spline_sample_ds", spline_sample_ds_);
+    spline_alpha_ = declare_parameter("spline_alpha", spline_alpha_);
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
@@ -195,7 +265,8 @@ public:
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
-    RCLCPP_INFO(get_logger(), "Path smoothing: iterations=%d", smoothing_iterations_);
+    RCLCPP_INFO(get_logger(), "Path smoothing: method=%s iterations=%d spline_ds=%.3f alpha=%.2f",
+                smoothing_method_.c_str(), smoothing_iterations_, spline_sample_ds_, spline_alpha_);
     RCLCPP_INFO(get_logger(),
                 "map->odom: publish=%s use_path_yaw=%s offset=(%.3f,%.3f, yaw=%.3f) map=%s odom=%s",
                 publish_map_odom_tf_ ? "true" : "false",
@@ -616,8 +687,11 @@ private:
     }
 
     pts = resample(pts, RESAMPLE_DS);
-    if (smoothing_iterations_ > 0) {
+    if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
       pts = chaikin_smooth(pts, smoothing_iterations_);
+      pts = resample(pts, RESAMPLE_DS);
+    } else if (smoothing_method_ == "cubic") {
+      pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
       pts = resample(pts, RESAMPLE_DS);
     }
 
@@ -868,6 +942,9 @@ private:
   std::string goal_topic_{"/global_planning/goal_node_id"};
   double replan_rate_hz_{0.0};
   int smoothing_iterations_{1};
+  std::string smoothing_method_{"cubic"};
+  double spline_sample_ds_{0.03};
+  double spline_alpha_{0.5};
   std::string start_node_id_{DEFAULT_START_NODE_ID};
   std::string goal_node_id_{DEFAULT_GOAL_NODE_ID};
   std::string graphml_path_{};
