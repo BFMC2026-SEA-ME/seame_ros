@@ -181,7 +181,7 @@ def generate_launch_description() -> LaunchDescription:
             "goal_topic": "/global_planning/goal_node_id",
             "replan_rate_hz": 0.0,
             "smoothing_method": "bspline",
-            "spline_sample_ds": 0.013,
+            "spline_sample_ds": 0.01,
             "spline_alpha": 0.5,
             "graphml_path": str(graphml_path) if graphml_path is not None else "",
         }],
