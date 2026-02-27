@@ -145,6 +145,58 @@ static std::vector<NodeXY> catmull_rom_spline(
   return out;
 }
 
+static std::vector<NodeXY> bspline_smooth(
+  const std::vector<NodeXY>& pts,
+  double sample_ds)
+{
+  if (pts.size() < 4 || sample_ds <= 1e-6) {
+    return pts;
+  }
+
+  std::vector<NodeXY> ctrl;
+  ctrl.reserve(pts.size() + 6);
+  ctrl.push_back(pts.front());
+  ctrl.push_back(pts.front());
+  ctrl.push_back(pts.front());
+  for (const auto& p : pts) ctrl.push_back(p);
+  ctrl.push_back(pts.back());
+  ctrl.push_back(pts.back());
+  ctrl.push_back(pts.back());
+
+  std::vector<NodeXY> out;
+  out.reserve(pts.size() * 4);
+
+  auto bspline_point = [](const NodeXY& p0, const NodeXY& p1,
+                          const NodeXY& p2, const NodeXY& p3, double t) {
+    const double t2 = t * t;
+    const double t3 = t2 * t;
+    const double b0 = (-t3 + 3.0 * t2 - 3.0 * t + 1.0) / 6.0;
+    const double b1 = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0;
+    const double b2 = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0;
+    const double b3 = t3 / 6.0;
+    return NodeXY{
+      b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+      b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y
+    };
+  };
+
+  for (size_t i = 0; i + 3 < ctrl.size(); ++i) {
+    const NodeXY& p0 = ctrl[i];
+    const NodeXY& p1 = ctrl[i + 1];
+    const NodeXY& p2 = ctrl[i + 2];
+    const NodeXY& p3 = ctrl[i + 3];
+
+    const double seg_len = dist2d(p1.x, p1.y, p2.x, p2.y);
+    const int num = std::max(2, static_cast<int>(std::ceil(seg_len / sample_ds)));
+    for (int k = 0; k < num; ++k) {
+      if (i > 0 && k == 0) continue;
+      const double t = static_cast<double>(k) / static_cast<double>(num - 1);
+      out.push_back(bspline_point(p0, p1, p2, p3, t));
+    }
+  }
+  return out;
+}
+
 // ---- XML helpers (namespace/prefix-safe) ----
 static std::string local_name(const char* name)
 {
@@ -690,8 +742,11 @@ private:
     if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
       pts = chaikin_smooth(pts, smoothing_iterations_);
       pts = resample(pts, RESAMPLE_DS);
-    } else if (smoothing_method_ == "cubic") {
+    } else if (smoothing_method_ == "catmull") {
       pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
+      pts = resample(pts, RESAMPLE_DS);
+    } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
+      pts = bspline_smooth(pts, spline_sample_ds_);
       pts = resample(pts, RESAMPLE_DS);
     }
 
