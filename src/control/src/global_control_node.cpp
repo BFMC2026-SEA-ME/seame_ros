@@ -18,6 +18,7 @@ GlobalControlNode::GlobalControlNode()
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   cmd_topic_   = declare_parameter("cmd_topic",   cmd_topic_);
   steer_sign_  = declare_parameter("steer_sign",  steer_sign_);
+  control_point_x_offset_ = declare_parameter("control_point_x_offset", control_point_x_offset_);
   stop_at_goal_ = declare_parameter("stop_at_goal", stop_at_goal_);
   goal_stop_dist_ = declare_parameter("goal_stop_dist", goal_stop_dist_);
 
@@ -213,6 +214,9 @@ void GlobalControlNode::on_timer()
   const double y = pose.pose.position.y;
   const double yaw = yaw_from_quat(pose.pose.orientation);
 
+  const double ctrl_x = x + std::cos(yaw) * control_point_x_offset_;
+  const double ctrl_y = y + std::sin(yaw) * control_point_x_offset_;
+
   // stop if near goal (last path point)
   if (stop_at_goal_ && !path.poses.empty())
   {
@@ -249,7 +253,7 @@ void GlobalControlNode::on_timer()
   double actual_ld = 0.0;
 
   if (!compute_lookahead_target_base(
-        path, x, y, yaw,
+        path, ctrl_x, ctrl_y, yaw,
         lookahead_distance_,
         target_base, target_map, actual_ld))
   {
@@ -318,6 +322,8 @@ void GlobalControlNode::LoadParam()
       max_angular_z_      = node["max_steering_angle"].as<double>();
     else if (node["max_angular_z"])
       max_angular_z_      = node["max_angular_z"].as<double>();
+    if (node["control_point_x_offset"])
+      control_point_x_offset_ = node["control_point_x_offset"].as<double>();
 
     if (node["g_steergain"])
       g_steergain         = node["g_steergain"].as<double>();

@@ -72,6 +72,9 @@ private:
   double g_steergain         = 1.0;
   double steer_sign_         = 1.0; // +1 normal, -1 invert
 
+  // control point offset along heading (+ forward, - backward) [m]
+  double control_point_x_offset_ = 0.2;
+
   double control_rate_hz_    = 30.0;
 
   bool steer_debug_          = false;
