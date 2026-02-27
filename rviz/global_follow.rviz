@@ -27,7 +27,7 @@ Visualization Manager:
       Name: Global Path
       Topic:
         Value: /global_path
-      Color: 255; 255; 0
+      Color: 255; 0; 0
       Line Style: Lines
       Line Width: 0.02
       Alpha: 1

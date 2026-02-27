@@ -53,6 +53,31 @@ static double dist2d(double ax, double ay, double bx, double by) {
   return std::sqrt(dx*dx + dy*dy);
 }
 
+static std::vector<NodeXY> chaikin_smooth(const std::vector<NodeXY>& pts, int iterations)
+{
+  if (pts.size() < 3 || iterations <= 0) {
+    return pts;
+  }
+  std::vector<NodeXY> cur = pts;
+  for (int it = 0; it < iterations; ++it) {
+    if (cur.size() < 3) break;
+    std::vector<NodeXY> next;
+    next.reserve(cur.size() * 2);
+    next.push_back(cur.front());
+    for (size_t i = 0; i + 1 < cur.size(); ++i) {
+      const auto& p0 = cur[i];
+      const auto& p1 = cur[i + 1];
+      NodeXY q{0.75 * p0.x + 0.25 * p1.x, 0.75 * p0.y + 0.25 * p1.y};
+      NodeXY r{0.25 * p0.x + 0.75 * p1.x, 0.25 * p0.y + 0.75 * p1.y};
+      next.push_back(q);
+      next.push_back(r);
+    }
+    next.push_back(cur.back());
+    cur = std::move(next);
+  }
+  return cur;
+}
+
 // ---- XML helpers (namespace/prefix-safe) ----
 static std::string local_name(const char* name)
 {
@@ -111,6 +136,7 @@ public:
     start_pose_topic_ = declare_parameter("start_pose_topic", start_pose_topic_);
     goal_topic_ = declare_parameter("goal_topic", goal_topic_);
     replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
+    smoothing_iterations_ = declare_parameter("smoothing_iterations", smoothing_iterations_);
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
@@ -169,6 +195,7 @@ public:
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
+    RCLCPP_INFO(get_logger(), "Path smoothing: iterations=%d", smoothing_iterations_);
     RCLCPP_INFO(get_logger(),
                 "map->odom: publish=%s use_path_yaw=%s offset=(%.3f,%.3f, yaw=%.3f) map=%s odom=%s",
                 publish_map_odom_tf_ ? "true" : "false",
@@ -589,6 +616,10 @@ private:
     }
 
     pts = resample(pts, RESAMPLE_DS);
+    if (smoothing_iterations_ > 0) {
+      pts = chaikin_smooth(pts, smoothing_iterations_);
+      pts = resample(pts, RESAMPLE_DS);
+    }
 
     nav_msgs::msg::Path msg;
     msg.header.frame_id = FRAME_ID;
@@ -836,6 +867,7 @@ private:
   std::string start_pose_topic_{"/global_pose"};
   std::string goal_topic_{"/global_planning/goal_node_id"};
   double replan_rate_hz_{0.0};
+  int smoothing_iterations_{1};
   std::string start_node_id_{DEFAULT_START_NODE_ID};
   std::string goal_node_id_{DEFAULT_GOAL_NODE_ID};
   std::string graphml_path_{};
