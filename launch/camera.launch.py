@@ -44,10 +44,10 @@ def generate_launch_description():
                 # 리소스 절약을 위해 사용하지 않는 스트림은 False로 설정하세요.
                 'enable_color': True,
                 'enable_depth': True,
-                'enable_infra1': True,
-                'enable_infra2': True,
-                'enable_gyro': True,
-                'enable_accel': True,
+                'enable_infra1': False,
+                'enable_infra2': False,
+                'enable_gyro': False,
+                'enable_accel': False,
 
                 # ---- RGB 카메라 스트림 설정 ----
                 # RGB 카메라의 해상도와 프레임을 설정합니다.
