@@ -738,17 +738,15 @@ private:
       pts.push_back(n);
     }
 
-    pts = resample(pts, RESAMPLE_DS);
     if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
       pts = chaikin_smooth(pts, smoothing_iterations_);
-      pts = resample(pts, RESAMPLE_DS);
     } else if (smoothing_method_ == "catmull") {
       pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
-      pts = resample(pts, RESAMPLE_DS);
     } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
       pts = bspline_smooth(pts, spline_sample_ds_);
-      pts = resample(pts, RESAMPLE_DS);
     }
+    // Always resample once at the end for uniform spacing
+    pts = resample(pts, RESAMPLE_DS);
 
     nav_msgs::msg::Path msg;
     msg.header.frame_id = FRAME_ID;
