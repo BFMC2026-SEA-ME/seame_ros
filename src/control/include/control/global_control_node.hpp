@@ -77,6 +77,7 @@ private:
 
   double control_rate_hz_    = 30.0;
 
+  bool publish_markers_      = true;
   bool steer_debug_          = false;
   bool stop_at_goal_         = true;
   double goal_stop_dist_     = 0.30; // [m]

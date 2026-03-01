@@ -184,6 +184,7 @@ def generate_launch_description() -> LaunchDescription:
             "spline_sample_ds": 0.01,
             "spline_alpha": 0.5,
             "graphml_path": str(graphml_path) if graphml_path is not None else "",
+            "publish_start_goal_markers": LaunchConfiguration("use_rviz"),
         }],
     )
 
@@ -200,6 +201,7 @@ def generate_launch_description() -> LaunchDescription:
             # 보정된 pose와 global_planning path 사용
             "pose_topic": "/global_pose",
             "path_topic": "/global_path",
+            "publish_markers": LaunchConfiguration("use_rviz"),
         }],
     )
 

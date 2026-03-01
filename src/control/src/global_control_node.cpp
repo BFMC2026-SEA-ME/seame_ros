@@ -13,6 +13,7 @@ GlobalControlNode::GlobalControlNode()
   LoadParam();
 
   // 파라미터도 ROS param으로 한번 더 덮어쓸 수 있게(원하면)
+  publish_markers_ = declare_parameter("publish_markers", publish_markers_);
   steer_debug_ = declare_parameter("steer_debug", steer_debug_);
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
@@ -36,10 +37,12 @@ GlobalControlNode::GlobalControlNode()
 
   cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
 
-  target_marker_pub_ =
-    create_publisher<visualization_msgs::msg::Marker>("/control/global_lookahead_target", 1);
-  pose_marker_pub_ =
-    create_publisher<visualization_msgs::msg::Marker>("/control/global_robot_pose", 1);
+  if (publish_markers_) {
+    target_marker_pub_ =
+      create_publisher<visualization_msgs::msg::Marker>("/control/global_lookahead_target", 1);
+    pose_marker_pub_ =
+      create_publisher<visualization_msgs::msg::Marker>("/control/global_robot_pose", 1);
+  }
 
   const double period = 1.0 / std::max(1.0, control_rate_hz_);
   timer_ = create_wall_timer(std::chrono::duration<double>(period),
@@ -147,6 +150,7 @@ bool GlobalControlNode::compute_lookahead_target_base(
 
 void GlobalControlNode::publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id)
 {
+  if (!target_marker_pub_) return;
   visualization_msgs::msg::Marker m;
   m.header.frame_id = frame_id; // map
   m.header.stamp = this->now();
@@ -174,6 +178,7 @@ void GlobalControlNode::publish_target_marker_map(const geometry_msgs::msg::Poin
 void GlobalControlNode::publish_robot_pose_marker_map(
   double x, double y, double yaw, const std::string & frame_id)
 {
+  if (!pose_marker_pub_) return;
   visualization_msgs::msg::Marker m;
   m.header.frame_id = frame_id;
   m.header.stamp = this->now();
@@ -242,8 +247,10 @@ void GlobalControlNode::on_timer()
       goal_pt.x = goal.x;
       goal_pt.y = goal.y;
       goal_pt.z = goal.z;
-      publish_target_marker_map(goal_pt, frame_id);
-      publish_robot_pose_marker_map(x, y, yaw, frame_id);
+      if (publish_markers_) {
+        publish_target_marker_map(goal_pt, frame_id);
+        publish_robot_pose_marker_map(x, y, yaw, frame_id);
+      }
       return;
     }
   }
@@ -264,8 +271,10 @@ void GlobalControlNode::on_timer()
   const std::string frame_id = !pose.header.frame_id.empty()
     ? pose.header.frame_id
     : (path.header.frame_id.empty() ? "map" : path.header.frame_id);
-  publish_target_marker_map(target_map, frame_id);
-  publish_robot_pose_marker_map(x, y, yaw, frame_id);
+  if (publish_markers_) {
+    publish_target_marker_map(target_map, frame_id);
+    publish_robot_pose_marker_map(x, y, yaw, frame_id);
+  }
 
   // Pure Pursuit curvature: 2*lateral / L^2
   // here target_base.x = lateral, target_base.y = forward, L = sqrt(x^2+y^2)

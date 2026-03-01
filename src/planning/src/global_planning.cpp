@@ -268,6 +268,8 @@ public:
     odom_frame_ = declare_parameter("odom_frame", odom_frame_);
     odom_topic_ = declare_parameter("odom_topic", odom_topic_);
     global_pose_topic_ = declare_parameter("global_pose_topic", global_pose_topic_);
+    publish_start_goal_markers_ = declare_parameter("publish_start_goal_markers",
+                                                   publish_start_goal_markers_);
 
     if (publish_map_odom_tf_) {
       static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(this);
@@ -277,8 +279,10 @@ public:
     global_pose_pub_ = create_publisher<geometry_msgs::msg::PoseStamped>(global_pose_topic_, rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
-    start_goal_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(
-      "/global_planning/start_goal_markers", rclcpp::QoS(1).transient_local().reliable());
+    if (publish_start_goal_markers_) {
+      start_goal_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(
+        "/global_planning/start_goal_markers", rclcpp::QoS(1).transient_local().reliable());
+    }
     start_pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
       start_pose_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
       std::bind(&GlobalPlanningNode::on_start_pose, this, std::placeholders::_1));
@@ -991,6 +995,7 @@ private:
   std::string odom_frame_{"odom"};
   std::string odom_topic_{"/odometry/filtered"};
   std::string global_pose_topic_{"/global_pose"};
+  bool publish_start_goal_markers_{true};
   std::string start_pose_topic_{"/global_pose"};
   std::string goal_topic_{"/global_planning/goal_node_id"};
   double replan_rate_hz_{0.0};
