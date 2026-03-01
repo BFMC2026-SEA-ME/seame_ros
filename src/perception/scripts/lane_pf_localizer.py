@@ -9,10 +9,12 @@ from rclpy.node import Node
 
 from nav_msgs.msg import Odometry, OccupancyGrid, Path
 from geometry_msgs.msg import PoseWithCovarianceStamped, PoseArray, Pose, PoseStamped
+from geometry_msgs.msg import TransformStamped
 from std_msgs.msg import Header
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2 as pc2
 import tf_transformations
+import tf2_ros
 
 
 # ---------------------- 유틸 ------------------------
@@ -49,10 +51,18 @@ class LanePFLocalizer(Node):
         self.declare_parameter("path_start_init_x_offset", 0.0)
         self.declare_parameter("path_start_init_y_offset", 0.0)
         self.declare_parameter("path_start_init_yaw_offset", 0.0)
+        self.declare_parameter("publish_map_odom_tf", False)
+        self.declare_parameter("tf_parent_frame", "map")
+        self.declare_parameter("tf_child_frame", "odom")
+        self.declare_parameter("map_odom_smoothing_gain", 0.25)
+        self.declare_parameter("max_map_odom_yaw_step_deg", 8.0)
 
         # motion noise
         self.declare_parameter("motion_xy_noise", 0.01)
         self.declare_parameter("motion_yaw_noise_deg", 1.0)
+        self.declare_parameter("stationary_trans_threshold", 0.001)
+        self.declare_parameter("stationary_rot_threshold_deg", 0.1)
+        self.declare_parameter("stationary_no_noise", True)
 
         # lane pointcloud sampling
         self.declare_parameter("max_lane_points", 60)
@@ -85,6 +95,26 @@ class LanePFLocalizer(Node):
         self.motion_yaw_noise = math.radians(
             float(self.get_parameter("motion_yaw_noise_deg").value)
         )
+        self.stationary_trans_threshold = float(
+            self.get_parameter("stationary_trans_threshold").value
+        )
+        self.stationary_rot_threshold = math.radians(
+            float(self.get_parameter("stationary_rot_threshold_deg").value)
+        )
+        self.stationary_no_noise = bool(
+            self.get_parameter("stationary_no_noise").value
+        )
+        self.publish_map_odom_tf = bool(
+            self.get_parameter("publish_map_odom_tf").value
+        )
+        self.tf_parent_frame = str(self.get_parameter("tf_parent_frame").value)
+        self.tf_child_frame = str(self.get_parameter("tf_child_frame").value)
+        self.map_odom_smoothing_gain = float(
+            self.get_parameter("map_odom_smoothing_gain").value
+        )
+        self.max_map_odom_yaw_step = math.radians(
+            float(self.get_parameter("max_map_odom_yaw_step_deg").value)
+        )
         self.max_lane_points = int(self.get_parameter("max_lane_points").value)
         self.occ_high = int(self.get_parameter("occ_high").value)
         self.occ_mid = int(self.get_parameter("occ_mid").value)
@@ -97,6 +127,7 @@ class LanePFLocalizer(Node):
         self.map_width = None
         self.map_height = None
         self.map_data = None
+        self.dist_map = None
 
         self.particles = None
         self.weights = None
@@ -109,6 +140,7 @@ class LanePFLocalizer(Node):
         self.path_start_valid = False
         self.path_start = (0.0, 0.0)
         self.path_start_yaw = 0.0
+        self.tf_broadcaster = tf2_ros.TransformBroadcaster(self)
 
         # ---------------- subscribers -----------------
         self.map_sub = self.create_subscription(
@@ -156,6 +188,7 @@ class LanePFLocalizer(Node):
         arr = np.array(msg.data, dtype=np.int16)
         self.map_data = arr.reshape((self.map_height, self.map_width))
         self.has_map = True
+        self.dist_map = None
 
         self.get_logger().info(
             f"[map] loaded occupancy grid: {self.map_width}x{self.map_height}, res={self.map_res}"
@@ -207,6 +240,10 @@ class LanePFLocalizer(Node):
         dyaw = normalize_angle(yaw_now - yaw_prev)
 
         self.last_odom = msg
+        if self.stationary_no_noise:
+            ds = math.hypot(dx, dy)
+            if ds < self.stationary_trans_threshold and abs(dyaw) < self.stationary_rot_threshold:
+                return
 
         self.predict(dx, dy, dyaw)
 
@@ -304,6 +341,49 @@ class LanePFLocalizer(Node):
         self.path_start = (float(p0.x), float(p0.y))
         self.path_start_yaw = float(yaw)
         self.path_start_valid = True
+
+    def update_map_odom_from_pose(self, map_x: float, map_y: float, map_yaw: float, stamp):
+        if self.last_odom is None:
+            return
+
+        odom_x = self.last_odom.pose.pose.position.x
+        odom_y = self.last_odom.pose.pose.position.y
+        odom_yaw = quat_to_yaw(self.last_odom.pose.pose.orientation)
+
+        est_yaw = normalize_angle(map_yaw - odom_yaw)
+        c = math.cos(est_yaw)
+        s = math.sin(est_yaw)
+        est_x = map_x - (c * odom_x - s * odom_y)
+        est_y = map_y - (s * odom_x + c * odom_y)
+
+        if not self.map_odom_valid:
+            self.map_odom_x = est_x
+            self.map_odom_y = est_y
+            self.map_odom_yaw = est_yaw
+            self.map_odom_valid = True
+        else:
+            alpha = max(0.0, min(1.0, self.map_odom_smoothing_gain))
+            dyaw = normalize_angle(est_yaw - self.map_odom_yaw)
+            if self.max_map_odom_yaw_step > 0.0:
+                dyaw = max(-self.max_map_odom_yaw_step, min(self.max_map_odom_yaw_step, dyaw))
+            self.map_odom_yaw = normalize_angle(self.map_odom_yaw + alpha * dyaw)
+            self.map_odom_x = (1.0 - alpha) * self.map_odom_x + alpha * est_x
+            self.map_odom_y = (1.0 - alpha) * self.map_odom_y + alpha * est_y
+
+        if self.publish_map_odom_tf:
+            tf_msg = TransformStamped()
+            tf_msg.header.stamp = stamp
+            tf_msg.header.frame_id = self.tf_parent_frame
+            tf_msg.child_frame_id = self.tf_child_frame
+            tf_msg.transform.translation.x = float(self.map_odom_x)
+            tf_msg.transform.translation.y = float(self.map_odom_y)
+            tf_msg.transform.translation.z = 0.0
+            q = tf_transformations.quaternion_from_euler(0, 0, self.map_odom_yaw)
+            tf_msg.transform.rotation.x = q[0]
+            tf_msg.transform.rotation.y = q[1]
+            tf_msg.transform.rotation.z = q[2]
+            tf_msg.transform.rotation.w = q[3]
+            self.tf_broadcaster.sendTransform(tf_msg)
 
     # =====================================================
     #             LANE POINTCLOUD (measurement)
@@ -431,7 +511,7 @@ class LanePFLocalizer(Node):
 
         msg = PoseWithCovarianceStamped()
         msg.header = Header()
-        msg.header.frame_id = "map"
+        msg.header.frame_id = self.tf_parent_frame
         msg.header.stamp = stamp
 
         msg.pose.pose.position.x = float(x_mean)
@@ -457,6 +537,8 @@ class LanePFLocalizer(Node):
         global_pose_msg.header = msg.header
         global_pose_msg.pose = msg.pose.pose
         self.global_pose_pub.publish(global_pose_msg)
+
+        self.update_map_odom_from_pose(x_mean, y_mean, yaw_mean, stamp)
 
         # publish particles (debug)
         pa = PoseArray()
