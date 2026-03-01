@@ -90,7 +90,6 @@ install(TARGETS
 
 install(PROGRAMS
   scripts/ipm_lane_detection.py
-  scripts/lane_pf_localizer.py
   scripts/lab_map_making.py
   DESTINATION lib/${PROJECT_NAME}
 )
