@@ -7,7 +7,7 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 
-from nav_msgs.msg import Odometry, OccupancyGrid
+from nav_msgs.msg import Odometry, OccupancyGrid, Path
 from geometry_msgs.msg import PoseWithCovarianceStamped, PoseArray, Pose, PoseStamped
 from std_msgs.msg import Header
 from sensor_msgs.msg import PointCloud2
@@ -44,6 +44,11 @@ class LanePFLocalizer(Node):
         self.declare_parameter("lane_center_topic", "/lane_points_base")
         self.declare_parameter("pf_pose_topic", "/lane_pf_pose")
         self.declare_parameter("global_pose_topic", "/global_pose")
+        self.declare_parameter("use_path_start_init_map_odom", False)
+        self.declare_parameter("global_path_topic", "/global_path")
+        self.declare_parameter("path_start_init_x_offset", 0.0)
+        self.declare_parameter("path_start_init_y_offset", 0.0)
+        self.declare_parameter("path_start_init_yaw_offset", 0.0)
 
         # motion noise
         self.declare_parameter("motion_xy_noise", 0.01)
@@ -62,6 +67,19 @@ class LanePFLocalizer(Node):
         self.lane_topic = self.get_parameter("lane_center_topic").value
         self.pf_pose_topic = self.get_parameter("pf_pose_topic").value
         self.global_pose_topic = self.get_parameter("global_pose_topic").value
+        self.use_path_start_init_map_odom = bool(
+            self.get_parameter("use_path_start_init_map_odom").value
+        )
+        self.global_path_topic = self.get_parameter("global_path_topic").value
+        self.path_start_init_x_offset = float(
+            self.get_parameter("path_start_init_x_offset").value
+        )
+        self.path_start_init_y_offset = float(
+            self.get_parameter("path_start_init_y_offset").value
+        )
+        self.path_start_init_yaw_offset = float(
+            self.get_parameter("path_start_init_yaw_offset").value
+        )
 
         self.motion_xy_noise = float(self.get_parameter("motion_xy_noise").value)
         self.motion_yaw_noise = math.radians(
@@ -84,6 +102,13 @@ class LanePFLocalizer(Node):
         self.weights = None
         self.initialized = False
         self.last_odom = None
+        self.map_odom_valid = False
+        self.map_odom_x = 0.0
+        self.map_odom_y = 0.0
+        self.map_odom_yaw = 0.0
+        self.path_start_valid = False
+        self.path_start = (0.0, 0.0)
+        self.path_start_yaw = 0.0
 
         # ---------------- subscribers -----------------
         self.map_sub = self.create_subscription(
@@ -94,6 +119,9 @@ class LanePFLocalizer(Node):
         )
         self.lane_sub = self.create_subscription(
             PointCloud2, self.lane_topic, self.lane_callback, 10
+        )
+        self.path_sub = self.create_subscription(
+            Path, self.global_path_topic, self.path_callback, 10
         )
 
         # ---------------- publishers ------------------
@@ -110,6 +138,10 @@ class LanePFLocalizer(Node):
         self.get_logger().info(
             f"PF Localizer started: N={self.N}, using OccupancyGrid /map"
         )
+        if self.use_path_start_init_map_odom:
+            self.get_logger().info(
+                f"Path-start init enabled: topic={self.global_path_topic}"
+            )
 
     # =====================================================
     #                      MAP CALLBACK
@@ -146,7 +178,14 @@ class LanePFLocalizer(Node):
     # =====================================================
     def odom_callback(self, msg: Odometry):
         if not self.initialized:
-            self.init_particles_from_odom(msg)
+            if self.use_path_start_init_map_odom and not self.path_start_valid:
+                # wait for path start to align map<->odom
+                self.last_odom = msg
+                return
+            if self.use_path_start_init_map_odom:
+                self.init_particles_from_path_start(msg)
+            else:
+                self.init_particles_from_odom(msg)
             self.last_odom = msg
             return
 
@@ -177,6 +216,7 @@ class LanePFLocalizer(Node):
         y0 = msg.pose.pose.position.y
         yaw0 = quat_to_yaw(msg.pose.pose.orientation)
 
+        self.map_odom_valid = False
         sigma_xy = 0.05  # 5cm
         sigma_yaw = math.radians(5.0)
 
@@ -192,10 +232,49 @@ class LanePFLocalizer(Node):
             f"[init] init around ({x0:.2f},{y0:.2f},{math.degrees(yaw0):.1f} deg)"
         )
 
+    def init_particles_from_path_start(self, msg: Odometry):
+        odom_x = msg.pose.pose.position.x
+        odom_y = msg.pose.pose.position.y
+        odom_yaw = quat_to_yaw(msg.pose.pose.orientation)
+
+        path_x, path_y = self.path_start
+        path_yaw = normalize_angle(self.path_start_yaw + self.path_start_init_yaw_offset)
+
+        self.map_odom_yaw = normalize_angle(path_yaw - odom_yaw)
+        c = math.cos(self.map_odom_yaw)
+        s = math.sin(self.map_odom_yaw)
+        self.map_odom_x = path_x + self.path_start_init_x_offset - (c * odom_x - s * odom_y)
+        self.map_odom_y = path_y + self.path_start_init_y_offset - (s * odom_x + c * odom_y)
+        self.map_odom_valid = True
+
+        map_x = c * odom_x - s * odom_y + self.map_odom_x
+        map_y = s * odom_x + c * odom_y + self.map_odom_y
+        map_yaw = normalize_angle(odom_yaw + self.map_odom_yaw)
+
+        sigma_xy = 0.05  # 5cm
+        sigma_yaw = math.radians(5.0)
+
+        xs = np.random.normal(map_x, sigma_xy, self.N)
+        ys = np.random.normal(map_y, sigma_xy, self.N)
+        yaws = np.random.normal(map_yaw, sigma_yaw, self.N)
+
+        self.particles = np.stack([xs, ys, yaws], axis=1)
+        self.weights = np.ones(self.N) / float(self.N)
+        self.initialized = True
+
+        self.get_logger().info(
+            f"[init] path-start init map pose=({map_x:.2f},{map_y:.2f},{math.degrees(map_yaw):.1f} deg)"
+        )
+
     # prediction step
     def predict(self, dx, dy, dyaw):
         if self.particles is None:
             return
+
+        if self.map_odom_valid:
+            c = math.cos(self.map_odom_yaw)
+            s = math.sin(self.map_odom_yaw)
+            dx, dy = (c * dx - s * dy), (s * dx + c * dy)
 
         noise_xy = self.motion_xy_noise
         noise_yaw = self.motion_yaw_noise
@@ -207,6 +286,24 @@ class LanePFLocalizer(Node):
         self.particles[:, 2] = np.array(
             [normalize_angle(a) for a in self.particles[:, 2]]
         )
+
+    def path_callback(self, msg: Path):
+        if not msg.poses:
+            return
+
+        p0 = msg.poses[0].pose.position
+        yaw = 0.0
+        for ps in msg.poses[1:]:
+            p1 = ps.pose.position
+            dx = p1.x - p0.x
+            dy = p1.y - p0.y
+            if math.hypot(dx, dy) > 1e-3:
+                yaw = math.atan2(dy, dx)
+                break
+
+        self.path_start = (float(p0.x), float(p0.y))
+        self.path_start_yaw = float(yaw)
+        self.path_start_valid = True
 
     # =====================================================
     #             LANE POINTCLOUD (measurement)
