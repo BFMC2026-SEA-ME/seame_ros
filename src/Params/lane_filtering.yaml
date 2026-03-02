@@ -23,20 +23,4 @@
     target_points: 160
     morph_kernel_size: 3
 
-    # 추가된 파라미터 
-    use_manual_homography: true # true일때 수동 포인트 사용 
-    enable_trackbar_tuning: true # 트랙바 튜닝 활성화 여부
-    publish_debug_bev: true # 디버그 BEV 이미지 퍼블리시 여부
-
-    # 좌상, 우상, 좌하, 우하
-    src_u0: 180
-    src_v0: 220
-
-    src_u1: 460
-    src_v1: 220
-
-    src_u2: 60
-    src_v2: 430
-
-    src_u3: 580
-    src_v3: 430
+    
