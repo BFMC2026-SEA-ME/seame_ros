@@ -89,7 +89,7 @@ def generate_launch_description() -> LaunchDescription:
     lane_detection_params.append({"use_sim_time": use_sim_time})
     lane_detection_ipm = Node(
         package="perception",
-        executable="ipm_lane_detection.py",
+        executable="ipm_lane_detection_cpp",
         name="lane_detection",
         parameters=lane_detection_params,
     )

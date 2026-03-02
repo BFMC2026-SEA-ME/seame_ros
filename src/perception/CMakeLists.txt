@@ -10,6 +10,7 @@ find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(cv_bridge REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
@@ -80,11 +81,36 @@ ament_target_dependencies(new_lane_pf_localizer_nomod
   tf2_ros
 )
 
+add_executable(ipm_lane_detection_cpp
+  src/Ipm_lane_detector.cpp
+)
+
+target_include_directories(ipm_lane_detection_cpp
+  PRIVATE
+    include
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${OpenCV_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIRS}
+)
+
+ament_target_dependencies(ipm_lane_detection_cpp
+  rclcpp
+  rcl_interfaces
+  sensor_msgs
+  cv_bridge
+  OpenCV
+)
+
+target_link_libraries(ipm_lane_detection_cpp
+  ${OpenCV_LIBRARIES}
+)
+
 ament_export_dependencies(rosidl_default_runtime)
 
 install(TARGETS
   CameraProcessing
   new_lane_pf_localizer_nomod
+  ipm_lane_detection_cpp
   DESTINATION lib/${PROJECT_NAME}
 )
 
