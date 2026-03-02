@@ -21,10 +21,11 @@ using std::placeholders::_1;
 
 struct IpmLaneParams
 {
+  // 기존 자동 IPM 파라미터
   double lane_width = 0.35;
   double cam_height = 0.2742;
   double cam_pitch = 0.421149;
-  double cam_x = -0.032;  // 좌표 오프셋 값 (카메라 중심에서 차량 중심까지의 거리)
+  double cam_x = -0.032;
   double cam_y = 0.0;
   double cam_z = 0.24;
 
@@ -46,6 +47,25 @@ struct IpmLaneParams
   int downsample_stride = 4;
   int target_points = 200;
   int morph_kernel_size = 3;
+
+  // 추가: 수동 homography / 트랙바 튜닝
+  bool use_manual_homography = false;
+  bool enable_trackbar_tuning = false;
+  bool publish_debug_bev = true;
+
+  // 수동 4점 (image pixel 좌표)
+  // 순서: 좌상, 우상, 좌하, 우하
+  int src_u0 = 180;
+  int src_v0 = 220;
+
+  int src_u1 = 460;
+  int src_v1 = 220;
+
+  int src_u2 = 60;
+  int src_v2 = 430;
+
+  int src_u3 = 580;
+  int src_v3 = 430;
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -99,10 +119,44 @@ public:
     y_max_ = cfg.y_max;
     bev_width_ = cfg.bev_width;
     bev_height_ = cfg.bev_height;
+    use_manual_homography_ = cfg.use_manual_homography;
 
     update_bev_scale();
-    if (camera_ready_) {
-      compute_homography();
+
+    if (use_manual_homography_) {
+      compute_manual_homography();
+    } else if (camera_ready_) {
+      compute_auto_homography();
+    }
+  }
+
+  void set_manual_source_points(const std::vector<cv::Point2f> & src_pts)
+  {
+    if (src_pts.size() != 4) {
+      return;
+    }
+    manual_src_pts_ = src_pts;
+    if (use_manual_homography_) {
+      compute_manual_homography();
+    }
+  }
+
+  void set_use_manual_homography(bool use_manual)
+  {
+    use_manual_homography_ = use_manual;
+    if (use_manual_homography_) {
+      compute_manual_homography();
+    } else if (camera_ready_) {
+      compute_auto_homography();
+    }
+  }
+
+  void set_image_size(int w, int h)
+  {
+    image_width_ = w;
+    image_height_ = h;
+    if (use_manual_homography_) {
+      compute_manual_homography();
     }
   }
 
@@ -113,7 +167,11 @@ public:
     cx_ = cx;
     cy_ = cy;
     camera_ready_ = true;
-    return compute_homography();
+
+    if (use_manual_homography_) {
+      return compute_manual_homography();
+    }
+    return compute_auto_homography();
   }
 
   bool ready() const { return !H_.empty(); }
@@ -147,7 +205,43 @@ private:
     }
   }
 
-  bool compute_homography()
+  bool compute_manual_homography()
+  {
+    if (bev_width_ <= 0 || bev_height_ <= 0) {
+      H_.release();
+      return false;
+    }
+
+    if (manual_src_pts_.size() != 4) {
+      H_.release();
+      return false;
+    }
+
+    if (image_width_ <= 0 || image_height_ <= 0) {
+      H_.release();
+      return false;
+    }
+
+    for (const auto & p : manual_src_pts_) {
+      if (p.x < 0.0f || p.x >= static_cast<float>(image_width_) ||
+          p.y < 0.0f || p.y >= static_cast<float>(image_height_)) {
+        H_.release();
+        return false;
+      }
+    }
+
+    std::vector<cv::Point2f> dst_pts = {
+      {0.0f, 0.0f},
+      {static_cast<float>(bev_width_ - 1), 0.0f},
+      {0.0f, static_cast<float>(bev_height_ - 1)},
+      {static_cast<float>(bev_width_ - 1), static_cast<float>(bev_height_ - 1)}
+    };
+
+    H_ = cv::getPerspectiveTransform(manual_src_pts_, dst_pts);
+    return !H_.empty();
+  }
+
+  bool compute_auto_homography()
   {
     if (!camera_ready_ || bev_width_ <= 0 || bev_height_ <= 0) {
       H_.release();
@@ -193,17 +287,22 @@ private:
 
     dst_pts = {
       {0.0f, 0.0f},
-      {static_cast<float>(bev_width_), 0.0f},
-      {0.0f, static_cast<float>(bev_height_)},
-      {static_cast<float>(bev_width_), static_cast<float>(bev_height_)}
+      {static_cast<float>(bev_width_ - 1), 0.0f},
+      {0.0f, static_cast<float>(bev_height_ - 1)},
+      {static_cast<float>(bev_width_ - 1), static_cast<float>(bev_height_ - 1)}
     };
 
     H_ = cv::getPerspectiveTransform(src_pts, dst_pts);
     return !H_.empty();
   }
 
+private:
   double fx_ = 0.0, fy_ = 0.0, cx_ = 0.0, cy_ = 0.0;
   bool camera_ready_ = false;
+  bool use_manual_homography_ = false;
+
+  int image_width_ = 0;
+  int image_height_ = 0;
 
   double cam_height_ = 0.0;
   double cam_pitch_ = 0.0;
@@ -213,6 +312,8 @@ private:
   std::vector<float> lut_x_;
   std::vector<float> lut_y_;
   cv::Mat H_;
+
+  std::vector<cv::Point2f> manual_src_pts_;
 };
 
 class LaneMaskExtractor
@@ -352,6 +453,7 @@ public:
     declare_and_load_params();
 
     geometry_.set_params(params_);
+    geometry_.set_use_manual_homography(params_.use_manual_homography);
     mask_extractor_.set_params(params_);
     sampler_.set_params(params_);
 
@@ -389,7 +491,12 @@ public:
     point_fields_[2].datatype = sensor_msgs::msg::PointField::FLOAT32;
     point_fields_[2].count = 1;
 
-    RCLCPP_INFO(this->get_logger(), "IPM Lane Detection C++ node started (raw image mode).");
+    init_trackbar_values_from_params();
+
+    RCLCPP_INFO(this->get_logger(), "IPM Lane Detection C++ node started.");
+    RCLCPP_INFO(this->get_logger(), "use_manual_homography=%s, enable_trackbar_tuning=%s",
+                params_.use_manual_homography ? "true" : "false",
+                params_.enable_trackbar_tuning ? "true" : "false");
   }
 
 private:
@@ -421,6 +528,19 @@ private:
     this->declare_parameter("target_points", params_.target_points);
     this->declare_parameter("morph_kernel_size", params_.morph_kernel_size);
 
+    this->declare_parameter("use_manual_homography", params_.use_manual_homography);
+    this->declare_parameter("enable_trackbar_tuning", params_.enable_trackbar_tuning);
+    this->declare_parameter("publish_debug_bev", params_.publish_debug_bev);
+
+    this->declare_parameter("src_u0", params_.src_u0);
+    this->declare_parameter("src_v0", params_.src_v0);
+    this->declare_parameter("src_u1", params_.src_u1);
+    this->declare_parameter("src_v1", params_.src_v1);
+    this->declare_parameter("src_u2", params_.src_u2);
+    this->declare_parameter("src_v2", params_.src_v2);
+    this->declare_parameter("src_u3", params_.src_u3);
+    this->declare_parameter("src_v3", params_.src_v3);
+
     load_params();
   }
 
@@ -451,6 +571,99 @@ private:
     params_.downsample_stride = this->get_parameter("downsample_stride").as_int();
     params_.target_points = this->get_parameter("target_points").as_int();
     params_.morph_kernel_size = this->get_parameter("morph_kernel_size").as_int();
+
+    params_.use_manual_homography = this->get_parameter("use_manual_homography").as_bool();
+    params_.enable_trackbar_tuning = this->get_parameter("enable_trackbar_tuning").as_bool();
+    params_.publish_debug_bev = this->get_parameter("publish_debug_bev").as_bool();
+
+    params_.src_u0 = this->get_parameter("src_u0").as_int();
+    params_.src_v0 = this->get_parameter("src_v0").as_int();
+    params_.src_u1 = this->get_parameter("src_u1").as_int();
+    params_.src_v1 = this->get_parameter("src_v1").as_int();
+    params_.src_u2 = this->get_parameter("src_u2").as_int();
+    params_.src_v2 = this->get_parameter("src_v2").as_int();
+    params_.src_u3 = this->get_parameter("src_u3").as_int();
+    params_.src_v3 = this->get_parameter("src_v3").as_int();
+  }
+
+  void init_trackbar_values_from_params()
+  {
+    tb_u0_ = params_.src_u0; tb_v0_ = params_.src_v0;
+    tb_u1_ = params_.src_u1; tb_v1_ = params_.src_v1;
+    tb_u2_ = params_.src_u2; tb_v2_ = params_.src_v2;
+    tb_u3_ = params_.src_u3; tb_v3_ = params_.src_v3;
+  }
+
+  void create_trackbars_if_needed(int img_w, int img_h)
+  {
+    if (!params_.enable_trackbar_tuning || trackbars_created_) {
+      return;
+    }
+
+    img_width_ = img_w;
+    img_height_ = img_h;
+
+    auto clamp_to_img = [&](int & u, int & v) {
+      u = std::clamp(u, 0, img_width_ - 1);
+      v = std::clamp(v, 0, img_height_ - 1);
+    };
+
+    clamp_to_img(tb_u0_, tb_v0_);
+    clamp_to_img(tb_u1_, tb_v1_);
+    clamp_to_img(tb_u2_, tb_v2_);
+    clamp_to_img(tb_u3_, tb_v3_);
+
+    cv::namedWindow(kRawTunerWindow, cv::WINDOW_NORMAL);
+    cv::namedWindow(kBevWindow, cv::WINDOW_NORMAL);
+
+    cv::createTrackbar("u0", kRawTunerWindow, &tb_u0_, img_width_ - 1);
+    cv::createTrackbar("v0", kRawTunerWindow, &tb_v0_, img_height_ - 1);
+
+    cv::createTrackbar("u1", kRawTunerWindow, &tb_u1_, img_width_ - 1);
+    cv::createTrackbar("v1", kRawTunerWindow, &tb_v1_, img_height_ - 1);
+
+    cv::createTrackbar("u2", kRawTunerWindow, &tb_u2_, img_width_ - 1);
+    cv::createTrackbar("v2", kRawTunerWindow, &tb_v2_, img_height_ - 1);
+
+    cv::createTrackbar("u3", kRawTunerWindow, &tb_u3_, img_width_ - 1);
+    cv::createTrackbar("v3", kRawTunerWindow, &tb_v3_, img_height_ - 1);
+
+    trackbars_created_ = true;
+  }
+
+  std::vector<cv::Point2f> current_manual_points() const
+  {
+    return {
+      cv::Point2f(static_cast<float>(tb_u0_), static_cast<float>(tb_v0_)),
+      cv::Point2f(static_cast<float>(tb_u1_), static_cast<float>(tb_v1_)),
+      cv::Point2f(static_cast<float>(tb_u2_), static_cast<float>(tb_v2_)),
+      cv::Point2f(static_cast<float>(tb_u3_), static_cast<float>(tb_v3_))
+    };
+  }
+
+  void draw_manual_points_overlay(cv::Mat & img, const std::vector<cv::Point2f> & pts)
+  {
+    if (pts.size() != 4) {
+      return;
+    }
+
+    for (size_t i = 0; i < pts.size(); ++i) {
+      cv::circle(img, pts[i], 6, cv::Scalar(0, 255, 0), -1);
+      cv::putText(
+        img,
+        std::to_string(i),
+        pts[i] + cv::Point2f(8.0f, -8.0f),
+        cv::FONT_HERSHEY_SIMPLEX,
+        0.6,
+        cv::Scalar(0, 255, 255),
+        2
+      );
+    }
+
+    cv::line(img, pts[0], pts[1], cv::Scalar(255, 0, 0), 2);
+    cv::line(img, pts[1], pts[3], cv::Scalar(255, 0, 0), 2);
+    cv::line(img, pts[3], pts[2], cv::Scalar(255, 0, 0), 2);
+    cv::line(img, pts[2], pts[0], cv::Scalar(255, 0, 0), 2);
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -481,6 +694,19 @@ private:
       else if (name == "downsample_stride") next_cfg.downsample_stride = p.as_int();
       else if (name == "target_points") next_cfg.target_points = p.as_int();
       else if (name == "morph_kernel_size") next_cfg.morph_kernel_size = p.as_int();
+
+      else if (name == "use_manual_homography") next_cfg.use_manual_homography = p.as_bool();
+      else if (name == "enable_trackbar_tuning") next_cfg.enable_trackbar_tuning = p.as_bool();
+      else if (name == "publish_debug_bev") next_cfg.publish_debug_bev = p.as_bool();
+
+      else if (name == "src_u0") next_cfg.src_u0 = p.as_int();
+      else if (name == "src_v0") next_cfg.src_v0 = p.as_int();
+      else if (name == "src_u1") next_cfg.src_u1 = p.as_int();
+      else if (name == "src_v1") next_cfg.src_v1 = p.as_int();
+      else if (name == "src_u2") next_cfg.src_u2 = p.as_int();
+      else if (name == "src_v2") next_cfg.src_v2 = p.as_int();
+      else if (name == "src_u3") next_cfg.src_u3 = p.as_int();
+      else if (name == "src_v3") next_cfg.src_v3 = p.as_int();
     }
 
     std::string reason;
@@ -492,9 +718,16 @@ private:
     }
 
     params_ = next_cfg;
+
     geometry_.set_params(params_);
+    geometry_.set_use_manual_homography(params_.use_manual_homography);
+
     mask_extractor_.set_params(params_);
     sampler_.set_params(params_);
+
+    if (!params_.enable_trackbar_tuning) {
+      init_trackbar_values_from_params();
+    }
 
     result.successful = true;
     return result;
@@ -519,58 +752,82 @@ private:
   }
 
   void cb_image(const sensor_msgs::msg::Image::SharedPtr msg)
-{
-  if (!geometry_.ready()) {
-    return;
-  }
+  {
+    cv::Mat bgr_img;
 
-  cv::Mat bgr_img;
-
-  try {
-    auto cv_ptr = cv_bridge::toCvShare(msg);
-    if (msg->encoding == "rgb8") {
-      cv::cvtColor(cv_ptr->image, bgr_img, cv::COLOR_RGB2BGR);
-    } else if (msg->encoding == "bgr8") {
-      bgr_img = cv_ptr->image;
-    } else {
-      auto tmp = cv_bridge::toCvCopy(msg, "bgr8");
-      bgr_img = tmp->image;
+    try {
+      auto cv_ptr = cv_bridge::toCvShare(msg);
+      if (msg->encoding == "rgb8") {
+        cv::cvtColor(cv_ptr->image, bgr_img, cv::COLOR_RGB2BGR);
+      } else if (msg->encoding == "bgr8") {
+        bgr_img = cv_ptr->image;
+      } else {
+        auto tmp = cv_bridge::toCvCopy(msg, "bgr8");
+        bgr_img = tmp->image;
+      }
+    } catch (const cv_bridge::Exception & e) {
+      RCLCPP_ERROR(this->get_logger(), "cv_bridge exception: %s", e.what());
+      return;
     }
-  } catch (const cv_bridge::Exception & e) {
-    RCLCPP_ERROR(this->get_logger(), "cv_bridge exception: %s", e.what());
-    return;
+
+    if (bgr_img.empty()) {
+      return;
+    }
+
+    geometry_.set_image_size(bgr_img.cols, bgr_img.rows);
+    create_trackbars_if_needed(bgr_img.cols, bgr_img.rows);
+
+    if (params_.use_manual_homography) {
+      std::vector<cv::Point2f> manual_pts;
+      if (params_.enable_trackbar_tuning) {
+        manual_pts = current_manual_points();
+      } else {
+        manual_pts = {
+          cv::Point2f(static_cast<float>(params_.src_u0), static_cast<float>(params_.src_v0)),
+          cv::Point2f(static_cast<float>(params_.src_u1), static_cast<float>(params_.src_v1)),
+          cv::Point2f(static_cast<float>(params_.src_u2), static_cast<float>(params_.src_v2)),
+          cv::Point2f(static_cast<float>(params_.src_u3), static_cast<float>(params_.src_v3))
+        };
+      }
+      geometry_.set_manual_source_points(manual_pts);
+    }
+
+    if (!geometry_.ready()) {
+      return;
+    }
+
+    cv::Mat bev_img;
+    cv::warpPerspective(
+      bgr_img,
+      bev_img,
+      geometry_.homography(),
+      cv::Size(geometry_.bev_width(), geometry_.bev_height()),
+      cv::INTER_NEAREST
+    );
+
+    const cv::Mat mask = mask_extractor_.extract(bev_img);
+    const auto points = sampler_.sample(mask, geometry_);
+
+    if (params_.publish_debug_bev && !mask.empty()) {
+      cv::Mat masked_bev;
+      cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
+      auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
+      pub_debug_bev_->publish(*debug_msg);
+    }
+
+    if (!points.empty()) {
+      auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");
+      pub_lane_base_->publish(pc_msg);
+    }
+
+    if (params_.enable_trackbar_tuning) {
+      cv::Mat overlay = bgr_img.clone();
+      draw_manual_points_overlay(overlay, current_manual_points());
+      cv::imshow(kRawTunerWindow, overlay);
+      cv::imshow(kBevWindow, bev_img);
+      cv::waitKey(1);
+    }
   }
-
-  if (bgr_img.empty()) {
-    return;
-  }
-
-  cv::Mat bev_img;
-  cv::warpPerspective(
-    bgr_img,
-    bev_img,
-    geometry_.homography(),
-    cv::Size(geometry_.bev_width(), geometry_.bev_height()),
-    cv::INTER_NEAREST
-  );
-
-  const cv::Mat mask = mask_extractor_.extract(bev_img);
-  const auto points = sampler_.sample(mask, geometry_);
-
-  if (!mask.empty()) {
-    cv::Mat masked_bev;
-    cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
-    auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
-    pub_debug_bev_->publish(*debug_msg);
-  }
-
-  if (points.empty()) {
-    return;
-  }
-
-  auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");
-  pub_lane_base_->publish(pc_msg);
-}
 
   sensor_msgs::msg::PointCloud2 create_pointcloud2(
     const std::vector<cv::Point3f> & points,
@@ -603,12 +860,24 @@ private:
   }
 
 private:
+  static constexpr const char * kRawTunerWindow = "ipm_raw_tuner";
+  static constexpr const char * kBevWindow = "ipm_bev_preview";
+
   IpmLaneParams params_;
   IpmGeometry geometry_;
   LaneMaskExtractor mask_extractor_;
   LanePointSampler sampler_;
 
   bool camera_info_received_ = false;
+  bool trackbars_created_ = false;
+  int img_width_ = 0;
+  int img_height_ = 0;
+
+  // trackbar values
+  int tb_u0_ = 0, tb_v0_ = 0;
+  int tb_u1_ = 0, tb_v1_ = 0;
+  int tb_u2_ = 0, tb_v2_ = 0;
+  int tb_u3_ = 0, tb_v3_ = 0;
 
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr sub_info_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_image_;
