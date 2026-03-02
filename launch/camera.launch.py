@@ -25,8 +25,8 @@ def generate_launch_description():
                 'enable_depth': True,
                 'enable_infra1': False,
                 'enable_infra2': False,
-                'enable_gyro': False,
-                'enable_accel': False,
+                'enable_gyro': True,
+                'enable_accel': True,
 
                 # 모든 센서 스트림을 best effort 성향으로
                 # => wrapper에서는 SENSOR_DATA 사용
