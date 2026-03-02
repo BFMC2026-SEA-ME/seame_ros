@@ -8,16 +8,16 @@
     cam_y: 0.0
     cam_z: 0.24
     x_min: 0.2
-    x_max: 0.8
-    y_min: -0.23
-    y_max: 0.23
+    x_max: 1.0
+    y_min: -0.3 # 오른쪽
+    y_max: 0.3 # 왼쪽
     bev_width: 240
     bev_height: 180
-    x_filter_min: 0.15
+    x_filter_min: 0.15 
     x_filter_max: 1.0
     hsv_s_max: 60.0
     hsv_v_min: 200.0
     bgr_white_min: 200
     downsample_stride: 4
-    target_points: 200
+    target_points: 160
     morph_kernel_size: 3

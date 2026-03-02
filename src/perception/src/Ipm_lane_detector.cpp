@@ -24,7 +24,7 @@ struct IpmLaneParams
   double lane_width = 0.35;
   double cam_height = 0.2742;
   double cam_pitch = 0.421149;
-  double cam_x = -0.032;
+  double cam_x = -0.032;  // 좌표 오프셋 값 (카메라 중심에서 차량 중심까지의 거리)
   double cam_y = 0.0;
   double cam_z = 0.24;
 
