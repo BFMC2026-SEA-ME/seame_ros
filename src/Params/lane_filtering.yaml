@@ -21,6 +21,6 @@
     bgr_white_min: 200
     downsample_stride: 4
     target_points: 160
-    morph_kernel_size: 3
+    morph_kernel_size: 1
 
     
