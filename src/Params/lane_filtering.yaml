@@ -1,4 +1,4 @@
-#  ipm_lane_detection.py에서 카메라 위치 관련 파라미터 추가 (cam_x, cam_y, cam_z)
+#  ipm_lane_detection_cpp 노드 파라미터 
 /**:
   ros__parameters:
     lane_width: 0.35

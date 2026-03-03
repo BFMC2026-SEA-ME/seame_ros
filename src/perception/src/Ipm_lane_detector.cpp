@@ -19,6 +19,23 @@
 
 using std::placeholders::_1;
 
+// -----------------------------------------------------------------------------
+// Ipm_lane_detector.cpp (C++ IPM lane detection)
+//
+// Subscriptions:
+//  - /d455f/d455f/color/camera_info (sensor_msgs::msg::CameraInfo)
+//  - /d455f/d455f/color/image_raw   (sensor_msgs::msg::Image)
+//
+// Publications:
+//  - /lane_points_base (sensor_msgs::msg::PointCloud2)  : lane points in base_link
+//  - /debug/bev_image  (sensor_msgs::msg::Image)        : BEV mask overlay debug
+//
+// Main 기능:
+//  - 카메라 intrinsic으로 IPM(원근 변환) homography 계산
+//  - BEV 이미지에서 흰색 차선 마스크 추출(HSV + BGR + morph)
+//  - 마스크 픽셀을 차량 좌표계 포인트로 샘플링하여 PointCloud2 발행
+// -----------------------------------------------------------------------------
+
 struct IpmLaneParams
 {
   double lane_width = 0.35;
@@ -370,6 +387,7 @@ public:
       "/d455f/d455f/color/image_raw", qos_sensor,
       std::bind(&IpmLaneDetectionNode::cb_image, this, _1));
 
+    // lane points base는 카메라 프레임 기준으로 x,y,z 좌표를 가지는 포인트 클라우드
     pub_lane_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/lane_points_base", 10);
     pub_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/bev_image", 10);
 

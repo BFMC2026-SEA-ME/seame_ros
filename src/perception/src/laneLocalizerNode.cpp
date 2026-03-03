@@ -27,6 +27,27 @@
 
 using std::placeholders::_1;
 
+// -----------------------------------------------------------------------------
+// laneLocalizerNode.cpp (Particle Filter lane localizer)
+//
+// Subscriptions:
+//  - /map (nav_msgs::msg::OccupancyGrid)
+//  - odom_topic (nav_msgs::msg::Odometry)              [param: odom_topic]
+//  - lane_center_topic (sensor_msgs::msg::PointCloud2) [param: lane_center_topic]
+//  - global_path_topic (nav_msgs::msg::Path)           [param: global_path_topic]
+//
+// Publications:
+//  - pf_pose_topic (geometry_msgs::msg::PoseWithCovarianceStamped)
+//  - global_pose_topic (nav_msgs::msg::Odometry)
+//  - global_pose_stamped_topic (geometry_msgs::msg::PoseStamped)
+//  - /lane_pf_particles (geometry_msgs::msg::PoseArray)
+//  - map->odom TF (optional, publish_map_odom_tf=true)
+//
+// Main 기능:
+//  - 차선 포인트와 odom을 사용한 PF 기반 map-odom 정렬 및 global pose 추정
+//  - 경로 근접 필터/게이트로 파티클 가중치 보정 및 드리프트 억제
+// -----------------------------------------------------------------------------
+
 // pf localizer 
 
 namespace
@@ -55,8 +76,8 @@ struct LanePFConfig
   std::string global_pose_topic = "/global_pose_odom";
   std::string global_pose_stamped_topic = "/global_pose";
 
-  double motion_xy_noise = 0.01;
-  double motion_yaw_noise_deg = 2.0;
+  double motion_xy_noise = 0.0025;
+  double motion_yaw_noise_deg = 0.4;
   double init_sigma_xy = 0.05;
   double init_sigma_yaw_deg = 180.0;
 
@@ -633,7 +654,7 @@ public:
       th.join();
     }
   }
-
+  // path에서 멀면 pose를 경로쪽으로 당김. hard gate 밖이면 clamp , yaw도 path yaw로 당겨줌
   void apply_path_prior(
     const std::vector<LanePFPoseEstimate> &path_points,
     bool path_ref_valid,
@@ -1061,6 +1082,8 @@ private:
     publish_estimated_pose(msg->header.stamp);
   }
 
+  // lane_points_base 처리 및 particle filter 업데이트
+  
   void lane_callback(const LaneMsg::SharedPtr lane_msg)
   {
     std::lock_guard<std::mutex> lock(pf_mutex_);
@@ -1086,7 +1109,9 @@ private:
 
     particle_filter_.update_weights(lane_buffer_.view(), map_model_);
     if (cfg_.use_path_prior && !path_points_.empty()) {
-      particle_filter_.apply_path_prior(
+      // 각 particle의 위치와 path_points_ 간의 거리를 계산하여 가중치를 업데이트
+      // 여기서 path가 1차적으로 한번 개입됨 
+      particle_filter_.apply_path_prior( 
         path_points_,
         last_path_nearest_idx_valid_,
         last_path_nearest_idx_,
@@ -1318,6 +1343,7 @@ private:
     }
   }
 
+  // 예측하는 부분 --> yaw가 크게 튀지 않는 보장, motion noise가 현실적인지 검토 
   void process_odometry(const OdomMsg &odom_msg)
   {
     if (!warned_odom_frame_ && odom_msg.header.frame_id != "odom") {
