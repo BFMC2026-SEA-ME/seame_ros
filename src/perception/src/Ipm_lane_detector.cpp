@@ -63,6 +63,7 @@ struct IpmLaneParams
   int downsample_stride = 4;
   int target_points = 200;
   int morph_kernel_size = 3;
+  bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -438,6 +439,7 @@ private:
     this->declare_parameter("downsample_stride", params_.downsample_stride);
     this->declare_parameter("target_points", params_.target_points);
     this->declare_parameter("morph_kernel_size", params_.morph_kernel_size);
+    this->declare_parameter("img_debug", params_.img_debug);
 
     load_params();
   }
@@ -469,6 +471,7 @@ private:
     params_.downsample_stride = this->get_parameter("downsample_stride").as_int();
     params_.target_points = this->get_parameter("target_points").as_int();
     params_.morph_kernel_size = this->get_parameter("morph_kernel_size").as_int();
+    params_.img_debug = this->get_parameter("img_debug").as_bool();
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -499,6 +502,7 @@ private:
       else if (name == "downsample_stride") next_cfg.downsample_stride = p.as_int();
       else if (name == "target_points") next_cfg.target_points = p.as_int();
       else if (name == "morph_kernel_size") next_cfg.morph_kernel_size = p.as_int();
+      else if (name == "img_debug") next_cfg.img_debug = p.as_bool();
     }
 
     std::string reason;
@@ -575,11 +579,11 @@ private:
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
 
-  if (!mask.empty()) {
-    cv::Mat masked_bev;
-    cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
-    auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
-    pub_debug_bev_->publish(*debug_msg);
+    if (params_.img_debug && !mask.empty()) {
+      cv::Mat masked_bev;
+      cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
+      auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
+      pub_debug_bev_->publish(*debug_msg);
   }
 
   if (points.empty()) {
