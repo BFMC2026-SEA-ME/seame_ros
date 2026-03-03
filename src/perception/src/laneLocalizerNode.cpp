@@ -76,8 +76,8 @@ struct LanePFConfig
   std::string global_pose_topic = "/global_pose_odom";
   std::string global_pose_stamped_topic = "/global_pose";
 
-  double motion_xy_noise = 0.0025;
-  double motion_yaw_noise_deg = 0.4;
+  double motion_xy_noise = 0.004;
+  double motion_yaw_noise_deg = 0.8;
   double init_sigma_xy = 0.05;
   double init_sigma_yaw_deg = 180.0;
 
