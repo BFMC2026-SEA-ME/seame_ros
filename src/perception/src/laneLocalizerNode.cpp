@@ -142,6 +142,7 @@ struct LanePFConfig
   double lane_fresh_timeout_s = 0.20;     // lane callback이 끊기면 0.2s 내 업데이트 금지
   int    lane_min_points_for_update = 12; // 포인트 너무 적으면 업데이트 금지
   double dominance_thresh = 0.05;         // 너무 낮으면 커브에서 더 흔들릴 수도 
+  bool debug = false;                     // 디버그 로그 출력 여부
 };
 
 LanePFConfig load_lane_pf_config(rclcpp::Node &node)
@@ -234,6 +235,7 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
     "path_local_search_window", cfg.path_local_search_window);
   cfg.path_local_failover_dist_m = node.declare_parameter<double>(
     "path_local_failover_dist_m", cfg.path_local_failover_dist_m);
+  cfg.debug = node.declare_parameter<bool>("debug", cfg.debug);
 
   if (cfg.num_particles <= 0) cfg.num_particles = 500;
   if (cfg.max_lane_points <= 0) cfg.max_lane_points = 60;
@@ -1694,23 +1696,25 @@ private:
 
       // cmh --> 디버그 로그: 각 조건과 점프 일관성 카운트 포함
       
-      RCLCPP_INFO_THROTTLE(
-        this->get_logger(),
-        *this->get_clock(),
-        1000,  // ms
-        "[gate] fresh=%d age=%.3f pts=%d(min=%d) dom=%.2f(th=%.2f) jump=%d jc=%d/%d allow=%d map_odom_valid=%d",
-        lane_fresh ? 1 : 0,
-        last_lane_stamp_valid_ ? (stamp - last_lane_stamp_).seconds() : -1.0,
-        last_lane_point_count_,
-        cfg_.lane_min_points_for_update,
-        dominance,
-        cfg_.dominance_thresh,
-        is_jump ? 1 : 0,
-        jump_consistent_count_,
-        cfg_.relocalize_required_frames,
-        allow_update ? 1 : 0,
-        map_odom_valid_ ? 1 : 0
-      );
+      if (cfg_.debug) {
+        RCLCPP_INFO_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          1000,  // ms
+          "[gate] fresh=%d age=%.3f pts=%d(min=%d) dom=%.2f(th=%.2f) jump=%d jc=%d/%d allow=%d map_odom_valid=%d",
+          lane_fresh ? 1 : 0,
+          last_lane_stamp_valid_ ? (stamp - last_lane_stamp_).seconds() : -1.0,
+          last_lane_point_count_,
+          cfg_.lane_min_points_for_update,
+          dominance,
+          cfg_.dominance_thresh,
+          is_jump ? 1 : 0,
+          jump_consistent_count_,
+          cfg_.relocalize_required_frames,
+          allow_update ? 1 : 0,
+          map_odom_valid_ ? 1 : 0
+        );
+      }
 
       // ----------------------------
       // Apply update (or freeze)
