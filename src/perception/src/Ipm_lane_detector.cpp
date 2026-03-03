@@ -376,7 +376,7 @@ public:
     param_cb_handle_ = this->add_on_set_parameters_callback(
       std::bind(&IpmLaneDetectionNode::on_param_change, this, _1));
 
-    auto qos_sensor = rclcpp::QoS(rclcpp::KeepLast(5))
+    auto qos_sensor = rclcpp::QoS(rclcpp::KeepLast(1))
       .reliability(rclcpp::ReliabilityPolicy::BestEffort)
       .history(rclcpp::HistoryPolicy::KeepLast);
 
