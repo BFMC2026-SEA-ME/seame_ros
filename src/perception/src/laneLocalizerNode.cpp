@@ -141,7 +141,7 @@ struct LanePFConfig
   // --- Gate parameters for map->odom update ---
   double lane_fresh_timeout_s = 0.20;     // lane callback이 끊기면 0.2s 내 업데이트 금지
   int    lane_min_points_for_update = 12; // 포인트 너무 적으면 업데이트 금지
-  double dominance_thresh = 0.05;         // 너무 낮으면 커브에서 더 흔들릴 수도 
+  double dominance_thresh = 0.55;         // 너무 낮으면 커브에서 더 흔들릴 수도 
 };
 
 LanePFConfig load_lane_pf_config(rclcpp::Node &node)
@@ -648,12 +648,46 @@ public:
           }
         }
 
-        if (valid == 0) {
-          new_weights_[i] = weights_[i] * 0.01;
+        // 기존 가중치 업데이트 코드 --> dominance가 너무 낮게 나옴. 
+        // 뭐가 맞는건지 구분 못해서 
+        // if (valid == 0) {
+        //   new_weights_[i] = weights_[i] * 0.01;
+        // } else {
+        //   // Penalize particles with many out-of-map/mismatched points.
+        //   const double score_avg = score_sum / static_cast<double>(points_to_use);
+        //   new_weights_[i] = weights_[i] * std::max(0.01, score_avg);
+        // }
+
+        // --- sharper likelihood (log-sum) ---
+        constexpr double kEps = 1e-4;
+        double ll = 0.0;
+        int used = 0;
+
+        for (int k = 0; k < points_to_use; ++k) {
+          const int idx = k * step;
+          if (idx >= M) break;
+
+          const double xb = (*pts)[idx][0];
+          const double yb = (*pts)[idx][1];
+
+          const double Xs_m = X_i + cos_y * xb - sin_y * yb;
+          const double Ys_m = Y_i + sin_y * xb + cos_y * yb;
+
+          double score = 0.0;
+          if (map_model.score_at_world(Xs_m, Ys_m, score)) {
+            ll += std::log(std::max(score, kEps));
+          } else {
+            ll += std::log(kEps);
+          }
+          used++;
+        }
+
+        if (used <= 0) {
+          new_weights_[i] = weights_[i] * kEps;
         } else {
-          // Penalize particles with many out-of-map/mismatched points.
-          const double score_avg = score_sum / static_cast<double>(points_to_use);
-          new_weights_[i] = weights_[i] * std::max(0.01, score_avg);
+          // normalize by points to keep values numerically sane
+          const double avg_ll = ll / static_cast<double>(used);
+          new_weights_[i] = weights_[i] * std::exp(avg_ll);
         }
       }
     };
