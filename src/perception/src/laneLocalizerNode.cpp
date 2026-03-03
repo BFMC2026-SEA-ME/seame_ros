@@ -89,7 +89,7 @@ struct LanePFConfig
   int occ_high = 70;
   int occ_mid = 30;
   int max_worker_threads = 4;
-  double likelihood_sigma = 0.10; // 맵과의 매칭에서 거리 0.1m 정도까지는 높은 점수 주고, 그 이상은 급격히 낮아지도록 (맵이 완벽하지 않으므로 어느정도 퍼짐 허용)
+  double likelihood_sigma = 0.007; // 맵과의 매칭에서 거리 0.1m 정도까지는 높은 점수 주고, 그 이상은 급격히 낮아지도록 (맵이 완벽하지 않으므로 어느정도 퍼짐 허용)
 
   bool reset_on_weight_collapse = false;
   std::string init_mode = "odom";
