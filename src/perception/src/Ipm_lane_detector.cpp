@@ -538,6 +538,7 @@ private:
     if (!geometry_.set_camera(fx, fy, cx, cy)) {
       RCLCPP_WARN(this->get_logger(), "Failed to compute homography from camera info.");
     }
+    sub_info_.reset();  // 카메라 정보는 한 번만 받아오면 되므로 구독 해제
   }
 
   void cb_image(const sensor_msgs::msg::Image::SharedPtr msg)
