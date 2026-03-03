@@ -7,10 +7,15 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(cv_bridge REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(Eigen3 REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
@@ -51,16 +56,88 @@ target_link_libraries(CameraProcessing
   yaml-cpp
 )
 
-rosidl_target_interfaces(CameraProcessing
-  ${PROJECT_NAME} "rosidl_typesupport_cpp"
+rosidl_get_typesupport_target(cpp_typesupport_target
+  ${PROJECT_NAME} "rosidl_typesupport_cpp")
+target_link_libraries(CameraProcessing
+  ${cpp_typesupport_target}
+)
+
+add_executable(new_lane_pf_localizer_nomod
+  src/laneLocalizerNode.cpp
+)
+
+target_include_directories(new_lane_pf_localizer_nomod
+  PRIVATE
+    include
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+
+ament_target_dependencies(new_lane_pf_localizer_nomod
+  rclcpp
+  geometry_msgs
+  nav_msgs
+  sensor_msgs
+  tf2
+  tf2_ros
+)
+
+add_executable(ipm_lane_detection_cpp
+  src/Ipm_lane_detector.cpp
+)
+
+target_include_directories(ipm_lane_detection_cpp
+  PRIVATE
+    include
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${OpenCV_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIRS}
+)
+
+ament_target_dependencies(ipm_lane_detection_cpp
+  rclcpp
+  rcl_interfaces
+  sensor_msgs
+  cv_bridge
+  OpenCV
+)
+
+target_link_libraries(ipm_lane_detection_cpp
+  ${OpenCV_LIBRARIES}
 )
 
 ament_export_dependencies(rosidl_default_runtime)
 
-install(TARGETS CameraProcessing
+install(TARGETS
+  CameraProcessing
+  new_lane_pf_localizer_nomod
+  ipm_lane_detection_cpp
   DESTINATION lib/${PROJECT_NAME}
 )
 
-ament_export_dependencies(rclcpp sensor_msgs cv_bridge OpenCV Eigen3 yaml-cpp)
+install(PROGRAMS
+  scripts/ipm_lane_detection.py
+  scripts/lab_map_making.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(FILES
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track_v1.graphml
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.png
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.pgm
+  DESTINATION share/${PROJECT_NAME}/maps
+)
+
+ament_export_dependencies(
+  rclcpp
+  geometry_msgs
+  nav_msgs
+  sensor_msgs
+  cv_bridge
+  OpenCV
+  Eigen3
+  tf2
+  tf2_ros
+  yaml-cpp
+)
 
 ament_package()

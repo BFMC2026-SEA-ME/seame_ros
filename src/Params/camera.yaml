@@ -1,0 +1,20 @@
+/**:
+  ros__parameters:
+    cam_height: 0.2742
+    cam_pitch: 0.421149
+    cam_x: 0.07
+    cam_y: 0.0
+    cam_z: 0.2742
+    roi_ratio: 0.25
+    min_samples: 30
+    min_samples_by_class: ""
+    depth_scale: 0.001
+    min_depth_m: 0.05
+    max_depth_m: 3.0
+    use_base_link_filter: true
+    min_base_x_m: 0.0
+    max_base_x_m: 3.0
+    min_base_y_m: -1.0
+    max_base_y_m: 1.0
+    min_base_z_m: -0.5
+    max_base_z_m: 1.5

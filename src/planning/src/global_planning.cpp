@@ -1,9 +1,15 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <nav_msgs/msg/path.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 
 #include <tinyxml2.h>
+#include <tf2_ros/static_transform_broadcaster.h>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 
 #include <cmath>
 #include <string>
@@ -12,16 +18,17 @@
 #include <queue>
 #include <limits>
 #include <fstream>
+#include <optional>
+#include <filesystem>
 
 // ============================
 // CONFIG (코드 상수)
 // ============================
-static const std::string GRAPHML_PATH = "/home/team1/cmh/seame_ros/src/map/lab/lab_track_v1.graphml";
 static const std::string FRAME_ID     = "map";
-static const std::string START_NODE_ID = "1";
-static const std::string GOAL_NODE_ID  = "167";
+static const std::string DEFAULT_START_NODE_ID = "1";
+static const std::string DEFAULT_GOAL_NODE_ID  = "29";
 
-static const double RESAMPLE_DS = 0.10;      // [m]
+static const double RESAMPLE_DS = 0.03;      // [m]
 static const double PUBLISH_RATE_HZ = 2.0;   // publish / stamp refresh
 static const std::string TOPIC_NAME = "/global_path";
 
@@ -44,6 +51,150 @@ static double dist2d(double ax, double ay, double bx, double by) {
   const double dx = ax - bx;
   const double dy = ay - by;
   return std::sqrt(dx*dx + dy*dy);
+}
+
+static std::vector<NodeXY> chaikin_smooth(const std::vector<NodeXY>& pts, int iterations)
+{
+  if (pts.size() < 3 || iterations <= 0) {
+    return pts;
+  }
+  std::vector<NodeXY> cur = pts;
+  for (int it = 0; it < iterations; ++it) {
+    if (cur.size() < 3) break;
+    std::vector<NodeXY> next;
+    next.reserve(cur.size() * 2);
+    next.push_back(cur.front());
+    for (size_t i = 0; i + 1 < cur.size(); ++i) {
+      const auto& p0 = cur[i];
+      const auto& p1 = cur[i + 1];
+      NodeXY q{0.75 * p0.x + 0.25 * p1.x, 0.75 * p0.y + 0.25 * p1.y};
+      NodeXY r{0.25 * p0.x + 0.75 * p1.x, 0.25 * p0.y + 0.75 * p1.y};
+      next.push_back(q);
+      next.push_back(r);
+    }
+    next.push_back(cur.back());
+    cur = std::move(next);
+  }
+  return cur;
+}
+
+static std::vector<NodeXY> catmull_rom_spline(
+  const std::vector<NodeXY>& pts,
+  double sample_ds,
+  double alpha)
+{
+  if (pts.size() < 4 || sample_ds <= 1e-6) {
+    return pts;
+  }
+
+  auto tj = [&](const NodeXY& a, const NodeXY& b, double t) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double d = std::sqrt(dx * dx + dy * dy);
+    return t + std::pow(d, alpha);
+  };
+
+  auto interp = [](const NodeXY& a, const NodeXY& b, double t, double ta, double tb) {
+    if (std::abs(tb - ta) < 1e-9) return a;
+    const double w = (t - ta) / (tb - ta);
+    return NodeXY{
+      a.x + (b.x - a.x) * w,
+      a.y + (b.y - a.y) * w
+    };
+  };
+
+  std::vector<NodeXY> out;
+  out.reserve(pts.size() * 4);
+
+  const size_t n = pts.size();
+  for (size_t i = 0; i + 1 < n; ++i) {
+    const NodeXY& p0 = (i == 0) ? pts[i] : pts[i - 1];
+    const NodeXY& p1 = pts[i];
+    const NodeXY& p2 = pts[i + 1];
+    const NodeXY& p3 = (i + 2 < n) ? pts[i + 2] : pts[i + 1];
+
+    double t0 = 0.0;
+    double t1 = tj(p0, p1, t0);
+    double t2 = tj(p1, p2, t1);
+    double t3 = tj(p2, p3, t2);
+    if (t2 - t1 < 1e-9) {
+      if (out.empty()) out.push_back(p1);
+      out.push_back(p2);
+      continue;
+    }
+
+    const double seg_len = dist2d(p1.x, p1.y, p2.x, p2.y);
+    const int num = std::max(2, static_cast<int>(std::ceil(seg_len / sample_ds)));
+
+    for (int k = 0; k < num; ++k) {
+      if (i > 0 && k == 0) continue;  // avoid duplicate at segment boundary
+      const double u = static_cast<double>(k) / static_cast<double>(num - 1);
+      const double t = t1 + (t2 - t1) * u;
+
+      const NodeXY A1 = interp(p0, p1, t, t0, t1);
+      const NodeXY A2 = interp(p1, p2, t, t1, t2);
+      const NodeXY A3 = interp(p2, p3, t, t2, t3);
+
+      const NodeXY B1 = interp(A1, A2, t, t0, t2);
+      const NodeXY B2 = interp(A2, A3, t, t1, t3);
+
+      const NodeXY C = interp(B1, B2, t, t1, t2);
+      out.push_back(C);
+    }
+  }
+  return out;
+}
+
+static std::vector<NodeXY> bspline_smooth(
+  const std::vector<NodeXY>& pts,
+  double sample_ds)
+{
+  if (pts.size() < 4 || sample_ds <= 1e-6) {
+    return pts;
+  }
+
+  std::vector<NodeXY> ctrl;
+  ctrl.reserve(pts.size() + 6);
+  ctrl.push_back(pts.front());
+  ctrl.push_back(pts.front());
+  ctrl.push_back(pts.front());
+  for (const auto& p : pts) ctrl.push_back(p);
+  ctrl.push_back(pts.back());
+  ctrl.push_back(pts.back());
+  ctrl.push_back(pts.back());
+
+  std::vector<NodeXY> out;
+  out.reserve(pts.size() * 4);
+
+  auto bspline_point = [](const NodeXY& p0, const NodeXY& p1,
+                          const NodeXY& p2, const NodeXY& p3, double t) {
+    const double t2 = t * t;
+    const double t3 = t2 * t;
+    const double b0 = (-t3 + 3.0 * t2 - 3.0 * t + 1.0) / 6.0;
+    const double b1 = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0;
+    const double b2 = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0;
+    const double b3 = t3 / 6.0;
+    return NodeXY{
+      b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+      b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y
+    };
+  };
+
+  for (size_t i = 0; i + 3 < ctrl.size(); ++i) {
+    const NodeXY& p0 = ctrl[i];
+    const NodeXY& p1 = ctrl[i + 1];
+    const NodeXY& p2 = ctrl[i + 2];
+    const NodeXY& p3 = ctrl[i + 3];
+
+    const double seg_len = dist2d(p1.x, p1.y, p2.x, p2.y);
+    const int num = std::max(2, static_cast<int>(std::ceil(seg_len / sample_ds)));
+    for (int k = 0; k < num; ++k) {
+      if (i > 0 && k == 0) continue;
+      const double t = static_cast<double>(k) / static_cast<double>(num - 1);
+      out.push_back(bspline_point(p0, p1, p2, p3, t));
+    }
+  }
+  return out;
 }
 
 // ---- XML helpers (namespace/prefix-safe) ----
@@ -75,6 +226,20 @@ static std::vector<tinyxml2::XMLElement*> children_by_local(tinyxml2::XMLElement
   return out;
 }
 
+static std::string resolve_graphml_path_default()
+{
+  namespace fs = std::filesystem;
+  try {
+    const auto share = ament_index_cpp::get_package_share_directory("perception");
+    fs::path p = fs::path(share) / "maps" / "lab_track_v1.graphml";
+    if (fs::exists(p)) {
+      return p.string();
+    }
+  } catch (...) {
+  }
+  return std::string("lab_track_v1.graphml");
+}
+
 // ============================
 // GraphML Loader + Planner Node
 // ============================
@@ -84,7 +249,49 @@ public:
   GlobalPlanningNode()
   : Node("global_planning")
   {
+    graphml_path_ = declare_parameter("graphml_path", resolve_graphml_path_default());
+    start_node_id_ = declare_parameter("start_node_id", start_node_id_);
+    goal_node_id_ = declare_parameter("goal_node_id", goal_node_id_);
+    start_pose_topic_ = declare_parameter("start_pose_topic", start_pose_topic_);
+    goal_topic_ = declare_parameter("goal_topic", goal_topic_);
+    replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
+    smoothing_iterations_ = declare_parameter("smoothing_iterations", smoothing_iterations_);
+    smoothing_method_ = declare_parameter("smoothing_method", smoothing_method_);
+    spline_sample_ds_ = declare_parameter("spline_sample_ds", spline_sample_ds_);
+    spline_alpha_ = declare_parameter("spline_alpha", spline_alpha_);
+    publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
+    map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
+    map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
+    map_odom_y_offset_ = declare_parameter("map_odom_y_offset", map_odom_y_offset_);
+    map_odom_yaw_offset_ = declare_parameter("map_odom_yaw_offset", map_odom_yaw_offset_);
+    map_frame_ = declare_parameter("map_frame", map_frame_);
+    odom_frame_ = declare_parameter("odom_frame", odom_frame_);
+    odom_topic_ = declare_parameter("odom_topic", odom_topic_);
+    global_pose_topic_ = declare_parameter("global_pose_topic", global_pose_topic_);
+    publish_start_goal_markers_ = declare_parameter("publish_start_goal_markers",
+                                                   publish_start_goal_markers_);
+
+    if (publish_map_odom_tf_) {
+      static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(this);
+    }
+
     path_pub_ = create_publisher<nav_msgs::msg::Path>(TOPIC_NAME, rclcpp::QoS(1).transient_local().reliable());
+    global_pose_pub_ = create_publisher<geometry_msgs::msg::PoseStamped>(global_pose_topic_, rclcpp::QoS(10));
+    start_goal_pub_ = create_publisher<std_msgs::msg::String>(
+      "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
+    if (publish_start_goal_markers_) {
+      start_goal_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(
+        "/global_planning/start_goal_markers", rclcpp::QoS(1).transient_local().reliable());
+    }
+    start_pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
+      start_pose_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      std::bind(&GlobalPlanningNode::on_start_pose, this, std::placeholders::_1));
+    goal_sub_ = create_subscription<std_msgs::msg::String>(
+      goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      std::bind(&GlobalPlanningNode::on_goal_msg, this, std::placeholders::_1));
+    odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+      odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
+      std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
 
     // 주기적으로:
     // - 그래프가 아직 없으면 로드 시도
@@ -101,11 +308,30 @@ public:
       std::bind(&GlobalPlanningNode::on_retry_timer, this)
     );
 
+    if (replan_rate_hz_ > 0.0) {
+      const double replan_period = 1.0 / std::max(0.1, replan_rate_hz_);
+      replan_timer_ = create_wall_timer(
+        std::chrono::duration<double>(replan_period),
+        std::bind(&GlobalPlanningNode::on_replan_timer, this)
+      );
+    }
+
     RCLCPP_INFO(get_logger(), "global_planning node started.");
-    RCLCPP_INFO(get_logger(), "GraphML: %s", GRAPHML_PATH.c_str());
+    RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
-                START_NODE_ID.c_str(), GOAL_NODE_ID.c_str(), RESAMPLE_DS);
+                start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
+    RCLCPP_INFO(get_logger(), "Path smoothing: method=%s iterations=%d spline_ds=%.3f alpha=%.2f",
+                smoothing_method_.c_str(), smoothing_iterations_, spline_sample_ds_, spline_alpha_);
+    RCLCPP_INFO(get_logger(),
+                "map->odom: publish=%s use_path_yaw=%s offset=(%.3f,%.3f, yaw=%.3f) map=%s odom=%s",
+                publish_map_odom_tf_ ? "true" : "false",
+                map_odom_use_path_yaw_ ? "true" : "false",
+                map_odom_x_offset_, map_odom_y_offset_, map_odom_yaw_offset_,
+                map_frame_.c_str(), odom_frame_.c_str());
+    RCLCPP_INFO(get_logger(),
+                "global_pose: topic=%s odom_topic=%s",
+                global_pose_topic_.c_str(), odom_topic_.c_str());
   }
 
 private:
@@ -115,6 +341,11 @@ private:
   bool load_graphml_safe(const std::string& path)
   {
     using namespace tinyxml2;
+
+    if (path.empty()) {
+      RCLCPP_ERROR(get_logger(), "GraphML path is empty. Set parameter 'graphml_path'.");
+      return false;
+    }
 
     // 파일 존재/읽기 가능 확인
     {
@@ -300,17 +531,17 @@ private:
                 parsed_edge_elems, stored_edges);
 
     // validate start/goal existence
-    if (!nodes_.count(START_NODE_ID)) {
-      RCLCPP_ERROR(get_logger(), "Start node id not found: %s", START_NODE_ID.c_str());
+    if (!nodes_.count(start_node_id_)) {
+      RCLCPP_ERROR(get_logger(), "Start node id not found: %s", start_node_id_.c_str());
       return false;
     }
-    if (!nodes_.count(GOAL_NODE_ID)) {
-      RCLCPP_ERROR(get_logger(), "Goal node id not found: %s", GOAL_NODE_ID.c_str());
+    if (!nodes_.count(goal_node_id_)) {
+      RCLCPP_ERROR(get_logger(), "Goal node id not found: %s", goal_node_id_.c_str());
       return false;
     }
 
     // Build path now
-    return build_path_cached_safe(START_NODE_ID, GOAL_NODE_ID);
+    return build_path_cached_safe(start_node_id_, goal_node_id_);
   }
 
   // ---------------------------
@@ -421,6 +652,78 @@ private:
     return out;
   }
 
+  static bool compute_start_yaw(const std::vector<NodeXY>& pts, double& yaw_out)
+  {
+    if (pts.size() < 2) return false;
+    const auto& p0 = pts.front();
+    for (size_t i = 1; i < pts.size(); ++i) {
+      const double dx = pts[i].x - p0.x;
+      const double dy = pts[i].y - p0.y;
+      if (std::hypot(dx, dy) > 1e-3) {
+        yaw_out = std::atan2(dy, dx);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static double normalize_angle(double a)
+  {
+    constexpr double kPi = 3.14159265358979323846;
+    while (a > kPi) a -= 2.0 * kPi;
+    while (a < -kPi) a += 2.0 * kPi;
+    return a;
+  }
+
+  static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q)
+  {
+    const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+    const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+    return std::atan2(siny_cosp, cosy_cosp);
+  }
+
+  void init_map_tf_if_needed(const nav_msgs::msg::Odometry & odom)
+  {
+    if (map_tf_initialized_) return;
+    if (!graph_loaded_ || !path_start_valid_) return;
+
+    const double odom_x = odom.pose.pose.position.x;
+    const double odom_y = odom.pose.pose.position.y;
+    const double odom_yaw = yaw_from_quat(odom.pose.pose.orientation);
+
+    double yaw_offset = 0.0;
+    if (map_odom_use_path_yaw_ && path_start_yaw_valid_) {
+      yaw_offset = normalize_angle(path_start_yaw_ - odom_yaw);
+    }
+
+    map_tf_yaw_ = normalize_angle(yaw_offset + map_odom_yaw_offset_);
+    map_tf_c_ = std::cos(map_tf_yaw_);
+    map_tf_s_ = std::sin(map_tf_yaw_);
+    map_tf_x_ = path_start_.x + map_odom_x_offset_ - (map_tf_c_ * odom_x - map_tf_s_ * odom_y);
+    map_tf_y_ = path_start_.y + map_odom_y_offset_ - (map_tf_s_ * odom_x + map_tf_c_ * odom_y);
+    map_tf_initialized_ = true;
+
+    if (publish_map_odom_tf_ && static_tf_broadcaster_ && !map_odom_published_) {
+      geometry_msgs::msg::TransformStamped tf;
+      tf.header.stamp = now();
+      tf.header.frame_id = map_frame_;
+      tf.child_frame_id = odom_frame_;
+      tf.transform.translation.x = map_tf_x_;
+      tf.transform.translation.y = map_tf_y_;
+      tf.transform.translation.z = 0.0;
+      tf.transform.rotation.x = 0.0;
+      tf.transform.rotation.y = 0.0;
+      tf.transform.rotation.z = std::sin(map_tf_yaw_ * 0.5);
+      tf.transform.rotation.w = std::cos(map_tf_yaw_ * 0.5);
+
+      static_tf_broadcaster_->sendTransform(tf);
+      map_odom_published_ = true;
+      RCLCPP_INFO(get_logger(),
+                  "Published static map->odom at (%.3f, %.3f, yaw=%.3f) from path start + odom",
+                  tf.transform.translation.x, tf.transform.translation.y, map_tf_yaw_);
+    }
+  }
+
   // ---------------------------
   // Build cached nav_msgs/Path (never throw)
   // ---------------------------
@@ -439,6 +742,14 @@ private:
       pts.push_back(n);
     }
 
+    if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
+      pts = chaikin_smooth(pts, smoothing_iterations_);
+    } else if (smoothing_method_ == "catmull") {
+      pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
+    } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
+      pts = bspline_smooth(pts, spline_sample_ds_);
+    }
+    // Always resample once at the end for uniform spacing
     pts = resample(pts, RESAMPLE_DS);
 
     nav_msgs::msg::Path msg;
@@ -460,9 +771,124 @@ private:
     cached_path_ = msg;
     graph_loaded_ = true;
 
+    path_start_ = pts.front();
+    path_start_valid_ = true;
+    path_start_yaw_valid_ = compute_start_yaw(pts, path_start_yaw_);
+
     RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu (raw nodes=%zu)",
                 cached_path_.poses.size(), node_ids.size());
+    publish_start_goal_info();
     return true;
+  }
+
+  static std::string trim_copy(const std::string& s)
+  {
+    const char* ws = " \t\r\n";
+    const auto b = s.find_first_not_of(ws);
+    if (b == std::string::npos) return {};
+    const auto e = s.find_last_not_of(ws);
+    return s.substr(b, e - b + 1);
+  }
+
+  std::string find_nearest_node_id(double x, double y) const
+  {
+    std::string best_id;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (const auto& kv : nodes_) {
+      const double dx = kv.second.x - x;
+      const double dy = kv.second.y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best_d2 = d2;
+        best_id = kv.first;
+      }
+    }
+    return best_id;
+  }
+
+  bool replan_from_current_pose(bool force)
+  {
+    if (!graph_loaded_ || !latest_start_pose_) {
+      return false;
+    }
+    const auto& p = latest_start_pose_.value();
+    const std::string start_id = find_nearest_node_id(p.pose.position.x, p.pose.position.y);
+    if (start_id.empty() || goal_node_id_.empty()) {
+      return false;
+    }
+    if (!force && start_id == last_planned_start_ && goal_node_id_ == last_planned_goal_) {
+      return false;
+    }
+    start_node_id_ = start_id;
+    if (!build_path_cached_safe(start_node_id_, goal_node_id_)) {
+      return false;
+    }
+    last_planned_start_ = start_node_id_;
+    last_planned_goal_ = goal_node_id_;
+    return true;
+  }
+
+  void on_start_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
+  {
+    if (!msg) return;
+    latest_start_pose_ = *msg;
+  }
+
+  void on_goal_msg(const std_msgs::msg::String::SharedPtr msg)
+  {
+    if (!msg) return;
+    const std::string goal = trim_copy(msg->data);
+    if (goal.empty()) return;
+    goal_node_id_ = goal;
+    replan_from_current_pose(true);
+  }
+
+  void publish_start_goal_info()
+  {
+    if (start_goal_pub_) {
+      std_msgs::msg::String msg;
+      msg.data = "start=" + start_node_id_ + " goal=" + goal_node_id_;
+      start_goal_pub_->publish(msg);
+    }
+
+    if (!start_goal_marker_pub_) {
+      return;
+    }
+
+    auto it_s = nodes_.find(start_node_id_);
+    auto it_g = nodes_.find(goal_node_id_);
+    if (it_s == nodes_.end() || it_g == nodes_.end()) {
+      return;
+    }
+
+    visualization_msgs::msg::MarkerArray arr;
+    const rclcpp::Time stamp = now();
+
+    auto make_marker = [&](int id, const NodeXY& p, float r, float g, float b) {
+      visualization_msgs::msg::Marker m;
+      m.header.frame_id = map_frame_;
+      m.header.stamp = stamp;
+      m.ns = "global_planning_start_goal";
+      m.id = id;
+      m.type = visualization_msgs::msg::Marker::SPHERE;
+      m.action = visualization_msgs::msg::Marker::ADD;
+      m.pose.position.x = p.x;
+      m.pose.position.y = p.y;
+      m.pose.position.z = 0.0;
+      m.pose.orientation.w = 1.0;
+      m.scale.x = 0.20;
+      m.scale.y = 0.20;
+      m.scale.z = 0.20;
+      m.color.r = r;
+      m.color.g = g;
+      m.color.b = b;
+      m.color.a = 0.9f;
+      return m;
+    };
+
+    arr.markers.push_back(make_marker(0, it_s->second, 0.0f, 1.0f, 0.0f));
+    arr.markers.push_back(make_marker(1, it_g->second, 1.0f, 0.0f, 0.0f));
+    start_goal_marker_pub_->publish(arr);
   }
 
   // ---------------------------
@@ -476,12 +902,20 @@ private:
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
                          "Graph not loaded yet. Retrying load...");
 
-    const bool ok = load_graphml_safe(GRAPHML_PATH);
+    const bool ok = load_graphml_safe(graphml_path_);
     if (!ok) {
       // 실패해도 그냥 살아있기
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
-                            "Failed to load graphml (will retry): %s", GRAPHML_PATH.c_str());
+                            "Failed to load graphml (will retry): %s", graphml_path_.c_str());
     }
+  }
+
+  void on_replan_timer()
+  {
+    if (replan_rate_hz_ <= 0.0) {
+      return;
+    }
+    replan_from_current_pose(false);
   }
 
   void on_timer()
@@ -502,6 +936,37 @@ private:
     path_pub_->publish(cached_path_);
   }
 
+  void on_odom(const nav_msgs::msg::Odometry::SharedPtr msg)
+  {
+    if (!msg) return;
+    latest_odom_ = *msg;
+
+    if (!graph_loaded_) return;
+    init_map_tf_if_needed(*msg);
+    if (!map_tf_initialized_) return;
+
+    const double odom_x = msg->pose.pose.position.x;
+    const double odom_y = msg->pose.pose.position.y;
+    const double odom_yaw = yaw_from_quat(msg->pose.pose.orientation);
+
+    const double map_x = map_tf_c_ * odom_x - map_tf_s_ * odom_y + map_tf_x_;
+    const double map_y = map_tf_s_ * odom_x + map_tf_c_ * odom_y + map_tf_y_;
+    const double map_yaw = normalize_angle(odom_yaw + map_tf_yaw_);
+
+    geometry_msgs::msg::PoseStamped out;
+    out.header.stamp = msg->header.stamp;
+    out.header.frame_id = map_frame_;
+    out.pose.position.x = map_x;
+    out.pose.position.y = map_y;
+    out.pose.position.z = msg->pose.pose.position.z;
+    out.pose.orientation.x = 0.0;
+    out.pose.orientation.y = 0.0;
+    out.pose.orientation.z = std::sin(map_yaw * 0.5);
+    out.pose.orientation.w = std::cos(map_yaw * 0.5);
+
+    global_pose_pub_->publish(out);
+  }
+
 private:
   // graph
   std::unordered_map<std::string, NodeXY> nodes_;
@@ -510,11 +975,54 @@ private:
   // state
   bool graph_loaded_{false};
   nav_msgs::msg::Path cached_path_;
+  bool map_tf_initialized_{false};
+  double map_tf_x_{0.0};
+  double map_tf_y_{0.0};
+  double map_tf_yaw_{0.0};
+  double map_tf_c_{1.0};
+  double map_tf_s_{0.0};
+  bool path_start_valid_{false};
+  bool path_start_yaw_valid_{false};
+  NodeXY path_start_{0.0, 0.0};
+  double path_start_yaw_{0.0};
+  std::optional<nav_msgs::msg::Odometry> latest_odom_;
+  bool publish_map_odom_tf_{true};
+  bool map_odom_use_path_yaw_{true};
+  double map_odom_x_offset_{0.0};
+  double map_odom_y_offset_{0.0};
+  double map_odom_yaw_offset_{0.0};
+  std::string map_frame_{"map"};
+  std::string odom_frame_{"odom"};
+  std::string odom_topic_{"/odometry/filtered"};
+  std::string global_pose_topic_{"/global_pose"};
+  bool publish_start_goal_markers_{true};
+  std::string start_pose_topic_{"/global_pose"};
+  std::string goal_topic_{"/global_planning/goal_node_id"};
+  double replan_rate_hz_{0.0};
+  int smoothing_iterations_{1};
+  std::string smoothing_method_{"cubic"};
+  double spline_sample_ds_{0.03};
+  double spline_alpha_{0.5};
+  std::string start_node_id_{DEFAULT_START_NODE_ID};
+  std::string goal_node_id_{DEFAULT_GOAL_NODE_ID};
+  std::string graphml_path_{};
+  bool map_odom_published_{false};
+  std::string last_planned_start_;
+  std::string last_planned_goal_;
+  std::optional<geometry_msgs::msg::PoseStamped> latest_start_pose_;
 
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr goal_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;
+  rclcpp::TimerBase::SharedPtr replan_timer_;
 };
 
 int main(int argc, char** argv)

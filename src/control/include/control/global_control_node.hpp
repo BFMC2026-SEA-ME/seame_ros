@@ -2,10 +2,11 @@
 
 #include <rclcpp/rclcpp.hpp>
 
-#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <visualization_msgs/msg/marker.hpp>
+#include <geometry_msgs/msg/quaternion.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
 
 #include <yaml-cpp/yaml.h>
 
@@ -45,6 +46,7 @@ private:
   static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q);
 
   void publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id);
+  void publish_robot_pose_marker_map(double x, double y, double yaw, const std::string & frame_id);
 
   // ===== Params =====
   void LoadParam();
@@ -52,8 +54,9 @@ private:
 private:
   // --- topics ---
   std::string path_topic_ = "/global_path";
-  std::string pose_topic_ = "/odom_base";
+  std::string pose_topic_ = "/global_pose";
   std::string cmd_topic_  = "/ackermann_cmd";
+  std::string config_file_ = "src/Params/config.yaml";
 
   // --- pure pursuit params ---
   double lookahead_distance_ = 0.6;
@@ -67,10 +70,18 @@ private:
 
   double max_angular_z_      = 1.0; // now used as max steering angle (rad)
   double g_steergain         = 1.0;
+  double steer_sign_         = 1.0; // +1 normal, -1 invert
+
+  // control point offset along heading (+ forward, - backward) [m]
+  double control_point_x_offset_ = 0.2;
 
   double control_rate_hz_    = 30.0;
 
+  bool publish_markers_      = true;
   bool steer_debug_          = false;
+  bool stop_at_goal_         = true;
+  double goal_stop_dist_     = 0.30; // [m]
+  bool goal_reached_         = false;
 
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;
@@ -82,6 +93,7 @@ private:
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr pose_marker_pub_;
 
   rclcpp::TimerBase::SharedPtr timer_;
 };

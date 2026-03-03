@@ -1,0 +1,52 @@
+obstacle_roi_filter:
+  ros__parameters:
+    # topics
+    detections_topic: /yolo/detections
+    lane_change_needed_topic: /lane_change_needed
+    stop_required_topic: /stop_required
+    mission_state_topic: /mission_state
+    highway_mode_topic: /highway_mode
+    debug_topic: /obstacle_roi_debug
+    path_topic: /local_path
+    fallback_path_topic: /track_path
+    path_tracking_state_topic: /path_tracking_state
+    pf_pose_topic: /lane_pf_pose
+
+    # behavior / timing
+    prefer_local_path: true
+    local_path_timeout_sec: 1.0
+    detections_timeout_sec: 0.5
+    publish_rate_hz: 10.0
+
+    # geometry / ROI
+    lane_width_m: 0.35
+    roi_margin_m: 0.05
+    path_stop_roi_margin_m: 0.08
+    s_min: 0.15
+    s_max: 1.2
+    path_stop_s_max: 0.8
+    search_window: 200
+    resample_ds: 0.05
+    sign_roi_x_m: 1.3
+    sign_roi_y_m: 1.6
+
+    # class ids
+    lane_change_class_ids: [12]
+    lights_class_ids: [9]
+    stop_class_ids: [2]
+    highway_enter_class_ids: [1]
+    highway_exit_class_ids: [7]
+    crosswalk_class_ids: [5]
+    path_stop_class_ids: [11]
+    park_class_ids: [4]
+
+    # confirmation / holding
+    lane_change_confirm_frames: 1
+    stop_confirm_frames: 1
+    crosswalk_confirm_frames: 1
+    lane_change_max_hold_sec: 2.0
+    mission_event_hold_sec: 0.5
+    stop_hold_sec: 3.0
+    stop_cooldown_sec: 3.0
+    class5_slow_sec: 5.0
+    class5_slow_speed: 0.15

@@ -149,29 +149,29 @@ ekf_filter_node:
         odom0_twist_rejection_threshold: 1.0
 
 # Further input parameter examples
-        odom1: example/odom2
-        odom1_config: [false, false, true,
-                       false, false, false,
-                       false, false, false,
-                       false, false, true,
-                       false, false, false]
-        odom1_differential: false
-        odom1_relative: true
-        odom1_queue_size: 2
-        odom1_pose_rejection_threshold: 2.0
-        odom1_twist_rejection_threshold: 0.2
-        odom1_nodelay: false
-        pose0: example/pose
-        pose0_config: [true,  true,  false,
-                       false, false, false,
-                       false, false, false,
-                       false, false, false,
-                       false, false, false]
-        pose0_differential: true
-        pose0_relative: false
-        pose0_queue_size: 5
-        pose0_rejection_threshold: 2.0  # Note the difference in parameter name
-        pose0_nodelay: false
+        # odom1: example/odom2
+        # odom1_config: [false, false, true,
+        #                false, false, false,
+        #                false, false, false,
+        #                false, false, true,
+        #                false, false, false]
+        # odom1_differential: false
+        # odom1_relative: true
+        # odom1_queue_size: 2
+        # odom1_pose_rejection_threshold: 2.0
+        # odom1_twist_rejection_threshold: 0.2
+        # odom1_nodelay: false
+        # pose0: example/pose
+        # pose0_config: [true,  true,  false,
+        #                false, false, false,
+        #                false, false, false,
+        #                false, false, false,
+        #                false, false, false]
+        # pose0_differential: true
+        # pose0_relative: false
+        # pose0_queue_size: 5
+        # pose0_rejection_threshold: 2.0  # Note the difference in parameter name
+        # pose0_nodelay: false
 
         twist0: /wheel_twist
         twist0_config: [false, false, false,
@@ -184,21 +184,16 @@ ekf_filter_node:
         twist0_nodelay: false
 
         imu0: /Imu
-# [한국어] imu0 토픽 이름을 실제 IMU 토픽으로 변경하세요.
+# [한국어] imu0: BNO055 (absolute yaw)
         imu0_config: [false, false, false,
                       false, false, true,
                       false, false, false,
-                      false, false, true,
+                      false, false, false,
                       false, false, false]
-# [한국어] 추천(odom_generator + IMU 조합 시):
-#   - IMU에서 yaw+yaw_rate만 사용:
-#     imu0_config: [false, false, false,  false, false, true,  false, false, false,  false, false, true,  false, false, false]
-#   - IMU에서 roll/pitch/yaw 모두 쓰려면 위 기본값 유지.
         imu0_nodelay: false
         imu0_differential: false
-# [한국어] IMU의 자세가 절대값(자기장 포함)이라면 false.
-        imu0_relative: true
-# [한국어] true면 첫 자세를 기준으로 상대값으로 사용합니다. 절대 yaw를 믿을 수 있으면 false.
+# [한국어] BNO055의 yaw를 절대값으로 쓰므로 false 권장
+        imu0_relative: false
         imu0_queue_size: 5
         imu0_pose_rejection_threshold: 0.8                 # Note the difference in parameter names
         imu0_twist_rejection_threshold: 0.8                #
@@ -207,6 +202,22 @@ ekf_filter_node:
 # [ADVANCED] Some IMUs automatically remove acceleration due to gravity, and others don't. If yours doesn't, please set
 # this to true, and *make sure* your data conforms to REP-103, specifically, that the data is in ENU frame.
         imu0_remove_gravitational_acceleration: true
+
+        imu1: /d455f/d455f/imu
+# [한국어] imu1: RealSense D455 (yaw_rate만 사용)
+        imu1_config: [false, false, false,
+                      false, false, false,
+                      false, false, false,
+                      false, false, true,
+                      false, false, false]
+        imu1_nodelay: false
+        imu1_differential: false
+        imu1_relative: false
+        imu1_queue_size: 5
+        imu1_pose_rejection_threshold: 0.8
+        imu1_twist_rejection_threshold: 0.8
+        imu1_linear_acceleration_rejection_threshold: 0.8
+        imu1_remove_gravitational_acceleration: true
 
 # [ADVANCED]  The EKF and UKF models follow a standard predict/correct cycle. During prediction, if there is no
 # acceleration reference, the velocity at time t+1 is simply predicted to be the same as the velocity at time t. During
@@ -220,7 +231,7 @@ ekf_filter_node:
 # predicition. Note that if an acceleration measurement for the variable in question is available from one of the
 # inputs, the control term will be ignored.
 # Whether or not we use the control input during predicition. Defaults to false.
-        use_control: true
+        use_control: false
 # Whether the input (assumed to be cmd_vel) is a geometry_msgs/Twist or geometry_msgs/TwistStamped message. Defaults to
 # false.
         stamped_control: false

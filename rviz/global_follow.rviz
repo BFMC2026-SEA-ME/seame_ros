@@ -1,0 +1,86 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Map
+      Enabled: true
+      Name: Map
+      Topic:
+        Value: /map
+      Alpha: 1
+      Color Scheme: map
+      Draw Behind: true
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Name: TF
+      Show Axes: true
+      Show Names: false
+      Show Arrows: true
+      Marker Scale: 1
+      Update Interval: 0
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Global Path
+      Topic:
+        Value: /global_path
+      Color: 255; 0; 0
+      Line Style: Lines
+      Line Width: 0.02
+      Alpha: 1
+      Buffer Length: 1
+    - Class: rviz_default_plugins/Odometry
+      Enabled: true
+      Name: Odometry
+      Topic:
+        Value: /odometry/filtered
+      Color: 0; 255; 255
+      Covariance: false
+      Keep: 1
+    - Class: rviz_default_plugins/Marker
+      Enabled: true
+      Name: Lookahead Target
+      Topic:
+        Value: /control/global_lookahead_target
+      Queue Size: 10
+      Alpha: 1
+    - Class: rviz_default_plugins/Marker
+      Enabled: true
+      Name: Robot Pose
+      Topic:
+        Value: /control/global_robot_pose
+      Queue Size: 10
+      Alpha: 1
+  Enabled: true
+  Global Options:
+    Fixed Frame: map
+    Background Color: 48; 48; 48
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+    - Class: rviz_default_plugins/SetInitialPose
+    - Class: rviz_default_plugins/SetGoal
+  Transformation:
+    Current: rviz_default_plugins/TF
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 5
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Pitch: 0.785
+      Yaw: 0.785
+Window Geometry:
+  Height: 900
+  Width: 1400
+  X: 100
+  Y: 100

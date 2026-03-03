@@ -1,0 +1,1862 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "rclcpp/rclcpp.hpp"
+
+#include "nav_msgs/msg/odometry.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav_msgs/msg/path.hpp"
+#include "geometry_msgs/msg/pose_stamped.hpp"
+#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "geometry_msgs/msg/pose_array.hpp"
+#include "geometry_msgs/msg/pose.hpp"
+#include "sensor_msgs/msg/point_cloud2.hpp"
+#include "sensor_msgs/point_cloud2_iterator.hpp"
+
+#include "tf2/LinearMath/Quaternion.h"
+#include "tf2_ros/transform_broadcaster.h"
+#include "geometry_msgs/msg/transform_stamped.hpp"
+
+using std::placeholders::_1;
+
+// -----------------------------------------------------------------------------
+// laneLocalizerNode.cpp (Particle Filter lane localizer)
+//
+// Subscriptions:
+//  - /map (nav_msgs::msg::OccupancyGrid)
+//  - odom_topic (nav_msgs::msg::Odometry)              [param: odom_topic]
+//  - lane_center_topic (sensor_msgs::msg::PointCloud2) [param: lane_center_topic]
+//  - global_path_topic (nav_msgs::msg::Path)           [param: global_path_topic]
+//
+// Publications:
+//  - pf_pose_topic (geometry_msgs::msg::PoseWithCovarianceStamped)
+//  - global_pose_topic (nav_msgs::msg::Odometry)
+//  - global_pose_stamped_topic (geometry_msgs::msg::PoseStamped)
+//  - /lane_pf_particles (geometry_msgs::msg::PoseArray)
+//  - map->odom TF (optional, publish_map_odom_tf=true)
+//
+// Main 기능:
+//  - 차선 포인트와 odom을 사용한 PF 기반 map-odom 정렬 및 global pose 추정
+//  - 경로 근접 필터/게이트로 파티클 가중치 보정 및 드리프트 억제
+
+// cmh 추가 기능 --> lane detection 기반의 local path 주행 까지 고려해서,
+// lane 너무 적으면 map->odom 점프로 판단하고 업데이트 안하게 막아둠
+// -----------------------------------------------------------------------------
+
+// pf localizer 
+
+namespace
+{
+double normalize_angle(double a)
+{
+  while (a > M_PI) a -= 2.0 * M_PI;
+  while (a < -M_PI) a += 2.0 * M_PI;
+  return a;
+}
+
+double quat_to_yaw(const geometry_msgs::msg::Quaternion &q)
+{
+  const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
+  const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
+  return std::atan2(siny_cosp, cosy_cosp);
+}
+}  // namespace
+
+struct LanePFConfig
+{
+  int num_particles = 500;
+  std::string odom_topic = "/odometry/filtered";
+  std::string lane_center_topic = "/lane_points_base";
+  std::string pf_pose_topic = "/lane_pf_pose";
+  std::string global_pose_topic = "/global_pose_odom";
+  std::string global_pose_stamped_topic = "/global_pose";
+
+  double motion_xy_noise = 0.004;
+  double motion_yaw_noise_deg = 0.8;
+  double init_sigma_xy = 0.05;
+  double init_sigma_yaw_deg = 180.0;
+
+  int max_lane_points = 60;
+
+  int occ_high = 70;
+  int occ_mid = 30;
+  int max_worker_threads = 4;
+  double likelihood_sigma = 0.007; // 맵과의 매칭에서 거리 0.1m 정도까지는 높은 점수 주고, 그 이상은 급격히 낮아지도록 (맵이 완벽하지 않으므로 어느정도 퍼짐 허용)
+
+  bool reset_on_weight_collapse = false;
+  std::string init_mode = "odom";
+  bool init_allow_unknown = true;
+
+  std::string tf_parent_frame = "map";
+  std::string tf_child_frame = "odom";
+  bool publish_map_odom_tf = true;
+  double map_odom_smoothing_gain = 0.18; // 전역 포즈가 천천히만 따라오게 낮춰줌
+  double max_map_odom_yaw_step_deg = 8.0;
+
+  // Dominant cluster pose estimation:
+  // - Use particles near MAP (distance/yaw gate) and compute weighted mean.
+  // - This avoids averaging across separated modes.
+  double pose_gate_dist_m = 0.60;
+  double pose_gate_yaw_deg = 40.0;
+  double jump_dist_thresh_m = 0.8;
+  double jump_yaw_thresh_deg = 60.0;
+  double max_pose_speed_mps = 2.00;
+  double max_pose_yaw_rate_deg_s = 240.0;
+  int relocalize_required_frames = 5;
+  double ema_alpha_min = 0.20;
+  double ema_alpha_max = 0.85;
+
+  // Keep estimated pose close to planned global path.
+  bool use_path_proximity_filter = true;
+  std::string global_path_topic = "/global_path";
+  double path_soft_gate_dist_m = 0.45;
+  double path_hard_gate_dist_m = 1.10;
+  double path_pull_gain = 0.45;
+  bool use_path_yaw_prior = true;
+  double path_yaw_gain = 0.35;
+  bool use_odom_yaw_prior = false;
+  double odom_yaw_prior_sigma_deg = 10.0;
+  double odom_yaw_prior_mix = 0.5;
+  bool use_path_start_init_map_odom = true;
+  double path_start_init_x_offset = 0.0;
+  double path_start_init_y_offset = 0.0;
+  double path_start_init_yaw_offset = 0.0;
+  bool use_path_prior = true;
+  double path_prior_sigma_m = 0.12;
+  double path_prior_mix_base = 0.30;
+  double path_prior_uncertainty_gain = 0.60;
+  int path_downsample_stride = 3;
+  int path_local_search_window = 220;
+  double path_local_failover_dist_m = 1.00;
+
+  // cmh -> 추가된 파라미터
+  // --- Gate parameters for map->odom update ---
+  double lane_fresh_timeout_s = 0.20;     // lane callback이 끊기면 0.2s 내 업데이트 금지
+  int    lane_min_points_for_update = 12; // 포인트 너무 적으면 업데이트 금지
+  double dominance_thresh = 0.05;         // 너무 낮으면 커브에서 더 흔들릴 수도 
+  bool debug = false;                     // 디버그 로그 출력 여부
+};
+
+LanePFConfig load_lane_pf_config(rclcpp::Node &node)
+{
+  LanePFConfig cfg;
+
+  cfg.num_particles = node.declare_parameter<int>("num_particles", cfg.num_particles);
+  cfg.odom_topic = node.declare_parameter<std::string>("odom_topic", cfg.odom_topic);
+  cfg.lane_center_topic = node.declare_parameter<std::string>("lane_center_topic", cfg.lane_center_topic);
+  cfg.pf_pose_topic = node.declare_parameter<std::string>("pf_pose_topic", cfg.pf_pose_topic);
+  cfg.global_pose_topic = node.declare_parameter<std::string>("global_pose_topic", cfg.global_pose_topic);
+  cfg.global_pose_stamped_topic = node.declare_parameter<std::string>(
+    "global_pose_stamped_topic", cfg.global_pose_stamped_topic);
+
+  cfg.motion_xy_noise = node.declare_parameter<double>("motion_xy_noise", cfg.motion_xy_noise);
+  cfg.motion_yaw_noise_deg = node.declare_parameter<double>("motion_yaw_noise_deg", cfg.motion_yaw_noise_deg);
+  cfg.init_sigma_xy = node.declare_parameter<double>("init_sigma_xy", cfg.init_sigma_xy);
+  cfg.init_sigma_yaw_deg = node.declare_parameter<double>("init_sigma_yaw_deg", cfg.init_sigma_yaw_deg);
+
+  cfg.max_lane_points = node.declare_parameter<int>("max_lane_points", cfg.max_lane_points);
+
+  cfg.occ_high = node.declare_parameter<int>("occ_high", cfg.occ_high);
+  cfg.occ_mid = node.declare_parameter<int>("occ_mid", cfg.occ_mid);
+  cfg.max_worker_threads = node.declare_parameter<int>("max_worker_threads", cfg.max_worker_threads);
+  cfg.likelihood_sigma = node.declare_parameter<double>("likelihood_sigma", cfg.likelihood_sigma);
+
+  cfg.reset_on_weight_collapse = node.declare_parameter<bool>(
+    "reset_on_weight_collapse", cfg.reset_on_weight_collapse);
+  cfg.init_mode = node.declare_parameter<std::string>("init_mode", cfg.init_mode);
+  cfg.init_allow_unknown = node.declare_parameter<bool>("init_allow_unknown", cfg.init_allow_unknown);
+
+  cfg.tf_parent_frame = node.declare_parameter<std::string>("tf_parent_frame", cfg.tf_parent_frame);
+  cfg.tf_child_frame = node.declare_parameter<std::string>("tf_child_frame", cfg.tf_child_frame);
+  cfg.publish_map_odom_tf = node.declare_parameter<bool>(
+    "publish_map_odom_tf", cfg.publish_map_odom_tf);
+  cfg.map_odom_smoothing_gain = node.declare_parameter<double>(
+    "map_odom_smoothing_gain", cfg.map_odom_smoothing_gain);
+  cfg.max_map_odom_yaw_step_deg = node.declare_parameter<double>(
+    "max_map_odom_yaw_step_deg", cfg.max_map_odom_yaw_step_deg);
+  cfg.pose_gate_dist_m = node.declare_parameter<double>("pose_gate_dist_m", cfg.pose_gate_dist_m);
+  cfg.pose_gate_yaw_deg = node.declare_parameter<double>("pose_gate_yaw_deg", cfg.pose_gate_yaw_deg);
+  cfg.jump_dist_thresh_m = node.declare_parameter<double>("jump_dist_thresh_m", cfg.jump_dist_thresh_m);
+  cfg.jump_yaw_thresh_deg = node.declare_parameter<double>("jump_yaw_thresh_deg", cfg.jump_yaw_thresh_deg);
+  cfg.max_pose_speed_mps = node.declare_parameter<double>("max_pose_speed_mps", cfg.max_pose_speed_mps);
+  cfg.max_pose_yaw_rate_deg_s = node.declare_parameter<double>(
+    "max_pose_yaw_rate_deg_s", cfg.max_pose_yaw_rate_deg_s);
+  cfg.relocalize_required_frames = node.declare_parameter<int>(
+    "relocalize_required_frames", cfg.relocalize_required_frames);
+  cfg.ema_alpha_min = node.declare_parameter<double>("ema_alpha_min", cfg.ema_alpha_min);
+  cfg.ema_alpha_max = node.declare_parameter<double>("ema_alpha_max", cfg.ema_alpha_max);
+  cfg.use_path_proximity_filter = node.declare_parameter<bool>(
+    "use_path_proximity_filter", cfg.use_path_proximity_filter);
+  cfg.global_path_topic = node.declare_parameter<std::string>(
+    "global_path_topic", cfg.global_path_topic);
+  cfg.path_soft_gate_dist_m = node.declare_parameter<double>(
+    "path_soft_gate_dist_m", cfg.path_soft_gate_dist_m);
+  cfg.path_hard_gate_dist_m = node.declare_parameter<double>(
+    "path_hard_gate_dist_m", cfg.path_hard_gate_dist_m);
+  cfg.path_pull_gain = node.declare_parameter<double>(
+    "path_pull_gain", cfg.path_pull_gain);
+  cfg.use_path_yaw_prior = node.declare_parameter<bool>(
+    "use_path_yaw_prior", cfg.use_path_yaw_prior);
+  cfg.path_yaw_gain = node.declare_parameter<double>(
+    "path_yaw_gain", cfg.path_yaw_gain);
+  cfg.use_odom_yaw_prior = node.declare_parameter<bool>(
+    "use_odom_yaw_prior", cfg.use_odom_yaw_prior);
+  cfg.odom_yaw_prior_sigma_deg = node.declare_parameter<double>(
+    "odom_yaw_prior_sigma_deg", cfg.odom_yaw_prior_sigma_deg);
+  cfg.odom_yaw_prior_mix = node.declare_parameter<double>(
+    "odom_yaw_prior_mix", cfg.odom_yaw_prior_mix);
+  cfg.use_path_start_init_map_odom = node.declare_parameter<bool>(
+    "use_path_start_init_map_odom", cfg.use_path_start_init_map_odom);
+  cfg.path_start_init_x_offset = node.declare_parameter<double>(
+    "path_start_init_x_offset", cfg.path_start_init_x_offset);
+  cfg.path_start_init_y_offset = node.declare_parameter<double>(
+    "path_start_init_y_offset", cfg.path_start_init_y_offset);
+  cfg.path_start_init_yaw_offset = node.declare_parameter<double>(
+    "path_start_init_yaw_offset", cfg.path_start_init_yaw_offset);
+  cfg.use_path_prior = node.declare_parameter<bool>(
+    "use_path_prior", cfg.use_path_prior);
+  cfg.path_prior_sigma_m = node.declare_parameter<double>(
+    "path_prior_sigma_m", cfg.path_prior_sigma_m);
+  cfg.path_prior_mix_base = node.declare_parameter<double>(
+    "path_prior_mix_base", cfg.path_prior_mix_base);
+  cfg.path_prior_uncertainty_gain = node.declare_parameter<double>(
+    "path_prior_uncertainty_gain", cfg.path_prior_uncertainty_gain);
+  cfg.path_downsample_stride = node.declare_parameter<int>(
+    "path_downsample_stride", cfg.path_downsample_stride);
+  cfg.path_local_search_window = node.declare_parameter<int>(
+    "path_local_search_window", cfg.path_local_search_window);
+  cfg.path_local_failover_dist_m = node.declare_parameter<double>(
+    "path_local_failover_dist_m", cfg.path_local_failover_dist_m);
+  cfg.debug = node.declare_parameter<bool>("debug", cfg.debug);
+
+  if (cfg.num_particles <= 0) cfg.num_particles = 500;
+  if (cfg.max_lane_points <= 0) cfg.max_lane_points = 60;
+  if (cfg.max_worker_threads <= 0) cfg.max_worker_threads = 1;
+  if (cfg.likelihood_sigma <= 1e-6) cfg.likelihood_sigma = 0.22;
+  if (cfg.pose_gate_dist_m < 0.05) cfg.pose_gate_dist_m = 0.05;
+  if (cfg.pose_gate_yaw_deg < 1.0) cfg.pose_gate_yaw_deg = 1.0;
+  if (cfg.jump_dist_thresh_m < cfg.pose_gate_dist_m) cfg.jump_dist_thresh_m = cfg.pose_gate_dist_m;
+  if (cfg.jump_yaw_thresh_deg < cfg.pose_gate_yaw_deg) cfg.jump_yaw_thresh_deg = cfg.pose_gate_yaw_deg;
+  if (cfg.max_pose_speed_mps < 0.01) cfg.max_pose_speed_mps = 0.01;
+  if (cfg.max_pose_yaw_rate_deg_s < 1.0) cfg.max_pose_yaw_rate_deg_s = 1.0;
+  if (cfg.relocalize_required_frames < 1) cfg.relocalize_required_frames = 1;
+  cfg.ema_alpha_min = std::clamp(cfg.ema_alpha_min, 0.01, 1.0);
+  cfg.ema_alpha_max = std::clamp(cfg.ema_alpha_max, 0.01, 1.0);
+  if (cfg.ema_alpha_max < cfg.ema_alpha_min) std::swap(cfg.ema_alpha_min, cfg.ema_alpha_max);
+  if (cfg.path_soft_gate_dist_m < 0.05) cfg.path_soft_gate_dist_m = 0.05;
+  if (cfg.path_hard_gate_dist_m < cfg.path_soft_gate_dist_m) {
+    cfg.path_hard_gate_dist_m = cfg.path_soft_gate_dist_m;
+  }
+  cfg.path_pull_gain = std::clamp(cfg.path_pull_gain, 0.0, 1.0);
+  cfg.path_yaw_gain = std::clamp(cfg.path_yaw_gain, 0.0, 1.0);
+  if (cfg.odom_yaw_prior_sigma_deg < 0.5) cfg.odom_yaw_prior_sigma_deg = 0.5;
+  cfg.odom_yaw_prior_mix = std::clamp(cfg.odom_yaw_prior_mix, 0.0, 1.0);
+  if (cfg.path_prior_sigma_m < 0.03) cfg.path_prior_sigma_m = 0.03;
+  cfg.path_prior_mix_base = std::clamp(cfg.path_prior_mix_base, 0.0, 1.0);
+  cfg.path_prior_uncertainty_gain = std::clamp(cfg.path_prior_uncertainty_gain, 0.0, 1.0);
+  if (cfg.path_downsample_stride < 1) cfg.path_downsample_stride = 1;
+  if (cfg.path_local_search_window < 0) cfg.path_local_search_window = 0;
+  if (cfg.path_local_failover_dist_m < 0.10) cfg.path_local_failover_dist_m = 0.10;
+
+  // cmh config 추가된 파라미터 
+
+  cfg.lane_fresh_timeout_s = node.declare_parameter<double>(
+    "lane_fresh_timeout_s", cfg.lane_fresh_timeout_s);
+  cfg.lane_min_points_for_update = node.declare_parameter<int>(
+    "lane_min_points_for_update", cfg.lane_min_points_for_update);
+  cfg.dominance_thresh = node.declare_parameter<double>(
+    "dominance_thresh", cfg.dominance_thresh);
+
+  if (cfg.lane_fresh_timeout_s < 0.05) cfg.lane_fresh_timeout_s = 0.05;
+  if (cfg.lane_min_points_for_update < 1) cfg.lane_min_points_for_update = 1;
+  cfg.dominance_thresh = std::clamp(cfg.dominance_thresh, 0.0, 1.0);
+
+  return cfg;
+}
+
+class LanePFMapModel
+{
+public:
+  void update(
+    const nav_msgs::msg::OccupancyGrid &msg,
+    int occ_high,
+    int occ_mid,
+    double likelihood_sigma,
+    bool init_allow_unknown)
+  {
+    map_res_ = msg.info.resolution;
+    map_origin_x_ = msg.info.origin.position.x;
+    map_origin_y_ = msg.info.origin.position.y;
+    map_width_ = msg.info.width;
+    map_height_ = msg.info.height;
+
+    if (map_res_ <= 0.0 || map_width_ == 0 || map_height_ == 0 || msg.data.empty()) {
+      has_map_ = false;
+      score_table_.clear();
+      free_cells_.clear();
+      return;
+    }
+
+    map_res_inv_ = 1.0 / map_res_;
+
+    const std::size_t total_cells = msg.data.size();
+    score_table_.assign(total_cells, 0.05);
+    free_cells_.clear();
+    free_cells_.reserve(total_cells / 10);
+    std::vector<std::pair<int, double>> lane_seeds;
+    lane_seeds.reserve(total_cells / 20);
+
+    for (std::size_t i = 0; i < total_cells; ++i) {
+      const int8_t val = msg.data[i];
+      if (val == -1) {
+        if (init_allow_unknown) {
+          free_cells_.push_back(static_cast<int>(i));
+        }
+      } else if (val >= occ_high) {
+        lane_seeds.emplace_back(static_cast<int>(i), 1.0);
+      } else if (val >= occ_mid) {
+        lane_seeds.emplace_back(static_cast<int>(i), 0.7);
+        free_cells_.push_back(static_cast<int>(i));
+      } else {
+        free_cells_.push_back(static_cast<int>(i));
+      }
+    }
+
+    if (lane_seeds.empty()) {
+      for (std::size_t i = 0; i < total_cells; ++i) {
+        const int8_t val = msg.data[i];
+        if (val == -1) {
+          score_table_[i] = 0.3;
+        } else if (val >= occ_high) {
+          score_table_[i] = 1.0;
+        } else if (val >= occ_mid) {
+          score_table_[i] = 0.5;
+        } else {
+          score_table_[i] = 0.1;
+        }
+      }
+      has_map_ = true;
+      return;
+    }
+
+    if (likelihood_sigma <= 1e-6) {
+      likelihood_sigma = 0.22;
+    }
+    int kernel_radius = static_cast<int>(std::ceil((3.0 * likelihood_sigma) / map_res_));
+    kernel_radius = std::max(1, kernel_radius);
+    std::vector<double> kernel_val(static_cast<std::size_t>(kernel_radius) + 1, 0.0);
+    for (int r = 0; r <= kernel_radius; ++r) {
+      const double dist = static_cast<double>(r) * map_res_;
+      kernel_val[r] = std::exp(-0.5 * (dist * dist) / (likelihood_sigma * likelihood_sigma));
+    }
+
+    for (const auto &seed : lane_seeds) {
+      const int idx = seed.first;
+      const double seed_gain = seed.second;
+      const int u_c = idx % static_cast<int>(map_width_);
+      const int v_c = idx / static_cast<int>(map_width_);
+
+      for (int dv = -kernel_radius; dv <= kernel_radius; ++dv) {
+        for (int du = -kernel_radius; du <= kernel_radius; ++du) {
+          const int u = u_c + du;
+          const int v = v_c + dv;
+          if (u < 0 || v < 0 || u >= static_cast<int>(map_width_) || v >= static_cast<int>(map_height_)) {
+            continue;
+          }
+
+          const int dist_pixel = static_cast<int>(std::sqrt(du * du + dv * dv));
+          if (dist_pixel > kernel_radius) {
+            continue;
+          }
+
+          const int nidx = v * static_cast<int>(map_width_) + u;
+          const double score = seed_gain * kernel_val[dist_pixel];
+          if (score > score_table_[nidx]) {
+            score_table_[nidx] = score;
+          }
+        }
+      }
+    }
+
+    has_map_ = true;
+  }
+
+  bool has_map() const { return has_map_; }
+
+  const std::vector<int> &free_cells() const { return free_cells_; }
+
+  bool cell_to_world(int cell, double &x, double &y) const
+  {
+    if (!has_map_) return false;
+    const int u = cell % static_cast<int>(map_width_);
+    const int v = cell / static_cast<int>(map_width_);
+    x = map_origin_x_ + (static_cast<double>(u) + 0.5) * map_res_;
+    y = map_origin_y_ + (static_cast<double>(v) + 0.5) * map_res_;
+    return true;
+  }
+
+  bool score_at_world(double x, double y, double &score) const
+  {
+    if (!has_map_) return false;
+
+    const int u = static_cast<int>((x - map_origin_x_) * map_res_inv_);
+    const int v = static_cast<int>((y - map_origin_y_) * map_res_inv_);
+
+    if (u >= 0 && u < static_cast<int>(map_width_) &&
+        v >= 0 && v < static_cast<int>(map_height_))
+    {
+      const int map_idx = v * static_cast<int>(map_width_) + u;
+      score = score_table_[map_idx];
+      return true;
+    }
+
+    return false;
+  }
+
+private:
+  bool has_map_{false};
+  double map_res_{0.0};
+  double map_res_inv_{0.0};
+  double map_origin_x_{0.0};
+  double map_origin_y_{0.0};
+  unsigned int map_width_{0};
+  unsigned int map_height_{0};
+
+  std::vector<double> score_table_;
+  std::vector<int> free_cells_;
+};
+
+struct LanePointView
+{
+  const std::vector<std::array<float, 2>> *points{nullptr};
+  int step{1};
+  int points_to_use{0};
+  int total{0};
+
+  bool empty() const
+  {
+    return points == nullptr || points->empty() || points_to_use <= 0;
+  }
+};
+
+class LanePFMeasurementBuffer
+{
+public:
+  LanePFMeasurementBuffer()
+  {
+    points_.reserve(200);
+  }
+
+  bool update(const sensor_msgs::msg::PointCloud2 &msg, int max_lane_points)
+  {
+    points_.clear();
+
+    sensor_msgs::PointCloud2ConstIterator<float> iter_x(msg, "x");
+    sensor_msgs::PointCloud2ConstIterator<float> iter_y(msg, "y");
+
+    for (; iter_x != iter_x.end(); ++iter_x, ++iter_y) {
+      points_.push_back({*iter_x, *iter_y});
+    }
+
+    if (points_.empty()) {
+      view_ = LanePointView{};
+      return false;
+    }
+
+    const int M = static_cast<int>(points_.size());
+    int step = 1;
+    int points_to_use = M;
+
+    if (M > max_lane_points) {
+      step = M / max_lane_points;
+      if (step < 1) step = 1;
+      points_to_use = max_lane_points;
+    }
+
+    view_.points = &points_;
+    view_.step = step;
+    view_.points_to_use = points_to_use;
+    view_.total = M;
+
+    return true;
+  }
+
+  const LanePointView &view() const { return view_; }
+
+private:
+  std::vector<std::array<float, 2>> points_;
+  LanePointView view_{};
+};
+
+struct LanePFPoseEstimate
+{
+  double x;
+  double y;
+  double yaw;
+};
+
+class LaneParticleFilter
+{
+public:
+  struct Particle
+  {
+    double x;
+    double y;
+    double yaw;
+  };
+
+  void configure(const LanePFConfig &cfg)
+  {
+    N_ = cfg.num_particles;
+    motion_xy_noise_ = cfg.motion_xy_noise;
+    motion_yaw_noise_ = cfg.motion_yaw_noise_deg * M_PI / 180.0;
+    init_sigma_xy_ = cfg.init_sigma_xy;
+    init_sigma_yaw_ = cfg.init_sigma_yaw_deg * M_PI / 180.0;
+    max_worker_threads_ = cfg.max_worker_threads;
+    // Reuse gate params as dominant-cluster bounds around MAP particle.
+    cluster_dist_ = std::max(0.05, cfg.pose_gate_dist_m);
+    cluster_yaw_ = std::max(1.0, cfg.pose_gate_yaw_deg) * M_PI / 180.0;
+
+    particles_.resize(N_);
+    weights_.assign(N_, 1.0 / static_cast<double>(N_));
+    new_weights_.resize(N_);
+    initialized_ = false;
+  }
+
+  bool initialized() const { return initialized_; }
+
+  void initialize_from_odom(const nav_msgs::msg::Odometry &msg, std::mt19937 &rng)
+  {
+    const double x0 = msg.pose.pose.position.x;
+    const double y0 = msg.pose.pose.position.y;
+    const double yaw0 = quat_to_yaw(msg.pose.pose.orientation);
+
+    std::normal_distribution<double> dist_xy(0.0, init_sigma_xy_);
+    std::normal_distribution<double> dist_yaw(0.0, init_sigma_yaw_);
+
+    for (int i = 0; i < N_; ++i) {
+      particles_[i] = {
+        x0 + dist_xy(rng),
+        y0 + dist_xy(rng),
+        normalize_angle(yaw0 + dist_yaw(rng))};
+      weights_[i] = 1.0 / static_cast<double>(N_);
+    }
+
+    initialized_ = true;
+  }
+
+  void initialize_from_pose(double x0, double y0, double yaw0, std::mt19937 &rng)
+  {
+    std::normal_distribution<double> dist_xy(0.0, init_sigma_xy_);
+    std::normal_distribution<double> dist_yaw(0.0, init_sigma_yaw_);
+
+    for (int i = 0; i < N_; ++i) {
+      particles_[i] = {
+        x0 + dist_xy(rng),
+        y0 + dist_xy(rng),
+        normalize_angle(yaw0 + dist_yaw(rng))};
+      weights_[i] = 1.0 / static_cast<double>(N_);
+    }
+
+    initialized_ = true;
+  }
+
+  void initialize_global(const LanePFMapModel &map_model, std::mt19937 &rng)
+  {
+    const auto &free_cells = map_model.free_cells();
+    if (free_cells.empty()) return;
+
+    std::uniform_int_distribution<int> dist_idx(0, static_cast<int>(free_cells.size()) - 1);
+    std::uniform_real_distribution<double> dist_yaw(-M_PI, M_PI);
+
+    for (int i = 0; i < N_; ++i) {
+      const int cell = free_cells[dist_idx(rng)];
+      double wx = 0.0;
+      double wy = 0.0;
+      if (!map_model.cell_to_world(cell, wx, wy)) {
+        continue;
+      }
+      particles_[i] = {wx, wy, dist_yaw(rng)};
+      weights_[i] = 1.0 / static_cast<double>(N_);
+    }
+
+    initialized_ = true;
+  }
+
+  void predict(double dx_local, double dy_local, double dyaw, std::mt19937 &rng)
+  {
+    std::normal_distribution<double> dist_xy(0.0, motion_xy_noise_);
+    std::normal_distribution<double> dist_yaw(0.0, motion_yaw_noise_);
+
+    for (int i = 0; i < N_; ++i) {
+      const double c = std::cos(particles_[i].yaw);
+      const double s = std::sin(particles_[i].yaw);
+      particles_[i].x += c * dx_local - s * dy_local + dist_xy(rng);
+      particles_[i].y += s * dx_local + c * dy_local + dist_xy(rng);
+      particles_[i].yaw = normalize_angle(particles_[i].yaw + dyaw + dist_yaw(rng));
+    }
+  }
+
+  void update_weights(const LanePointView &lane, const LanePFMapModel &map_model)
+  {
+    const auto *pts = lane.points;
+    if (pts == nullptr || pts->empty()) return;
+
+    const int M = lane.total;
+    const int step = lane.step;
+    const int points_to_use = lane.points_to_use;
+
+    const unsigned int hw = std::thread::hardware_concurrency();
+    const unsigned int hw_threads = (hw == 0u) ? 1u : hw;
+    const unsigned int thread_cap = static_cast<unsigned int>(std::max(1, max_worker_threads_));
+    const unsigned int thread_count = std::max(
+      1u, std::min({hw_threads, thread_cap, static_cast<unsigned int>(N_)}));
+    const int chunk = (N_ + static_cast<int>(thread_count) - 1) / static_cast<int>(thread_count);
+
+    auto worker = [&](int start, int end) {
+      for (int i = start; i < end; ++i) {
+        const double X_i = particles_[i].x;
+        const double Y_i = particles_[i].y;
+        const double yaw_i = particles_[i].yaw;
+
+        const double cos_y = std::cos(yaw_i);
+        const double sin_y = std::sin(yaw_i);
+
+        double score_sum = 0.0;
+        int valid = 0;
+
+        for (int k = 0; k < points_to_use; ++k) {
+          const int idx = k * step;
+          if (idx >= M) break;
+
+          const double xb = (*pts)[idx][0];
+          const double yb = (*pts)[idx][1];
+
+          const double Xs_m = X_i + cos_y * xb - sin_y * yb;
+          const double Ys_m = Y_i + sin_y * xb + cos_y * yb;
+
+          double score = 0.0;
+          if (map_model.score_at_world(Xs_m, Ys_m, score)) {
+            score_sum += score;
+            valid++;
+          }
+        }
+
+        // 기존 가중치 업데이트 코드 --> dominance가 너무 낮게 나옴. 
+        // 뭐가 맞는건지 구분 못해서 
+        // if (valid == 0) {
+        //   new_weights_[i] = weights_[i] * 0.01;
+        // } else {
+        //   // Penalize particles with many out-of-map/mismatched points.
+        //   const double score_avg = score_sum / static_cast<double>(points_to_use);
+        //   new_weights_[i] = weights_[i] * std::max(0.01, score_avg);
+        // }
+
+        // --- sharper likelihood (log-sum) ---
+        constexpr double kEps = 1e-4;
+        double ll = 0.0;
+        int used = 0;
+
+        for (int k = 0; k < points_to_use; ++k) {
+          const int idx = k * step;
+          if (idx >= M) break;
+
+          const double xb = (*pts)[idx][0];
+          const double yb = (*pts)[idx][1];
+
+          const double Xs_m = X_i + cos_y * xb - sin_y * yb;
+          const double Ys_m = Y_i + sin_y * xb + cos_y * yb;
+
+          double score = 0.0;
+          if (map_model.score_at_world(Xs_m, Ys_m, score)) {
+            ll += std::log(std::max(score, kEps));
+          } else {
+            ll += std::log(kEps);
+          }
+          used++;
+        }
+
+        if (used <= 0) {
+          new_weights_[i] = weights_[i] * kEps;
+        } else {
+          // normalize by points to keep values numerically sane
+          const double avg_ll = ll / static_cast<double>(used);
+          new_weights_[i] = weights_[i] * std::exp(avg_ll);
+        }
+      }
+    };
+
+    if (thread_count <= 1u) {
+      worker(0, N_);
+      return;
+    }
+
+    std::vector<std::thread> workers;
+    workers.reserve(thread_count);
+    for (unsigned int t = 0; t < thread_count; ++t) {
+      const int start = static_cast<int>(t) * chunk;
+      const int end = std::min(N_, start + chunk);
+      if (start < end) {
+        workers.emplace_back(worker, start, end);
+      }
+    }
+    for (auto &th : workers) {
+      th.join();
+    }
+  }
+  // path에서 멀면 pose를 경로쪽으로 당김. hard gate 밖이면 clamp , yaw도 path yaw로 당겨줌
+  void apply_path_prior(
+    const std::vector<LanePFPoseEstimate> &path_points,
+    bool path_ref_valid,
+    int path_ref_idx,
+    int path_local_search_window,
+    double path_local_failover_dist_m,
+    double sigma_m,
+    double prior_mix_base,
+    double prior_uncertainty_gain)
+  {
+    if (path_points.empty() || sigma_m <= 1e-6 || N_ <= 0) {
+      return;
+    }
+    if (weights_.empty() || new_weights_.size() < static_cast<std::size_t>(N_)) {
+      return;
+    }
+
+    // More uncertainty => stronger path prior.
+    double best_w = weights_[0];
+    double second_w = 0.0;
+    for (int i = 1; i < N_; ++i) {
+      const double w = weights_[i];
+      if (w > best_w) {
+        second_w = best_w;
+        best_w = w;
+      } else if (w > second_w) {
+        second_w = w;
+      }
+    }
+    // 신뢰도 게이트 
+    const double dominance = (best_w > 1e-12) ?
+      std::clamp((best_w - second_w) / best_w, 0.0, 1.0) : 0.0;
+    const double uncertainty = 1.0 - dominance;
+    const double mix = std::clamp(
+      prior_mix_base + prior_uncertainty_gain * uncertainty, 0.0, 1.0);
+    if (mix <= 1e-6) {
+      return;
+    }
+
+    const int path_size = static_cast<int>(path_points.size());
+    const int ref_idx = std::clamp(path_ref_idx, 0, path_size - 1);
+    const bool use_local_window = path_ref_valid && path_local_search_window > 0;
+    const double sigma_sq = sigma_m * sigma_m;
+    const double failover_sq = path_local_failover_dist_m * path_local_failover_dist_m;
+
+    auto nearest_dist_sq = [&](double x, double y) {
+      auto scan = [&](int begin_idx, int end_idx, double &best_dist_sq) {
+        for (int j = begin_idx; j < end_idx; ++j) {
+          const auto &pt = path_points[static_cast<std::size_t>(j)];
+          const double dx = pt.x - x;
+          const double dy = pt.y - y;
+          const double d2 = dx * dx + dy * dy;
+          if (d2 < best_dist_sq) {
+            best_dist_sq = d2;
+          }
+        }
+      };
+
+      double best_dist_sq = std::numeric_limits<double>::infinity();
+      if (use_local_window) {
+        const int begin_idx = std::max(0, ref_idx - path_local_search_window);
+        const int end_idx = std::min(path_size, ref_idx + path_local_search_window + 1);
+        scan(begin_idx, end_idx, best_dist_sq);
+        if (best_dist_sq > failover_sq) {
+          scan(0, path_size, best_dist_sq);
+        }
+      } else {
+        scan(0, path_size, best_dist_sq);
+      }
+      return best_dist_sq;
+    };
+
+    for (int i = 0; i < N_; ++i) {
+      const double d2 = nearest_dist_sq(particles_[i].x, particles_[i].y);
+      const double prior = std::exp(-0.5 * d2 / sigma_sq);
+      const double factor = (1.0 - mix) + mix * prior;
+      new_weights_[i] *= std::max(1e-4, factor);
+    }
+  }
+
+  void apply_yaw_prior(double ref_yaw, double sigma_yaw, double mix)
+  {
+    if (N_ <= 0 || mix <= 1e-6 || sigma_yaw <= 1e-6) {
+      return;
+    }
+    if (weights_.empty() || new_weights_.size() < static_cast<std::size_t>(N_)) {
+      return;
+    }
+
+    const double sigma_sq = sigma_yaw * sigma_yaw;
+    for (int i = 0; i < N_; ++i) {
+      const double yaw_err = normalize_angle(particles_[i].yaw - ref_yaw);
+      const double prior = std::exp(-0.5 * (yaw_err * yaw_err) / sigma_sq);
+      const double factor = (1.0 - mix) + mix * prior;
+      new_weights_[i] *= std::max(1e-4, factor);
+    }
+  }
+
+  void normalize_weights(
+    bool reset_on_weight_collapse,
+    bool last_odom_valid,
+    const nav_msgs::msg::Odometry &last_odom,
+    std::mt19937 &rng)
+  {
+    double sw = 0.0;
+    for (int i = 0; i < N_; ++i) {
+      sw += new_weights_[i];
+    }
+
+    if (sw < 1e-12) {
+      if (reset_on_weight_collapse && last_odom_valid) {
+        initialize_from_odom(last_odom, rng);
+      } else {
+        const double uniform = 1.0 / static_cast<double>(N_);
+        std::fill(weights_.begin(), weights_.end(), uniform);
+      }
+    } else {
+      const double sw_inv = 1.0 / sw;
+      for (int i = 0; i < N_; ++i) {
+        weights_[i] = new_weights_[i] * sw_inv;
+      }
+    }
+  }
+
+  void resample_if_needed(std::mt19937 &rng)
+  {
+    double sum_w2 = 0.0;
+    for (double w : weights_) {
+      sum_w2 += w * w;
+    }
+
+    if (sum_w2 > 0.0 && (1.0 / sum_w2) < (static_cast<double>(N_) / 2.0)) {
+      systematic_resample(rng);
+    }
+  }
+
+  bool best_particle_pose(
+    LanePFPoseEstimate &pose,
+    double &best_weight,
+    double &second_weight) const
+  {
+    if (particles_.empty() || weights_.empty()) {
+      return false;
+    }
+
+    int best_idx = 0;
+    best_weight = weights_[0];
+    second_weight = 0.0;
+    for (int i = 1; i < N_; ++i) {
+      const double w = weights_[i];
+      if (w > best_weight) {
+        second_weight = best_weight;
+        best_weight = w;
+        best_idx = i;
+      } else if (w > second_weight) {
+        second_weight = w;
+      }
+    }
+
+    const auto &p = particles_[best_idx];
+    pose = {p.x, p.y, p.yaw};
+    return true;
+  }
+
+  bool best_particle_pose_near(
+    double ref_x,
+    double ref_y,
+    double ref_yaw,
+    double gate_dist,
+    double gate_yaw,
+    LanePFPoseEstimate &pose,
+    double &best_weight) const
+  {
+    if (particles_.empty() || weights_.empty()) {
+      return false;
+    }
+
+    const double gate_dist_sq = gate_dist * gate_dist;
+    int best_idx = -1;
+    best_weight = -std::numeric_limits<double>::infinity();
+
+    for (int i = 0; i < N_; ++i) {
+      const double dx = particles_[i].x - ref_x;
+      const double dy = particles_[i].y - ref_y;
+      if ((dx * dx + dy * dy) > gate_dist_sq) {
+        continue;
+      }
+
+      const double dyaw = std::abs(normalize_angle(particles_[i].yaw - ref_yaw));
+      if (dyaw > gate_yaw) {
+        continue;
+      }
+
+      const double w = weights_[i];
+      if (w > best_weight) {
+        best_weight = w;
+        best_idx = i;
+      }
+    }
+
+    if (best_idx < 0) {
+      return false;
+    }
+
+    const auto &p = particles_[best_idx];
+    pose = {p.x, p.y, p.yaw};
+    return true;
+  }
+
+  LanePFPoseEstimate estimate_pose() const
+  {
+    if (particles_.empty() || weights_.empty()) {
+      return {0.0, 0.0, 0.0};
+    }
+
+    int best_idx = 0;
+    double best_w = weights_[0];
+    for (int i = 1; i < N_; ++i) {
+      if (weights_[i] > best_w) {
+        best_w = weights_[i];
+        best_idx = i;
+      }
+    }
+
+    const auto &seed = particles_[best_idx];
+    const double dist_sq_thresh = cluster_dist_ * cluster_dist_;
+
+    double sum_w = 0.0;
+    double sum_x = 0.0;
+    double sum_y = 0.0;
+    double sum_c = 0.0;
+    double sum_s = 0.0;
+
+    for (int i = 0; i < N_; ++i) {
+      const double dx = particles_[i].x - seed.x;
+      const double dy = particles_[i].y - seed.y;
+      if ((dx * dx + dy * dy) > dist_sq_thresh) {
+        continue;
+      }
+
+      const double dyaw = std::abs(normalize_angle(particles_[i].yaw - seed.yaw));
+      if (dyaw > cluster_yaw_) {
+        continue;
+      }
+
+      const double w = weights_[i];
+      sum_w += w;
+      sum_x += w * particles_[i].x;
+      sum_y += w * particles_[i].y;
+      sum_c += w * std::cos(particles_[i].yaw);
+      sum_s += w * std::sin(particles_[i].yaw);
+    }
+
+    if (sum_w <= 1e-12) {
+      return {seed.x, seed.y, seed.yaw};
+    }
+
+    return {
+      sum_x / sum_w,
+      sum_y / sum_w,
+      std::atan2(sum_s, sum_c)
+    };
+  }
+
+  const std::vector<Particle> &particles() const { return particles_; }
+
+private:
+  void systematic_resample(std::mt19937 &rng)
+  {
+    std::vector<Particle> new_p(N_);
+    std::uniform_real_distribution<double> dist_u(0.0, 1.0 / static_cast<double>(N_));
+    const double start = dist_u(rng);
+    double cumsum = weights_[0];
+    int j = 0;
+
+    for (int i = 0; i < N_; ++i) {
+      const double u = start + static_cast<double>(i) / static_cast<double>(N_);
+      while (u > cumsum && j < N_ - 1) {
+        j++;
+        cumsum += weights_[j];
+      }
+      new_p[i] = particles_[j];
+    }
+
+    particles_ = std::move(new_p);
+    std::fill(weights_.begin(), weights_.end(), 1.0 / static_cast<double>(N_));
+  }
+
+  int N_{0};
+  double motion_xy_noise_{0.0};
+  double motion_yaw_noise_{0.0};
+  double init_sigma_xy_{0.0};
+  double init_sigma_yaw_{0.0};
+  int max_worker_threads_{1};
+  double cluster_dist_{0.60};
+  double cluster_yaw_{40.0 * M_PI / 180.0};
+
+  bool initialized_{false};
+
+  std::vector<Particle> particles_;
+  std::vector<double> weights_;
+  std::vector<double> new_weights_;
+};
+
+class LanePFLocalizerNoMod : public rclcpp::Node
+{
+public:
+  LanePFLocalizerNoMod()
+  : Node("new_lane_pf_localizer_nomod"),
+    rng_(std::random_device{}())
+  {
+    cfg_ = load_lane_pf_config(*this);
+    map_odom_smoothing_gain_ = std::clamp(cfg_.map_odom_smoothing_gain, 0.0, 1.0);
+    max_map_odom_yaw_step_ =
+      std::max(0.5, cfg_.max_map_odom_yaw_step_deg) * M_PI / 180.0;
+    jump_yaw_thresh_rad_ = cfg_.jump_yaw_thresh_deg * M_PI / 180.0;
+    max_pose_yaw_rate_rad_s_ = cfg_.max_pose_yaw_rate_deg_s * M_PI / 180.0;
+    ema_alpha_min_ = cfg_.ema_alpha_min;
+    ema_alpha_max_ = cfg_.ema_alpha_max;
+    particle_filter_.configure(cfg_);
+
+    RCLCPP_INFO(
+      this->get_logger(),
+      "PF Localizer NoMod: N=%d, odom_topic=%s",
+      cfg_.num_particles,
+      cfg_.odom_topic.c_str());
+
+    map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
+      "/map", rclcpp::QoS(1).transient_local(),
+      std::bind(&LanePFLocalizerNoMod::map_callback, this, _1));
+
+    odom_sub_ = this->create_subscription<OdomMsg>(
+      cfg_.odom_topic,
+      rclcpp::SensorDataQoS(),
+      std::bind(&LanePFLocalizerNoMod::odom_callback, this, _1));
+    lane_sub_ = this->create_subscription<LaneMsg>(
+      cfg_.lane_center_topic,
+      rclcpp::SensorDataQoS(),
+      std::bind(&LanePFLocalizerNoMod::lane_callback, this, _1));
+    path_sub_ = this->create_subscription<PathMsg>(
+      cfg_.global_path_topic,
+      rclcpp::QoS(10),
+      std::bind(&LanePFLocalizerNoMod::path_callback, this, _1));
+
+    pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      cfg_.pf_pose_topic, 10);
+    global_pose_pub_ = this->create_publisher<nav_msgs::msg::Odometry>(
+      cfg_.global_pose_topic, 10);
+    global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+      cfg_.global_pose_stamped_topic, 10);
+    particles_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
+      "/lane_pf_particles", 10);
+
+    tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+  }
+
+private:
+  using OdomMsg = nav_msgs::msg::Odometry;
+  using LaneMsg = sensor_msgs::msg::PointCloud2;
+  using PathMsg = nav_msgs::msg::Path;
+
+  // cmh -> 점프 방지 추가 
+  rclcpp::Time last_lane_stamp_;
+  bool last_lane_stamp_valid_{false};
+  int last_lane_point_count_{0};
+
+  int jump_consistent_count_{0}; // 연속 점프 확인(선택)
+
+  bool try_init_from_path_start(const OdomMsg &odom_msg)
+  {
+    if (!cfg_.use_path_start_init_map_odom || !path_start_valid_ || path_start_init_done_) {
+      return false;
+    }
+
+    const double odom_x = odom_msg.pose.pose.position.x;
+    const double odom_y = odom_msg.pose.pose.position.y;
+    const double odom_yaw = quat_to_yaw(odom_msg.pose.pose.orientation);
+    const double path_yaw = normalize_angle(path_start_.yaw + cfg_.path_start_init_yaw_offset);
+    map_odom_yaw_ = normalize_angle(path_yaw - odom_yaw);
+    const double c = std::cos(map_odom_yaw_);
+    const double s = std::sin(map_odom_yaw_);
+    map_odom_x_ = path_start_.x + cfg_.path_start_init_x_offset - (c * odom_x - s * odom_y);
+    map_odom_y_ = path_start_.y + cfg_.path_start_init_y_offset - (s * odom_x + c * odom_y);
+    map_odom_valid_ = true;
+    if (cfg_.publish_map_odom_tf) {
+      publish_map_to_odom_tf(odom_msg.header.stamp);
+    }
+
+    const double map_x = c * odom_x - s * odom_y + map_odom_x_;
+    const double map_y = s * odom_x + c * odom_y + map_odom_y_;
+    const double map_yaw = normalize_angle(odom_yaw + map_odom_yaw_);
+    particle_filter_.initialize_from_pose(map_x, map_y, map_yaw, rng_);
+    path_start_init_done_ = true;
+    return true;
+  }
+
+  void map_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
+  {
+    std::lock_guard<std::mutex> lock(pf_mutex_);
+
+    if (map_lut_ready_) {
+      if (!warned_map_republish_) {
+        RCLCPP_INFO(
+          this->get_logger(),
+          "[map] static map re-published, skip LUT rebuild");
+        warned_map_republish_ = true;
+      }
+      return;
+    }
+
+    map_model_.update(
+      *msg, cfg_.occ_high, cfg_.occ_mid, cfg_.likelihood_sigma, cfg_.init_allow_unknown);
+    if (map_model_.has_map()) {
+      map_lut_ready_ = true;
+      RCLCPP_INFO(
+        this->get_logger(),
+        "[map] lut built once, cells=%zu", msg->data.size());
+    } else {
+      RCLCPP_WARN(this->get_logger(), "[map] invalid map, LUT build skipped");
+    }
+  }
+
+  void odom_callback(const OdomMsg::SharedPtr msg)
+  {
+    std::lock_guard<std::mutex> lock(pf_mutex_);
+    process_odometry(*msg);
+
+    if (!particle_filter_.initialized()) {
+      return;
+    }
+
+    // Publish continuously at odometry rate, even when lane updates are missing.
+    publish_estimated_pose(msg->header.stamp);
+  }
+
+  // lane_points_base 처리 및 particle filter 업데이트
+  
+  void lane_callback(const LaneMsg::SharedPtr lane_msg)
+  {
+    std::lock_guard<std::mutex> lock(pf_mutex_);
+
+    if (!particle_filter_.initialized() || !map_model_.has_map()) {
+      return;
+    }
+
+    if (!warned_lane_frame_ &&
+        !lane_msg->header.frame_id.empty() &&
+        lane_msg->header.frame_id != "base_link")
+    {
+      RCLCPP_WARN(
+        this->get_logger(),
+        "lane pointcloud frame is '%s' (expected 'base_link')",
+        lane_msg->header.frame_id.c_str());
+      warned_lane_frame_ = true;
+    }
+
+    if (!lane_buffer_.update(*lane_msg, cfg_.max_lane_points)) {
+      return;
+    }
+
+    // lane 측정 메타 저장
+    last_lane_stamp_ = rclcpp::Time(lane_msg->header.stamp);
+    last_lane_stamp_valid_ = true;
+    // last_lane_point_count_ = lane_buffer_.view().total; // 전체 포인트 개수
+    last_lane_point_count_ = lane_buffer_.view().points_to_use; // 실제 사용된 포인트 개수
+
+    particle_filter_.update_weights(lane_buffer_.view(), map_model_);
+    if (cfg_.use_path_prior && !path_points_.empty()) {
+      // 각 particle의 위치와 path_points_ 간의 거리를 계산하여 가중치를 업데이트
+      // 여기서 path가 1차적으로 한번 개입됨 
+      particle_filter_.apply_path_prior( 
+        path_points_,
+        last_path_nearest_idx_valid_,
+        last_path_nearest_idx_,
+        cfg_.path_local_search_window,
+        cfg_.path_local_failover_dist_m,
+        cfg_.path_prior_sigma_m,
+        cfg_.path_prior_mix_base,
+        cfg_.path_prior_uncertainty_gain);
+    }
+    if (cfg_.use_odom_yaw_prior && last_odom_valid_ && map_odom_valid_) {
+      const double odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
+      const double map_yaw_prior = normalize_angle(odom_yaw + map_odom_yaw_);
+      const double sigma = cfg_.odom_yaw_prior_sigma_deg * M_PI / 180.0;
+      particle_filter_.apply_yaw_prior(map_yaw_prior, sigma, cfg_.odom_yaw_prior_mix);
+    }
+    particle_filter_.normalize_weights(
+      cfg_.reset_on_weight_collapse,
+      last_odom_valid_,
+      last_odom_,
+      rng_);
+    particle_filter_.resample_if_needed(rng_);
+  }
+
+  void path_callback(const PathMsg::SharedPtr path_msg)
+  {
+    std::lock_guard<std::mutex> lock(pf_mutex_);
+
+    if (!warned_path_frame_ &&
+        !path_msg->header.frame_id.empty() &&
+        path_msg->header.frame_id != cfg_.tf_parent_frame)
+    {
+      RCLCPP_WARN(
+        this->get_logger(),
+        "global path frame is '%s' (expected '%s')",
+        path_msg->header.frame_id.c_str(),
+        cfg_.tf_parent_frame.c_str());
+      warned_path_frame_ = true;
+    }
+
+    path_points_.clear();
+
+    if (path_msg->poses.empty()) {
+      last_path_nearest_idx_valid_ = false;
+      return;
+    }
+
+    const int stride = std::max(1, cfg_.path_downsample_stride);
+    path_points_.reserve((path_msg->poses.size() + static_cast<std::size_t>(stride) - 1) /
+      static_cast<std::size_t>(stride));
+
+    for (std::size_t i = 0; i < path_msg->poses.size(); i += static_cast<std::size_t>(stride)) {
+      const auto &pose = path_msg->poses[i].pose;
+      path_points_.push_back({
+          pose.position.x,
+          pose.position.y,
+          0.0});
+    }
+
+    const std::size_t last_idx = path_msg->poses.size() - 1;
+    if ((last_idx % static_cast<std::size_t>(stride)) != 0) {
+      const auto &pose = path_msg->poses[last_idx].pose;
+      path_points_.push_back({
+          pose.position.x,
+          pose.position.y,
+          0.0});
+    }
+
+    if (path_points_.empty()) {
+      last_path_nearest_idx_valid_ = false;
+      return;
+    }
+
+    // Derive path yaw from positions (robust even when orientation is empty).
+    if (path_points_.size() == 1) {
+      path_points_[0].yaw = 0.0;
+    } else {
+      auto compute_yaw = [&](std::size_t idx) -> double {
+        constexpr double kEps = 1e-6;
+        const std::size_t n = path_points_.size();
+        auto dir_yaw = [&](std::size_t a, std::size_t b, double &yaw_out) -> bool {
+          const double dx = path_points_[b].x - path_points_[a].x;
+          const double dy = path_points_[b].y - path_points_[a].y;
+          if (std::hypot(dx, dy) <= kEps) {
+            return false;
+          }
+          yaw_out = std::atan2(dy, dx);
+          return true;
+        };
+
+        double yaw = 0.0;
+        if (idx + 1 < n && dir_yaw(idx, idx + 1, yaw)) {
+          return yaw;
+        }
+        if (idx > 0 && dir_yaw(idx - 1, idx, yaw)) {
+          return yaw;
+        }
+        for (std::size_t j = idx + 1; j < n; ++j) {
+          if (dir_yaw(idx, j, yaw)) return yaw;
+        }
+        for (std::size_t j = idx; j > 0; --j) {
+          if (dir_yaw(j - 1, idx, yaw)) return yaw;
+        }
+        return yaw;
+      };
+
+      for (std::size_t i = 0; i < path_points_.size(); ++i) {
+        path_points_[i].yaw = compute_yaw(i);
+      }
+    }
+
+    path_start_ = path_points_.front();
+    path_start_valid_ = true;
+    if (!particle_filter_.initialized() && last_odom_valid_) {
+      try_init_from_path_start(last_odom_);
+    }
+    if (last_path_nearest_idx_ < 0) {
+      last_path_nearest_idx_ = 0;
+      last_path_nearest_idx_valid_ = false;
+      return;
+    }
+    const int max_idx = static_cast<int>(path_points_.size()) - 1;
+    if (last_path_nearest_idx_ > max_idx) {
+      last_path_nearest_idx_ = max_idx;
+    }
+  }
+
+  bool scan_path_range(
+    int begin_idx,
+    int end_idx,
+    double x,
+    double y,
+    int &best_idx,
+    double &best_dist_sq) const
+  {
+    if (begin_idx >= end_idx) {
+      return false;
+    }
+
+    bool found = false;
+    for (int i = begin_idx; i < end_idx; ++i) {
+      const auto &pt = path_points_[static_cast<std::size_t>(i)];
+      const double dx = pt.x - x;
+      const double dy = pt.y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_dist_sq) {
+        best_dist_sq = d2;
+        best_idx = i;
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  bool find_nearest_path_index(
+    double x,
+    double y,
+    int &best_idx,
+    double &best_dist_sq)
+  {
+    if (path_points_.empty()) {
+      return false;
+    }
+
+    best_idx = -1;
+    best_dist_sq = std::numeric_limits<double>::infinity();
+    const int path_size = static_cast<int>(path_points_.size());
+
+    bool found = false;
+    if (last_path_nearest_idx_valid_ && cfg_.path_local_search_window > 0) {
+      const int window = cfg_.path_local_search_window;
+      const int begin_idx = std::max(0, last_path_nearest_idx_ - window);
+      const int end_idx = std::min(path_size, last_path_nearest_idx_ + window + 1);
+      found = scan_path_range(begin_idx, end_idx, x, y, best_idx, best_dist_sq);
+
+      const double local_failover_sq =
+        cfg_.path_local_failover_dist_m * cfg_.path_local_failover_dist_m;
+      if (!found || best_dist_sq > local_failover_sq) {
+        found = scan_path_range(0, path_size, x, y, best_idx, best_dist_sq);
+      }
+    } else {
+      found = scan_path_range(0, path_size, x, y, best_idx, best_dist_sq);
+    }
+
+    if (found) {
+      last_path_nearest_idx_ = best_idx;
+      last_path_nearest_idx_valid_ = true;
+    }
+
+    return found;
+  }
+
+  void apply_path_proximity_filter(LanePFPoseEstimate &pose)
+  {
+    if (!cfg_.use_path_proximity_filter || path_points_.empty()) {
+      return;
+    }
+
+    int nearest_idx = -1;
+    double nearest_dist_sq = 0.0;
+    if (!find_nearest_path_index(pose.x, pose.y, nearest_idx, nearest_dist_sq)) {
+      return;
+    }
+
+    const auto &nearest = path_points_[static_cast<std::size_t>(nearest_idx)];
+    const double dist = std::sqrt(std::max(0.0, nearest_dist_sq));
+
+    if (dist > cfg_.path_soft_gate_dist_m) {
+      const double span = std::max(1e-3, cfg_.path_hard_gate_dist_m - cfg_.path_soft_gate_dist_m);
+      const double soft_ratio =
+        std::clamp((dist - cfg_.path_soft_gate_dist_m) / span, 0.0, 1.0);
+      const double pull_ratio = std::clamp(cfg_.path_pull_gain * soft_ratio, 0.0, 1.0);
+
+      pose.x += pull_ratio * (nearest.x - pose.x);
+      pose.y += pull_ratio * (nearest.y - pose.y);
+    }
+
+    const double dx = pose.x - nearest.x;
+    const double dy = pose.y - nearest.y;
+    const double dist_after_pull = std::hypot(dx, dy);
+    if (dist_after_pull > cfg_.path_hard_gate_dist_m && dist_after_pull > 1e-9) {
+      const double scale = cfg_.path_hard_gate_dist_m / dist_after_pull;
+      pose.x = nearest.x + dx * scale;
+      pose.y = nearest.y + dy * scale;
+    }
+
+    if (cfg_.use_path_yaw_prior) {
+      const double yaw_err = normalize_angle(nearest.yaw - pose.yaw);
+      pose.yaw = normalize_angle(pose.yaw + cfg_.path_yaw_gain * yaw_err);
+    }
+  }
+
+  // 예측하는 부분 --> yaw가 크게 튀지 않는 보장, motion noise가 현실적인지 검토 
+  void process_odometry(const OdomMsg &odom_msg)
+  {
+    if (!warned_odom_frame_ && odom_msg.header.frame_id != "odom") {
+      RCLCPP_WARN(
+        this->get_logger(),
+        "odom frame is '%s' (expected 'odom')",
+        odom_msg.header.frame_id.c_str());
+      warned_odom_frame_ = true;
+    }
+
+    if (!particle_filter_.initialized()) {
+      if (cfg_.use_path_start_init_map_odom && !path_start_valid_) {
+        // Wait for path to arrive so we can align map->odom to path start.
+        last_odom_ = odom_msg;
+        last_odom_valid_ = true;
+        return;
+      }
+
+      if (try_init_from_path_start(odom_msg)) {
+        last_odom_ = odom_msg;
+        last_odom_valid_ = true;
+        return;
+      } else if (cfg_.init_mode == "global") {
+        if (map_model_.has_map() && !map_model_.free_cells().empty()) {
+          particle_filter_.initialize_global(map_model_, rng_);
+        }
+      } else {
+        particle_filter_.initialize_from_odom(odom_msg, rng_);
+      }
+
+      last_odom_ = odom_msg;
+      last_odom_valid_ = true;
+      return;
+    }
+
+    if (!last_odom_valid_) {
+      last_odom_ = odom_msg;
+      last_odom_valid_ = true;
+      return;
+    }
+
+    const double x_prev = last_odom_.pose.pose.position.x;
+    const double y_prev = last_odom_.pose.pose.position.y;
+    const double yaw_prev = quat_to_yaw(last_odom_.pose.pose.orientation);
+
+    const double x_now = odom_msg.pose.pose.position.x;
+    const double y_now = odom_msg.pose.pose.position.y;
+    const double yaw_now = quat_to_yaw(odom_msg.pose.pose.orientation);
+
+    const double dx_world = x_now - x_prev;
+    const double dy_world = y_now - y_prev;
+    const double dyaw = normalize_angle(yaw_now - yaw_prev);
+
+    // odom(world) delta -> robot local delta at previous odom yaw.
+    const double c_prev = std::cos(yaw_prev);
+    const double s_prev = std::sin(yaw_prev);
+    const double dx_local = c_prev * dx_world + s_prev * dy_world;
+    const double dy_local = -s_prev * dx_world + c_prev * dy_world;
+
+    particle_filter_.predict(dx_local, dy_local, dyaw, rng_);
+    last_odom_ = odom_msg;
+
+    if (cfg_.publish_map_odom_tf && map_odom_valid_) {
+      publish_map_to_odom_tf(odom_msg.header.stamp);
+    }
+  }
+
+  void publish_estimated_pose(const rclcpp::Time &stamp)
+  {
+    LanePFPoseEstimate raw_est = particle_filter_.estimate_pose();
+    apply_path_proximity_filter(raw_est);
+    LanePFPoseEstimate est = raw_est;
+
+    LanePFPoseEstimate map_seed{0.0, 0.0, 0.0};
+    double best_weight = 0.0;
+    double second_weight = 0.0;
+    const bool has_seed =
+      particle_filter_.best_particle_pose(map_seed, best_weight, second_weight);
+
+    if (!stabilized_pose_valid_) {
+      stabilized_pose_ = raw_est;
+      stabilized_pose_valid_ = true;
+      last_pose_stamp_ = stamp;
+      prev_best_weight_ = best_weight;
+      prev_best_weight_valid_ = has_seed;
+    } else {
+      double dt = 1.0 / 30.0;
+      if (last_pose_stamp_.nanoseconds() > 0) {
+        const double measured_dt = (stamp - last_pose_stamp_).seconds();
+        if (measured_dt > 1e-4 && std::isfinite(measured_dt)) {
+          dt = std::clamp(measured_dt, 1.0 / 60.0, 0.10);
+        }
+      }
+
+      LanePFPoseEstimate candidate = raw_est;
+      const double raw_dx = candidate.x - stabilized_pose_.x;
+      const double raw_dy = candidate.y - stabilized_pose_.y;
+      const double raw_dist = std::hypot(raw_dx, raw_dy);
+      const double raw_dyaw = normalize_angle(candidate.yaw - stabilized_pose_.yaw);
+      const bool large_jump =
+        (raw_dist > cfg_.jump_dist_thresh_m) || (std::abs(raw_dyaw) > jump_yaw_thresh_rad_);
+
+      const double max_step_dist = std::max(0.01, cfg_.max_pose_speed_mps * dt);
+      if (raw_dist > max_step_dist && raw_dist > 1e-9) {
+        const double scale = max_step_dist / raw_dist;
+        candidate.x = stabilized_pose_.x + raw_dx * scale;
+        candidate.y = stabilized_pose_.y + raw_dy * scale;
+      }
+
+      const double max_step_yaw =
+        std::max(0.5 * M_PI / 180.0, max_pose_yaw_rate_rad_s_ * dt);
+      candidate.yaw = normalize_angle(
+        stabilized_pose_.yaw + std::clamp(raw_dyaw, -max_step_yaw, max_step_yaw));
+
+      double dominance = 0.5;
+      if (has_seed && best_weight > 1e-12) {
+        dominance = std::clamp((best_weight - second_weight) / best_weight, 0.0, 1.0);
+      }
+
+      double weight_stability = 1.0;
+      if (has_seed && prev_best_weight_valid_ && prev_best_weight_ > 1e-12) {
+        const double rel_change = std::abs(best_weight - prev_best_weight_) / prev_best_weight_;
+        weight_stability = 1.0 / (1.0 + rel_change);
+      }
+
+      double confidence = 0.5 * dominance + 0.5 * weight_stability;
+      if (large_jump) {
+        confidence *= 0.6;
+      }
+
+      const double alpha = ema_alpha_min_ +
+        (ema_alpha_max_ - ema_alpha_min_) * std::clamp(confidence, 0.0, 1.0);
+
+      stabilized_pose_.x += alpha * (candidate.x - stabilized_pose_.x);
+      stabilized_pose_.y += alpha * (candidate.y - stabilized_pose_.y);
+      stabilized_pose_.yaw = normalize_angle(
+        stabilized_pose_.yaw +
+        alpha * normalize_angle(candidate.yaw - stabilized_pose_.yaw));
+
+      last_pose_stamp_ = stamp;
+      if (has_seed) {
+        prev_best_weight_ = best_weight;
+        prev_best_weight_valid_ = true;
+      }
+    }
+
+    est = stabilized_pose_;
+
+    geometry_msgs::msg::PoseWithCovarianceStamped msg;
+    msg.header.stamp = stamp;
+    msg.header.frame_id = cfg_.tf_parent_frame;
+    msg.pose.pose.position.x = est.x;
+    msg.pose.pose.position.y = est.y;
+
+    tf2::Quaternion q;
+    q.setRPY(0.0, 0.0, est.yaw);
+    msg.pose.pose.orientation.x = q.x();
+    msg.pose.pose.orientation.y = q.y();
+    msg.pose.pose.orientation.z = q.z();
+    msg.pose.pose.orientation.w = q.w();
+
+    msg.pose.covariance[0] = 0.05;
+    msg.pose.covariance[7] = 0.05;
+    msg.pose.covariance[35] = 0.01;
+
+    pose_pub_->publish(msg);
+
+    nav_msgs::msg::Odometry global_pose_msg;
+    global_pose_msg.header = msg.header;
+    global_pose_msg.pose = msg.pose;
+    if (last_odom_valid_) {
+      global_pose_msg.child_frame_id =
+        last_odom_.child_frame_id.empty() ? "base_link" : last_odom_.child_frame_id;
+      global_pose_msg.twist = last_odom_.twist;
+    } else {
+      global_pose_msg.child_frame_id = "base_link";
+    }
+    global_pose_pub_->publish(global_pose_msg);
+
+    geometry_msgs::msg::PoseStamped global_pose_stamped_msg;
+    global_pose_stamped_msg.header = msg.header;
+    global_pose_stamped_msg.pose = msg.pose.pose;
+    global_pose_stamped_pub_->publish(global_pose_stamped_msg);
+
+    // 기존 dm 버전
+    // if (cfg_.publish_map_odom_tf && last_odom_valid_) {
+    //   const double odom_x = last_odom_.pose.pose.position.x;
+    //   const double odom_y = last_odom_.pose.pose.position.y;
+    //   const double odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
+
+    //   const double raw_map_odom_yaw = normalize_angle(est.yaw - odom_yaw);
+    //   const double c = std::cos(raw_map_odom_yaw);
+    //   const double s = std::sin(raw_map_odom_yaw);
+
+    //   const double raw_map_odom_x = est.x - (c * odom_x - s * odom_y);
+    //   const double raw_map_odom_y = est.y - (s * odom_x + c * odom_y);
+
+    //   if (!map_odom_valid_) {
+    //     map_odom_x_ = raw_map_odom_x;
+    //     map_odom_y_ = raw_map_odom_y;
+    //     map_odom_yaw_ = raw_map_odom_yaw;
+    //   } else {
+    //     const double yaw_err = normalize_angle(raw_map_odom_yaw - map_odom_yaw_);
+    //     const double yaw_step = std::clamp(yaw_err, -max_map_odom_yaw_step_, max_map_odom_yaw_step_);
+    //     map_odom_yaw_ = normalize_angle(map_odom_yaw_ + map_odom_smoothing_gain_ * yaw_step);
+    //     map_odom_x_ += map_odom_smoothing_gain_ * (raw_map_odom_x - map_odom_x_);
+    //     map_odom_y_ += map_odom_smoothing_gain_ * (raw_map_odom_y - map_odom_y_);
+    //   }
+    //   map_odom_valid_ = true;
+    //   publish_map_to_odom_tf(stamp);
+    // }
+
+    // cmh 추가 --> 점프 게이트 포함 버전 
+    if (cfg_.publish_map_odom_tf && last_odom_valid_) {
+      const double odom_x = last_odom_.pose.pose.position.x;
+      const double odom_y = last_odom_.pose.pose.position.y;
+      const double odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
+
+      // raw map->odom from current PF estimate
+      const double raw_map_odom_yaw = normalize_angle(est.yaw - odom_yaw);
+      const double c = std::cos(raw_map_odom_yaw);
+      const double s = std::sin(raw_map_odom_yaw);
+
+      const double raw_map_odom_x = est.x - (c * odom_x - s * odom_y);
+      const double raw_map_odom_y = est.y - (s * odom_x + c * odom_y);
+
+      // ----------------------------
+      // A) Update gate conditions
+      // ----------------------------
+
+      // (1) Lane fresh?
+      bool lane_fresh = false;
+      if (last_lane_stamp_valid_) {
+        const double age = (stamp - last_lane_stamp_).seconds();
+        lane_fresh = (age >= 0.0) && (age <= cfg_.lane_fresh_timeout_s);
+      }
+
+      // (2) Lane point count enough?
+      const bool lane_enough_points =
+        (last_lane_point_count_ >= cfg_.lane_min_points_for_update);
+
+      // (3) PF dominance (confidence)
+      double dominance = 0.5;
+      if (has_seed && best_weight > 1e-12) {
+        dominance = std::clamp((best_weight - second_weight) / best_weight, 0.0, 1.0);
+      }
+      const bool pf_confident = (dominance >= cfg_.dominance_thresh);
+
+      // (4) Jump gate vs current map->odom (if already valid)
+      bool is_jump = false;
+      if (map_odom_valid_) {
+        const double dx = raw_map_odom_x - map_odom_x_;
+        const double dy = raw_map_odom_y - map_odom_y_;
+        const double dist = std::hypot(dx, dy);
+        const double dyaw = std::abs(normalize_angle(raw_map_odom_yaw - map_odom_yaw_));
+        is_jump = (dist > cfg_.jump_dist_thresh_m) || (dyaw > jump_yaw_thresh_rad_);
+      }
+
+      // 최종 업데이트 허용 조건:
+      // - lane이 최근에 들어왔고
+      // - lane 포인트 수가 충분하고(곡선에서 너무 적으면 막음)
+      // - PF dominance가 충분하고
+      // - 점프면 연속 K프레임일 때만 허용
+      bool allow_update = lane_fresh && lane_enough_points && pf_confident;
+
+      // 점프 판단 추가조건, 일단 0.7 이상일 때만 점프 판단로직 들어가도록 -> 점프 판단로직이 너무 민감해서 일단 강화
+      const bool pf_confident_for_jump = (dominance >= std::max(cfg_.dominance_thresh, 0.70));
+
+      // 점프 확정 판단로직 
+      if (lane_fresh && lane_enough_points && pf_confident_for_jump && is_jump) {
+        jump_consistent_count_++;
+        if (jump_consistent_count_ < cfg_.relocalize_required_frames) {
+          allow_update = false; // 아직은 점프 확정 아님 → freeze
+        }
+      } else {
+        jump_consistent_count_ = 0;
+      }
+
+      // cmh --> 디버그 로그: 각 조건과 점프 일관성 카운트 포함
+      
+      if (cfg_.debug) {
+        RCLCPP_INFO_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          1000,  // ms
+          "[gate] fresh=%d age=%.3f pts=%d(min=%d) dom=%.2f(th=%.2f) jump=%d jc=%d/%d allow=%d map_odom_valid=%d",
+          lane_fresh ? 1 : 0,
+          last_lane_stamp_valid_ ? (stamp - last_lane_stamp_).seconds() : -1.0,
+          last_lane_point_count_,
+          cfg_.lane_min_points_for_update,
+          dominance,
+          cfg_.dominance_thresh,
+          is_jump ? 1 : 0,
+          jump_consistent_count_,
+          cfg_.relocalize_required_frames,
+          allow_update ? 1 : 0,
+          map_odom_valid_ ? 1 : 0
+        );
+      }
+
+      // ----------------------------
+      // Apply update (or freeze)
+      // ----------------------------
+      // lane없는 경우 map->odom 초기화는 위험함. 
+      // if (!map_odom_valid_) {
+      //   // 초기엔 한 번은 잡아야 함: 다만 lane_fresh/points/confidence 조건을 만족할 때만 잡자.
+      //   if (allow_update || (!last_lane_stamp_valid_)) {
+      //     map_odom_x_ = raw_map_odom_x;
+      //     map_odom_y_ = raw_map_odom_y;
+      //     map_odom_yaw_ = raw_map_odom_yaw;
+      //     map_odom_valid_ = true;
+      //   }
+      // }
+
+      // cmh --> 초기 map->odom은 path_start_init or lane_fresh기반으로 잡도록
+      if (!map_odom_valid_) {
+        if (allow_update) {   // lane_fresh + points + dominance 만족할 때만
+          map_odom_x_ = raw_map_odom_x;
+          map_odom_y_ = raw_map_odom_y;
+          map_odom_yaw_ = raw_map_odom_yaw;
+          map_odom_valid_ = true;
+        } else {
+          // 아직 초기화 안 함 (TF publish도 못함)
+        }
+      }
+      else if (allow_update) {
+        // 기존 smoothing
+        const double yaw_err = normalize_angle(raw_map_odom_yaw - map_odom_yaw_);
+        const double yaw_step = std::clamp(yaw_err, -max_map_odom_yaw_step_, max_map_odom_yaw_step_);
+        map_odom_yaw_ = normalize_angle(map_odom_yaw_ + map_odom_smoothing_gain_ * yaw_step);
+        map_odom_x_ += map_odom_smoothing_gain_ * (raw_map_odom_x - map_odom_x_);
+        map_odom_y_ += map_odom_smoothing_gain_ * (raw_map_odom_y - map_odom_y_);
+      }
+
+      // TF는 항상 publish(끊기지 않게)
+      if (map_odom_valid_) {
+        publish_map_to_odom_tf(stamp);
+      }
+    }
+
+    if (particles_pub_->get_subscription_count() > 0) {
+      geometry_msgs::msg::PoseArray pa;
+      pa.header = msg.header;
+      pa.poses.reserve(cfg_.num_particles);
+      for (const auto &p : particle_filter_.particles()) {
+        geometry_msgs::msg::Pose pi;
+        pi.position.x = p.x;
+        pi.position.y = p.y;
+
+        tf2::Quaternion qi;
+        qi.setRPY(0.0, 0.0, p.yaw);
+        pi.orientation.x = qi.x();
+        pi.orientation.y = qi.y();
+        pi.orientation.z = qi.z();
+        pi.orientation.w = qi.w();
+        pa.poses.push_back(pi);
+      }
+      particles_pub_->publish(pa);
+    }
+  }
+
+  void publish_map_to_odom_tf(const rclcpp::Time &stamp)
+  {
+    if (!map_odom_valid_) {
+      return;
+    }
+
+    geometry_msgs::msg::TransformStamped tf_msg;
+    tf_msg.header.stamp = stamp;
+    tf_msg.header.frame_id = cfg_.tf_parent_frame;
+    tf_msg.child_frame_id = cfg_.tf_child_frame;
+    tf_msg.transform.translation.x = map_odom_x_;
+    tf_msg.transform.translation.y = map_odom_y_;
+    tf_msg.transform.translation.z = 0.0;
+
+    tf2::Quaternion q_map_odom;
+    q_map_odom.setRPY(0.0, 0.0, map_odom_yaw_);
+    tf_msg.transform.rotation.x = q_map_odom.x();
+    tf_msg.transform.rotation.y = q_map_odom.y();
+    tf_msg.transform.rotation.z = q_map_odom.z();
+    tf_msg.transform.rotation.w = q_map_odom.w();
+    tf_broadcaster_->sendTransform(tf_msg);
+  }
+
+  LanePFConfig cfg_;
+  LanePFMapModel map_model_;
+  LanePFMeasurementBuffer lane_buffer_;
+  LaneParticleFilter particle_filter_;
+
+  nav_msgs::msg::Odometry last_odom_;
+  bool last_odom_valid_{false};
+  bool warned_odom_frame_{false};
+  bool warned_lane_frame_{false};
+  bool warned_path_frame_{false};
+  double map_odom_x_{0.0};
+  double map_odom_y_{0.0};
+  double map_odom_yaw_{0.0};
+  bool map_odom_valid_{false};
+  bool map_lut_ready_{false};
+  bool warned_map_republish_{false};
+  double map_odom_smoothing_gain_{0.18}; // 전역이 천천히 따라오게 낮춰줬음
+  double max_map_odom_yaw_step_{8.0 * M_PI / 180.0};
+  // 생성자에서 cfg읽어서 넣어주고있음. 의미없음 이 기본값은 
+  double jump_yaw_thresh_rad_{0.0}; // 점프 판단용 yaw 기준 (55도 정도로, 실제로는 거리도 같이 봄)
+  double max_pose_yaw_rate_rad_s_{120.0 * M_PI / 180.0};
+  double ema_alpha_min_{0.12};
+  double ema_alpha_max_{0.55};
+  LanePFPoseEstimate stabilized_pose_{0.0, 0.0, 0.0};
+  bool stabilized_pose_valid_{false};
+  rclcpp::Time last_pose_stamp_;
+  double prev_best_weight_{0.0};
+  bool prev_best_weight_valid_{false};
+  std::vector<LanePFPoseEstimate> path_points_;
+  int last_path_nearest_idx_{0};
+  bool last_path_nearest_idx_valid_{false};
+  LanePFPoseEstimate path_start_{0.0, 0.0, 0.0};
+  bool path_start_valid_{false};
+  bool path_start_init_done_{false};
+
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
+  rclcpp::Subscription<OdomMsg>::SharedPtr odom_sub_;
+  rclcpp::Subscription<LaneMsg>::SharedPtr lane_sub_;
+  rclcpp::Subscription<PathMsg>::SharedPtr path_sub_;
+
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
+  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr global_pose_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_stamped_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_pub_;
+
+  std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
+  std::mutex pf_mutex_;
+  std::mt19937 rng_;
+};
+
+int main(int argc, char **argv)
+{
+  rclcpp::init(argc, argv);
+  rclcpp::executors::MultiThreadedExecutor executor;
+  auto node = std::make_shared<LanePFLocalizerNoMod>();
+  executor.add_node(node);
+  executor.spin();
+  rclcpp::shutdown();
+  return 0;
+}
