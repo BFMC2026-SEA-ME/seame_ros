@@ -47,8 +47,8 @@ def generate_launch_description() -> LaunchDescription:
         description="Use path start yaw when publishing map->odom",
     )
     use_sim_time_arg = DeclareLaunchArgument(
-        "use_sim_time",
-        default_value="true",
+        "use_sim_time", # 시뮬레이션, rosbag 재생시 true
+        default_value="false",
         description="Use simulation time (true for rosbag --clock)",
     )
     use_sim_time = LaunchConfiguration("use_sim_time")
