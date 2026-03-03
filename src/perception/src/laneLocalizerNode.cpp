@@ -141,7 +141,7 @@ struct LanePFConfig
   // --- Gate parameters for map->odom update ---
   double lane_fresh_timeout_s = 0.20;     // lane callback이 끊기면 0.2s 내 업데이트 금지
   int    lane_min_points_for_update = 12; // 포인트 너무 적으면 업데이트 금지
-  double dominance_thresh = 0.55;         // 너무 낮으면 커브에서 더 흔들릴 수도 
+  double dominance_thresh = 0.05;         // 너무 낮으면 커브에서 더 흔들릴 수도 
 };
 
 LanePFConfig load_lane_pf_config(rclcpp::Node &node)
