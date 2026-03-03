@@ -46,6 +46,9 @@ using std::placeholders::_1;
 // Main 기능:
 //  - 차선 포인트와 odom을 사용한 PF 기반 map-odom 정렬 및 global pose 추정
 //  - 경로 근접 필터/게이트로 파티클 가중치 보정 및 드리프트 억제
+
+// cmh 추가 기능 --> lane detection 기반의 local path 주행 까지 고려해서,
+// lane 너무 적으면 map->odom 점프로 판단하고 업데이트 안하게 막아둠
 // -----------------------------------------------------------------------------
 
 // pf localizer 
@@ -95,7 +98,7 @@ struct LanePFConfig
   std::string tf_parent_frame = "map";
   std::string tf_child_frame = "odom";
   bool publish_map_odom_tf = true;
-  double map_odom_smoothing_gain = 0.25;
+  double map_odom_smoothing_gain = 0.18; // 전역 포즈가 천천히만 따라오게 낮춰줌
   double max_map_odom_yaw_step_deg = 8.0;
 
   // Dominant cluster pose estimation:
@@ -103,8 +106,8 @@ struct LanePFConfig
   // - This avoids averaging across separated modes.
   double pose_gate_dist_m = 0.60;
   double pose_gate_yaw_deg = 40.0;
-  double jump_dist_thresh_m = 1.20;
-  double jump_yaw_thresh_deg = 90.0;
+  double jump_dist_thresh_m = 0.8;
+  double jump_yaw_thresh_deg = 60.0;
   double max_pose_speed_mps = 2.00;
   double max_pose_yaw_rate_deg_s = 240.0;
   int relocalize_required_frames = 5;
@@ -133,6 +136,12 @@ struct LanePFConfig
   int path_downsample_stride = 3;
   int path_local_search_window = 220;
   double path_local_failover_dist_m = 1.00;
+
+  // cmh -> 추가된 파라미터
+  // --- Gate parameters for map->odom update ---
+  double lane_fresh_timeout_s = 0.20;     // lane callback이 끊기면 0.2s 내 업데이트 금지
+  int    lane_min_points_for_update = 12; // 포인트 너무 적으면 업데이트 금지
+  double dominance_thresh = 0.55;         // 너무 낮으면 커브에서 더 흔들릴 수도 
 };
 
 LanePFConfig load_lane_pf_config(rclcpp::Node &node)
@@ -254,6 +263,19 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
   if (cfg.path_downsample_stride < 1) cfg.path_downsample_stride = 1;
   if (cfg.path_local_search_window < 0) cfg.path_local_search_window = 0;
   if (cfg.path_local_failover_dist_m < 0.10) cfg.path_local_failover_dist_m = 0.10;
+
+  // cmh config 추가된 파라미터 
+
+  cfg.lane_fresh_timeout_s = node.declare_parameter<double>(
+    "lane_fresh_timeout_s", cfg.lane_fresh_timeout_s);
+  cfg.lane_min_points_for_update = node.declare_parameter<int>(
+    "lane_min_points_for_update", cfg.lane_min_points_for_update);
+  cfg.dominance_thresh = node.declare_parameter<double>(
+    "dominance_thresh", cfg.dominance_thresh);
+
+  if (cfg.lane_fresh_timeout_s < 0.05) cfg.lane_fresh_timeout_s = 0.05;
+  if (cfg.lane_min_points_for_update < 1) cfg.lane_min_points_for_update = 1;
+  cfg.dominance_thresh = std::clamp(cfg.dominance_thresh, 0.0, 1.0);
 
   return cfg;
 }
@@ -684,6 +706,7 @@ public:
         second_w = w;
       }
     }
+    // 신뢰도 게이트 
     const double dominance = (best_w > 1e-12) ?
       std::clamp((best_w - second_w) / best_w, 0.0, 1.0) : 0.0;
     const double uncertainty = 1.0 - dominance;
@@ -1015,6 +1038,13 @@ private:
   using LaneMsg = sensor_msgs::msg::PointCloud2;
   using PathMsg = nav_msgs::msg::Path;
 
+  // cmh -> 점프 방지 추가 
+  rclcpp::Time last_lane_stamp_;
+  bool last_lane_stamp_valid_{false};
+  int last_lane_point_count_{0};
+
+  int jump_consistent_count_{0}; // 연속 점프 확인(선택)
+
   bool try_init_from_path_start(const OdomMsg &odom_msg)
   {
     if (!cfg_.use_path_start_init_map_odom || !path_start_valid_ || path_start_init_done_) {
@@ -1106,6 +1136,12 @@ private:
     if (!lane_buffer_.update(*lane_msg, cfg_.max_lane_points)) {
       return;
     }
+
+    // lane 측정 메타 저장
+    last_lane_stamp_ = rclcpp::Time(lane_msg->header.stamp);
+    last_lane_stamp_valid_ = true;
+    // last_lane_point_count_ = lane_buffer_.view().total; // 전체 포인트 개수
+    last_lane_point_count_ = lane_buffer_.view().points_to_use; // 실제 사용된 포인트 개수
 
     particle_filter_.update_weights(lane_buffer_.view(), map_model_);
     if (cfg_.use_path_prior && !path_points_.empty()) {
@@ -1528,11 +1564,41 @@ private:
     global_pose_stamped_msg.pose = msg.pose.pose;
     global_pose_stamped_pub_->publish(global_pose_stamped_msg);
 
+    // 기존 dm 버전
+    // if (cfg_.publish_map_odom_tf && last_odom_valid_) {
+    //   const double odom_x = last_odom_.pose.pose.position.x;
+    //   const double odom_y = last_odom_.pose.pose.position.y;
+    //   const double odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
+
+    //   const double raw_map_odom_yaw = normalize_angle(est.yaw - odom_yaw);
+    //   const double c = std::cos(raw_map_odom_yaw);
+    //   const double s = std::sin(raw_map_odom_yaw);
+
+    //   const double raw_map_odom_x = est.x - (c * odom_x - s * odom_y);
+    //   const double raw_map_odom_y = est.y - (s * odom_x + c * odom_y);
+
+    //   if (!map_odom_valid_) {
+    //     map_odom_x_ = raw_map_odom_x;
+    //     map_odom_y_ = raw_map_odom_y;
+    //     map_odom_yaw_ = raw_map_odom_yaw;
+    //   } else {
+    //     const double yaw_err = normalize_angle(raw_map_odom_yaw - map_odom_yaw_);
+    //     const double yaw_step = std::clamp(yaw_err, -max_map_odom_yaw_step_, max_map_odom_yaw_step_);
+    //     map_odom_yaw_ = normalize_angle(map_odom_yaw_ + map_odom_smoothing_gain_ * yaw_step);
+    //     map_odom_x_ += map_odom_smoothing_gain_ * (raw_map_odom_x - map_odom_x_);
+    //     map_odom_y_ += map_odom_smoothing_gain_ * (raw_map_odom_y - map_odom_y_);
+    //   }
+    //   map_odom_valid_ = true;
+    //   publish_map_to_odom_tf(stamp);
+    // }
+
+    // cmh 추가 --> 점프 게이트 포함 버전 
     if (cfg_.publish_map_odom_tf && last_odom_valid_) {
       const double odom_x = last_odom_.pose.pose.position.x;
       const double odom_y = last_odom_.pose.pose.position.y;
       const double odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
 
+      // raw map->odom from current PF estimate
       const double raw_map_odom_yaw = normalize_angle(est.yaw - odom_yaw);
       const double c = std::cos(raw_map_odom_yaw);
       const double s = std::sin(raw_map_odom_yaw);
@@ -1540,19 +1606,116 @@ private:
       const double raw_map_odom_x = est.x - (c * odom_x - s * odom_y);
       const double raw_map_odom_y = est.y - (s * odom_x + c * odom_y);
 
-      if (!map_odom_valid_) {
-        map_odom_x_ = raw_map_odom_x;
-        map_odom_y_ = raw_map_odom_y;
-        map_odom_yaw_ = raw_map_odom_yaw;
+      // ----------------------------
+      // A) Update gate conditions
+      // ----------------------------
+
+      // (1) Lane fresh?
+      bool lane_fresh = false;
+      if (last_lane_stamp_valid_) {
+        const double age = (stamp - last_lane_stamp_).seconds();
+        lane_fresh = (age >= 0.0) && (age <= cfg_.lane_fresh_timeout_s);
+      }
+
+      // (2) Lane point count enough?
+      const bool lane_enough_points =
+        (last_lane_point_count_ >= cfg_.lane_min_points_for_update);
+
+      // (3) PF dominance (confidence)
+      double dominance = 0.5;
+      if (has_seed && best_weight > 1e-12) {
+        dominance = std::clamp((best_weight - second_weight) / best_weight, 0.0, 1.0);
+      }
+      const bool pf_confident = (dominance >= cfg_.dominance_thresh);
+
+      // (4) Jump gate vs current map->odom (if already valid)
+      bool is_jump = false;
+      if (map_odom_valid_) {
+        const double dx = raw_map_odom_x - map_odom_x_;
+        const double dy = raw_map_odom_y - map_odom_y_;
+        const double dist = std::hypot(dx, dy);
+        const double dyaw = std::abs(normalize_angle(raw_map_odom_yaw - map_odom_yaw_));
+        is_jump = (dist > cfg_.jump_dist_thresh_m) || (dyaw > jump_yaw_thresh_rad_);
+      }
+
+      // 최종 업데이트 허용 조건:
+      // - lane이 최근에 들어왔고
+      // - lane 포인트 수가 충분하고(곡선에서 너무 적으면 막음)
+      // - PF dominance가 충분하고
+      // - 점프면 연속 K프레임일 때만 허용
+      bool allow_update = lane_fresh && lane_enough_points && pf_confident;
+
+      // 점프 판단 추가조건, 일단 0.7 이상일 때만 점프 판단로직 들어가도록 -> 점프 판단로직이 너무 민감해서 일단 강화
+      const bool pf_confident_for_jump = (dominance >= std::max(cfg_.dominance_thresh, 0.70));
+
+      // 점프 확정 판단로직 
+      if (lane_fresh && lane_enough_points && pf_confident_for_jump && is_jump) {
+        jump_consistent_count_++;
+        if (jump_consistent_count_ < cfg_.relocalize_required_frames) {
+          allow_update = false; // 아직은 점프 확정 아님 → freeze
+        }
       } else {
+        jump_consistent_count_ = 0;
+      }
+
+      // cmh --> 디버그 로그: 각 조건과 점프 일관성 카운트 포함
+      
+      RCLCPP_INFO_THROTTLE(
+        this->get_logger(),
+        *this->get_clock(),
+        1000,  // ms
+        "[gate] fresh=%d age=%.3f pts=%d(min=%d) dom=%.2f(th=%.2f) jump=%d jc=%d/%d allow=%d map_odom_valid=%d",
+        lane_fresh ? 1 : 0,
+        last_lane_stamp_valid_ ? (stamp - last_lane_stamp_).seconds() : -1.0,
+        last_lane_point_count_,
+        cfg_.lane_min_points_for_update,
+        dominance,
+        cfg_.dominance_thresh,
+        is_jump ? 1 : 0,
+        jump_consistent_count_,
+        cfg_.relocalize_required_frames,
+        allow_update ? 1 : 0,
+        map_odom_valid_ ? 1 : 0
+      );
+
+      // ----------------------------
+      // Apply update (or freeze)
+      // ----------------------------
+      // lane없는 경우 map->odom 초기화는 위험함. 
+      // if (!map_odom_valid_) {
+      //   // 초기엔 한 번은 잡아야 함: 다만 lane_fresh/points/confidence 조건을 만족할 때만 잡자.
+      //   if (allow_update || (!last_lane_stamp_valid_)) {
+      //     map_odom_x_ = raw_map_odom_x;
+      //     map_odom_y_ = raw_map_odom_y;
+      //     map_odom_yaw_ = raw_map_odom_yaw;
+      //     map_odom_valid_ = true;
+      //   }
+      // }
+
+      // cmh --> 초기 map->odom은 path_start_init or lane_fresh기반으로 잡도록
+      if (!map_odom_valid_) {
+        if (allow_update) {   // lane_fresh + points + dominance 만족할 때만
+          map_odom_x_ = raw_map_odom_x;
+          map_odom_y_ = raw_map_odom_y;
+          map_odom_yaw_ = raw_map_odom_yaw;
+          map_odom_valid_ = true;
+        } else {
+          // 아직 초기화 안 함 (TF publish도 못함)
+        }
+      }
+      else if (allow_update) {
+        // 기존 smoothing
         const double yaw_err = normalize_angle(raw_map_odom_yaw - map_odom_yaw_);
         const double yaw_step = std::clamp(yaw_err, -max_map_odom_yaw_step_, max_map_odom_yaw_step_);
         map_odom_yaw_ = normalize_angle(map_odom_yaw_ + map_odom_smoothing_gain_ * yaw_step);
         map_odom_x_ += map_odom_smoothing_gain_ * (raw_map_odom_x - map_odom_x_);
         map_odom_y_ += map_odom_smoothing_gain_ * (raw_map_odom_y - map_odom_y_);
       }
-      map_odom_valid_ = true;
-      publish_map_to_odom_tf(stamp);
+
+      // TF는 항상 publish(끊기지 않게)
+      if (map_odom_valid_) {
+        publish_map_to_odom_tf(stamp);
+      }
     }
 
     if (particles_pub_->get_subscription_count() > 0) {
@@ -1615,9 +1778,10 @@ private:
   bool map_odom_valid_{false};
   bool map_lut_ready_{false};
   bool warned_map_republish_{false};
-  double map_odom_smoothing_gain_{0.25};
+  double map_odom_smoothing_gain_{0.18}; // 전역이 천천히 따라오게 낮춰줬음
   double max_map_odom_yaw_step_{8.0 * M_PI / 180.0};
-  double jump_yaw_thresh_rad_{55.0 * M_PI / 180.0};
+  // 생성자에서 cfg읽어서 넣어주고있음. 의미없음 이 기본값은 
+  double jump_yaw_thresh_rad_{0.0}; // 점프 판단용 yaw 기준 (55도 정도로, 실제로는 거리도 같이 봄)
   double max_pose_yaw_rate_rad_s_{120.0 * M_PI / 180.0};
   double ema_alpha_min_{0.12};
   double ema_alpha_max_{0.55};
