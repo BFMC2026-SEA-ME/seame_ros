@@ -299,7 +299,60 @@ public:
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
   }
+  // 기존방식 --> vector 사용--> 부하가 큼 
+  // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
+  // {
+  //   std::vector<cv::Point3f> points;
+  //   if (mask.empty()) {
+  //     return points;
+  //   }
 
+  //   const auto & lut_x = geom.lut_x();
+  //   const auto & lut_y = geom.lut_y();
+
+  //   if (static_cast<int>(lut_x.size()) != mask.rows || static_cast<int>(lut_y.size()) != mask.cols) {
+  //     return points;
+  //   }
+
+  //   std::vector<cv::Point> nonzero_pts;
+  //   cv::findNonZero(mask, nonzero_pts);
+  //   if (nonzero_pts.empty()) {
+  //     return points;
+  //   }
+
+  //   points.reserve(nonzero_pts.size() / std::max(1, adaptive_stride_));
+  //   const int stride = std::max(1, adaptive_stride_);
+  //   int seen = 0;
+
+  //   for (size_t i = 0; i < nonzero_pts.size(); ++i) {
+  //     const int col = nonzero_pts[i].x;
+  //     const int row = nonzero_pts[i].y;
+
+  //     const float base_x = lut_x[row] + static_cast<float>(cam_x_);
+  //     if (base_x < x_filter_min_ || base_x > x_filter_max_) {
+  //       continue;
+  //     }
+
+  //     ++seen;
+  //     if ((seen - 1) % stride != 0) {
+  //       continue;
+  //     }
+
+  //     const float real_y = lut_y[col];
+  //     points.emplace_back(base_x, real_y, 0.0f);
+  //   }
+
+  //   if (seen > 0) {
+  //     adaptive_stride_ = std::max(base_stride_, seen / target_points_);
+  //     if (adaptive_stride_ < 1) {
+  //       adaptive_stride_ = 1;
+  //     }
+  //   }
+
+  //   return points;
+  // }
+
+  // 개선방식 --> 직접 픽셀 순회하면서 샘플링 (findNonZero + vector 방식보다 빠름)
   std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
   {
     std::vector<cv::Point3f> points;
@@ -314,39 +367,37 @@ public:
       return points;
     }
 
-    std::vector<cv::Point> nonzero_pts;
-    cv::findNonZero(mask, nonzero_pts);
-    if (nonzero_pts.empty()) {
-      return points;
-    }
-
-    points.reserve(nonzero_pts.size() / std::max(1, adaptive_stride_));
     const int stride = std::max(1, adaptive_stride_);
     int seen = 0;
 
-    for (size_t i = 0; i < nonzero_pts.size(); ++i) {
-      const int col = nonzero_pts[i].x;
-      const int row = nonzero_pts[i].y;
+    // 대략적인 reserve
+    points.reserve((mask.rows * mask.cols) / std::max(8, stride * 8));
+
+    for (int row = 0; row < mask.rows; ++row) {
+      const uint8_t * row_ptr = mask.ptr<uint8_t>(row);
 
       const float base_x = lut_x[row] + static_cast<float>(cam_x_);
       if (base_x < x_filter_min_ || base_x > x_filter_max_) {
         continue;
       }
 
-      ++seen;
-      if ((seen - 1) % stride != 0) {
-        continue;
-      }
+      for (int col = 0; col < mask.cols; ++col) {
+        if (row_ptr[col] == 0) {
+          continue;
+        }
 
-      const float real_y = lut_y[col];
-      points.emplace_back(base_x, real_y, 0.0f);
+        ++seen;
+        if ((seen - 1) % stride != 0) {
+          continue;
+        }
+
+        points.emplace_back(base_x, lut_y[col], 0.0f);
+      }
     }
 
     if (seen > 0) {
       adaptive_stride_ = std::max(base_stride_, seen / target_points_);
-      if (adaptive_stride_ < 1) {
-        adaptive_stride_ = 1;
-      }
+      adaptive_stride_ = std::max(1, adaptive_stride_);
     }
 
     return points;
