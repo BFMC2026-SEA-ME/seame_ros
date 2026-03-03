@@ -580,7 +580,7 @@ private:
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
 
-    if (params_.img_debug && !mask.empty()) {
+    if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
       cv::Mat masked_bev;
       cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
       auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
