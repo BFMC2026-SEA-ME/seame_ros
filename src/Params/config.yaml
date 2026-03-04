@@ -143,7 +143,7 @@ lane_max_x: 0.8 # 너무 크면 멀리 있는 점이 잡음이 될 수 있음
 lane_max_abs_y: 0.4
 lane_decay: 0.9
 lane_y_bias: -0.03 # +y bias (m) to pull vehicle left in base_link
-g_steergain: 0.95 # global path 따라가는  조향 이득 (너무 크면 노이즈에 민감해질 수 있음)
+g_steergain: 0.85 # global path 따라가는  조향 이득 (너무 크면 노이즈에 민감해질 수 있음)
 
 
 
