@@ -363,6 +363,9 @@ public:
     }
 
     planning_mode_ = parse_planning_mode(planning_mode_str_);
+    const bool initial_load_ok = (planning_mode_ == PlanningMode::ClickNode)
+      ? load_graphml_safe(graphml_path_)
+      : load_default_path_safe(default_path_file_);
 
     RCLCPP_INFO(get_logger(), "global_planning node started.");
     RCLCPP_INFO(get_logger(), "planning_mode=%s",
@@ -374,6 +377,9 @@ public:
       RCLCPP_INFO(get_logger(), "default_path_file=%s frame=%s",
                   default_path_file_.c_str(),
                   default_path_frame_.empty() ? FRAME_ID.c_str() : default_path_frame_.c_str());
+    }
+    if (!initial_load_ok) {
+      RCLCPP_WARN(get_logger(), "Initial path load failed. Retry timer will keep trying.");
     }
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
