@@ -75,6 +75,7 @@ struct IpmLaneParams
   bool centerline_require_both = false;
   bool centerline_track = true;
   double centerline_track_y_window = 0.12;
+  bool centerline_use_lower_half = true;
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -370,6 +371,8 @@ public:
     centerline_require_both_ = cfg.centerline_require_both;
     centerline_track_ = cfg.centerline_track;
     centerline_track_y_window_ = cfg.centerline_track_y_window;
+    centerline_use_lower_half_ = cfg.centerline_use_lower_half;
+    centerline_min_x_ = 0.5 * (cfg.x_min + cfg.x_max);
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
   // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
@@ -484,6 +487,9 @@ public:
     std::vector<cv::Point3f> candidates;
     candidates.reserve(points.size());
     for (const auto & p : points) {
+      if (centerline_use_lower_half_ && p.x < centerline_min_x_) {
+        continue;
+      }
       const double ay = std::abs(p.y);
       if (ay >= lane_edge_min_ && ay <= lane_edge_max_) {
         candidates.push_back(p);
@@ -592,7 +598,9 @@ private:
   double x_bin_size_ = 0.05;
   bool centerline_require_both_ = false;
   bool centerline_track_ = true;
-  double centerline_track_y_window_ = 0.05; // x가 가까운 쪽부터 연속적으로 추적할 때 허용되는 y 차이 최대값 (m)
+  double centerline_track_y_window_ = 0.08; // x가 가까운 쪽부터 연속적으로 추적할 때 허용되는 y 차이 최대값 (m)
+  bool centerline_use_lower_half_ = true;
+  double centerline_min_x_ = 0.0;
 };
 
 class IpmLaneDetectionNode : public rclcpp::Node
@@ -682,6 +690,7 @@ private:
     this->declare_parameter("centerline_require_both", params_.centerline_require_both);
     this->declare_parameter("centerline_track", params_.centerline_track);
     this->declare_parameter("centerline_track_y_window", params_.centerline_track_y_window);
+    this->declare_parameter("centerline_use_lower_half", params_.centerline_use_lower_half);
 
     load_params();
   }
@@ -722,6 +731,7 @@ private:
     params_.centerline_require_both = this->get_parameter("centerline_require_both").as_bool();
     params_.centerline_track = this->get_parameter("centerline_track").as_bool();
     params_.centerline_track_y_window = this->get_parameter("centerline_track_y_window").as_double();
+    params_.centerline_use_lower_half = this->get_parameter("centerline_use_lower_half").as_bool();
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -761,6 +771,7 @@ private:
       else if (name == "centerline_require_both") next_cfg.centerline_require_both = p.as_bool();
       else if (name == "centerline_track") next_cfg.centerline_track = p.as_bool();
       else if (name == "centerline_track_y_window") next_cfg.centerline_track_y_window = p.as_double();
+      else if (name == "centerline_use_lower_half") next_cfg.centerline_use_lower_half = p.as_bool();
     }
 
     std::string reason;

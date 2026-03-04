@@ -30,5 +30,6 @@
     centerline_require_both: false
     centerline_track: true
     centerline_track_y_window: 0.12
+    centerline_use_lower_half: true
 
     
