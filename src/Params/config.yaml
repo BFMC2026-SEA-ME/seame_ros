@@ -110,8 +110,8 @@ centerline_offset: 0.008  #(m)
 ################################################ control params ##############################################################
 # pure pursuit param
 lookahead_distance: 0.40 # 기본 35 lookahead (m)
-min_lookahead: 0.20 # 최소 lookahead
-max_lookahead: 0.50 # 최대 lookahead
+min_lookahead: 0.40 # 최소 lookahead
+max_lookahead: 0.70 # 최대 lookahead
 car_L: 0.26 # 차량 축간 거리 (m)
 
 # speed: cmd_vel.linear.x = 0 ~ 50 근처 사용
@@ -129,7 +129,7 @@ control_point_x_offset: 0.0
 
 # 목표점(경로 마지막 점) 근처 정지 옵션
 stop_at_goal: true
-goal_stop_dist: 0.30 # [m]
+goal_stop_dist: 0.10 # [m]
 
 
 # speed Pid params
