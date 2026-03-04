@@ -487,7 +487,8 @@ public:
     std::vector<cv::Point3f> candidates;
     candidates.reserve(points.size());
     for (const auto & p : points) {
-      if (centerline_use_lower_half_ && p.x < centerline_min_x_) {
+      // 차량과 가까운 구간만 사용 (x가 작을수록 가까움)
+      if (centerline_use_lower_half_ && p.x > centerline_min_x_) {
         continue;
       }
       const double ay = std::abs(p.y);
