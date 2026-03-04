@@ -24,6 +24,9 @@
     morph_kernel_size: 1 # 3이 디폴트인데, 차선 상태가 1로도 괜찮으면 이거 유지 
     centerline_filter: true
     lane_center_margin: 0.05
+    lane_edge_min: 0.13
+    lane_edge_max: 0.20
     x_bin_size: 0.05
+    centerline_require_both: false
 
     

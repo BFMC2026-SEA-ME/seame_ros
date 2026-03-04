@@ -69,7 +69,10 @@ struct IpmLaneParams
   // 차선 중심 기반 노이즈 제거
   bool centerline_filter = true;
   double lane_center_margin = 0.05;
+  double lane_edge_min = 0.13;
+  double lane_edge_max = 0.20;
   double x_bin_size = 0.05;
+  bool centerline_require_both = false;
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -104,6 +107,14 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.lane_center_margin < 0.0) {
     reason = "lane_center_margin must be >= 0";
+    return false;
+  }
+  if (cfg.lane_edge_min < 0.0 || cfg.lane_edge_max < 0.0) {
+    reason = "lane_edge_min/max must be >= 0";
+    return false;
+  }
+  if (cfg.lane_edge_max > 0.0 && cfg.lane_edge_max < cfg.lane_edge_min) {
+    reason = "lane_edge_max must be >= lane_edge_min";
     return false;
   }
   if (cfg.x_bin_size < 0.0) {
@@ -335,8 +346,22 @@ public:
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
     centerline_filter_ = cfg.centerline_filter;
-    lane_center_limit_ = cfg.lane_width * 0.5 + cfg.lane_center_margin;
+    lane_half_width_ = cfg.lane_width * 0.5;
+    double edge_min = cfg.lane_edge_min;
+    double edge_max = cfg.lane_edge_max;
+    if (edge_max <= 0.0) {
+      edge_max = lane_half_width_ + cfg.lane_center_margin;
+    }
+    if (edge_min <= 0.0) {
+      edge_min = std::max(0.0, lane_half_width_ - cfg.lane_center_margin);
+    }
+    if (edge_max < edge_min) {
+      std::swap(edge_min, edge_max);
+    }
+    lane_edge_min_ = edge_min;
+    lane_edge_max_ = edge_max;
     x_bin_size_ = cfg.x_bin_size;
+    centerline_require_both_ = cfg.centerline_require_both;
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
   // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
@@ -439,14 +464,20 @@ public:
       adaptive_stride_ = std::max(1, adaptive_stride_);
     }
 
+    return points;
+  }
+
+  std::vector<cv::Point3f> centerline_points(const std::vector<cv::Point3f> & points) const
+  {
     if (!centerline_filter_) {
-      return points;
+      return {};
     }
 
     std::vector<cv::Point3f> candidates;
     candidates.reserve(points.size());
     for (const auto & p : points) {
-      if (std::abs(p.y) <= lane_center_limit_) {
+      const double ay = std::abs(p.y);
+      if (ay >= lane_edge_min_ && ay <= lane_edge_max_) {
         candidates.push_back(p);
       }
     }
@@ -455,20 +486,48 @@ public:
       return candidates;
     }
 
-    std::unordered_map<int, cv::Point3f> best;
+    struct BinBest {
+      bool has_left = false;
+      bool has_right = false;
+      cv::Point3f left;
+      cv::Point3f right;
+    };
+
+    std::unordered_map<int, BinBest> best;
     best.reserve(candidates.size() / 4 + 4);
     for (const auto & p : candidates) {
       const int bin = static_cast<int>(std::floor(p.x / x_bin_size_));
-      auto it = best.find(bin);
-      if (it == best.end() || std::abs(p.y) < std::abs(it->second.y)) {
-        best[bin] = p;
+      auto & b = best[bin];
+      if (p.y >= 0.0f) {
+        if (!b.has_left || std::abs(p.y) < std::abs(b.left.y)) {
+          b.left = p;
+          b.has_left = true;
+        }
+      } else {
+        if (!b.has_right || std::abs(p.y) < std::abs(b.right.y)) {
+          b.right = p;
+          b.has_right = true;
+        }
       }
     }
 
     std::vector<cv::Point3f> out;
     out.reserve(best.size());
     for (const auto & kv : best) {
-      out.push_back(kv.second);
+      const auto & b = kv.second;
+      if (b.has_left && b.has_right) {
+        out.emplace_back(
+          0.5f * (b.left.x + b.right.x),
+          0.5f * (b.left.y + b.right.y),
+          0.0f
+        );
+      } else if (!centerline_require_both_) {
+        if (b.has_left) {
+          out.emplace_back(b.left.x, b.left.y - static_cast<float>(lane_half_width_), 0.0f);
+        } else if (b.has_right) {
+          out.emplace_back(b.right.x, b.right.y + static_cast<float>(lane_half_width_), 0.0f);
+        }
+      }
     }
     std::sort(out.begin(), out.end(),
               [](const cv::Point3f & a, const cv::Point3f & b) { return a.x < b.x; });
@@ -483,8 +542,11 @@ private:
   double x_filter_max_ = 1.0;
   double cam_x_ = -0.032;
   bool centerline_filter_ = true;
-  double lane_center_limit_ = 0.22;
+  double lane_half_width_ = 0.175;
+  double lane_edge_min_ = 0.13;
+  double lane_edge_max_ = 0.20;
   double x_bin_size_ = 0.05;
+  bool centerline_require_both_ = false;
 };
 
 class IpmLaneDetectionNode : public rclcpp::Node
@@ -568,7 +630,10 @@ private:
     this->declare_parameter("img_debug", params_.img_debug);
     this->declare_parameter("centerline_filter", params_.centerline_filter);
     this->declare_parameter("lane_center_margin", params_.lane_center_margin);
+    this->declare_parameter("lane_edge_min", params_.lane_edge_min);
+    this->declare_parameter("lane_edge_max", params_.lane_edge_max);
     this->declare_parameter("x_bin_size", params_.x_bin_size);
+    this->declare_parameter("centerline_require_both", params_.centerline_require_both);
 
     load_params();
   }
@@ -603,7 +668,10 @@ private:
     params_.img_debug = this->get_parameter("img_debug").as_bool();
     params_.centerline_filter = this->get_parameter("centerline_filter").as_bool();
     params_.lane_center_margin = this->get_parameter("lane_center_margin").as_double();
+    params_.lane_edge_min = this->get_parameter("lane_edge_min").as_double();
+    params_.lane_edge_max = this->get_parameter("lane_edge_max").as_double();
     params_.x_bin_size = this->get_parameter("x_bin_size").as_double();
+    params_.centerline_require_both = this->get_parameter("centerline_require_both").as_bool();
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -637,7 +705,10 @@ private:
       else if (name == "img_debug") next_cfg.img_debug = p.as_bool();
       else if (name == "centerline_filter") next_cfg.centerline_filter = p.as_bool();
       else if (name == "lane_center_margin") next_cfg.lane_center_margin = p.as_double();
+      else if (name == "lane_edge_min") next_cfg.lane_edge_min = p.as_double();
+      else if (name == "lane_edge_max") next_cfg.lane_edge_max = p.as_double();
       else if (name == "x_bin_size") next_cfg.x_bin_size = p.as_double();
+      else if (name == "centerline_require_both") next_cfg.centerline_require_both = p.as_bool();
     }
 
     std::string reason;
@@ -714,11 +785,15 @@ private:
 
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
+  std::vector<cv::Point3f> debug_points;
+  if (params_.img_debug) {
+    debug_points = sampler_.centerline_points(points);
+  }
 
   if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
     cv::Mat masked_bev;
     cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
-    for (const auto & p : points) {
+    for (const auto & p : debug_points) {
       int row = 0;
       int col = 0;
       if (geometry_.base_to_bev(p.x, p.y, row, col)) {
