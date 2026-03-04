@@ -4,6 +4,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 #include <rclcpp/rclcpp.hpp>
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
@@ -64,6 +65,11 @@ struct IpmLaneParams
   int target_points = 200;
   int morph_kernel_size = 3;
   bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
+
+  // 차선 중심 기반 노이즈 제거
+  bool centerline_filter = true;
+  double lane_center_margin = 0.05;
+  double x_bin_size = 0.05;
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -90,6 +96,18 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.morph_kernel_size < 1) {
     reason = "morph_kernel_size must be >= 1";
+    return false;
+  }
+  if (cfg.lane_width <= 0.0) {
+    reason = "lane_width must be > 0";
+    return false;
+  }
+  if (cfg.lane_center_margin < 0.0) {
+    reason = "lane_center_margin must be >= 0";
+    return false;
+  }
+  if (cfg.x_bin_size < 0.0) {
+    reason = "x_bin_size must be >= 0";
     return false;
   }
   if (cfg.bgr_white_min < 0 || cfg.bgr_white_min > 255) {
@@ -298,6 +316,9 @@ public:
     x_filter_min_ = cfg.x_filter_min;
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
+    centerline_filter_ = cfg.centerline_filter;
+    lane_center_limit_ = cfg.lane_width * 0.5 + cfg.lane_center_margin;
+    x_bin_size_ = cfg.x_bin_size;
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
   // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
@@ -400,7 +421,40 @@ public:
       adaptive_stride_ = std::max(1, adaptive_stride_);
     }
 
-    return points;
+    if (!centerline_filter_) {
+      return points;
+    }
+
+    std::vector<cv::Point3f> candidates;
+    candidates.reserve(points.size());
+    for (const auto & p : points) {
+      if (std::abs(p.y) <= lane_center_limit_) {
+        candidates.push_back(p);
+      }
+    }
+
+    if (candidates.empty() || x_bin_size_ <= 1e-6) {
+      return candidates;
+    }
+
+    std::unordered_map<int, cv::Point3f> best;
+    best.reserve(candidates.size() / 4 + 4);
+    for (const auto & p : candidates) {
+      const int bin = static_cast<int>(std::floor(p.x / x_bin_size_));
+      auto it = best.find(bin);
+      if (it == best.end() || std::abs(p.y) < std::abs(it->second.y)) {
+        best[bin] = p;
+      }
+    }
+
+    std::vector<cv::Point3f> out;
+    out.reserve(best.size());
+    for (const auto & kv : best) {
+      out.push_back(kv.second);
+    }
+    std::sort(out.begin(), out.end(),
+              [](const cv::Point3f & a, const cv::Point3f & b) { return a.x < b.x; });
+    return out;
   }
 
 private:
@@ -410,6 +464,9 @@ private:
   double x_filter_min_ = 0.15;
   double x_filter_max_ = 1.0;
   double cam_x_ = -0.032;
+  bool centerline_filter_ = true;
+  double lane_center_limit_ = 0.22;
+  double x_bin_size_ = 0.05;
 };
 
 class IpmLaneDetectionNode : public rclcpp::Node
@@ -491,6 +548,9 @@ private:
     this->declare_parameter("target_points", params_.target_points);
     this->declare_parameter("morph_kernel_size", params_.morph_kernel_size);
     this->declare_parameter("img_debug", params_.img_debug);
+    this->declare_parameter("centerline_filter", params_.centerline_filter);
+    this->declare_parameter("lane_center_margin", params_.lane_center_margin);
+    this->declare_parameter("x_bin_size", params_.x_bin_size);
 
     load_params();
   }
@@ -523,6 +583,9 @@ private:
     params_.target_points = this->get_parameter("target_points").as_int();
     params_.morph_kernel_size = this->get_parameter("morph_kernel_size").as_int();
     params_.img_debug = this->get_parameter("img_debug").as_bool();
+    params_.centerline_filter = this->get_parameter("centerline_filter").as_bool();
+    params_.lane_center_margin = this->get_parameter("lane_center_margin").as_double();
+    params_.x_bin_size = this->get_parameter("x_bin_size").as_double();
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -554,6 +617,9 @@ private:
       else if (name == "target_points") next_cfg.target_points = p.as_int();
       else if (name == "morph_kernel_size") next_cfg.morph_kernel_size = p.as_int();
       else if (name == "img_debug") next_cfg.img_debug = p.as_bool();
+      else if (name == "centerline_filter") next_cfg.centerline_filter = p.as_bool();
+      else if (name == "lane_center_margin") next_cfg.lane_center_margin = p.as_double();
+      else if (name == "x_bin_size") next_cfg.x_bin_size = p.as_double();
     }
 
     std::string reason;
