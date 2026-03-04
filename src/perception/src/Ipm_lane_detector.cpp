@@ -552,23 +552,29 @@ public:
       return centers;
     }
 
+    // image 하단(가까운 x)부터 연속적으로 추적
     std::vector<cv::Point3f> tracked;
     tracked.reserve(centers.size());
-    bool has_prev = false;
-    double prev_y = 0.0;
     const double win = centerline_track_y_window_;
-    for (const auto & c : centers) {
-      if (!has_prev) {
-        tracked.push_back(c);
-        prev_y = c.y;
-        has_prev = true;
-        continue;
-      }
+    const int n = static_cast<int>(centers.size());
+    if (n == 0) {
+      return tracked;
+    }
+
+    // 가장 가까운 포인트부터 시작 (x가 큰 쪽)
+    int idx = n - 1;
+    tracked.push_back(centers[static_cast<std::size_t>(idx)]);
+    double prev_y = centers[static_cast<std::size_t>(idx)].y;
+
+    for (idx = n - 2; idx >= 0; --idx) {
+      const auto & c = centers[static_cast<std::size_t>(idx)];
       if (std::abs(static_cast<double>(c.y) - prev_y) <= win) {
         tracked.push_back(c);
         prev_y = c.y;
       }
     }
+
+    std::reverse(tracked.begin(), tracked.end());
     return tracked;
   }
 
