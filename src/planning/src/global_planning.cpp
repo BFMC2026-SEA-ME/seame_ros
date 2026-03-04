@@ -1070,7 +1070,7 @@ private:
   std::string smoothing_method_{"cubic"};
   double spline_sample_ds_{0.03};
   double spline_alpha_{0.5};
-  double max_turn_deg_{170.0};
+  double max_turn_deg_{120.0};
   bool forbid_backtrack_{true};
   double turn_penalty_{0.0};
   std::string start_node_id_{DEFAULT_START_NODE_ID};
