@@ -37,8 +37,6 @@ using std::placeholders::_1;
 //  - global_path_topic (nav_msgs::msg::Path)           [param: global_path_topic]
 //
 // Publications:
-//  - pf_pose_topic (geometry_msgs::msg::PoseWithCovarianceStamped)
-//  - global_pose_topic (nav_msgs::msg::Odometry)
 //  - global_pose_stamped_topic (geometry_msgs::msg::PoseStamped)
 //  - /lane_pf_particles (geometry_msgs::msg::PoseArray)
 //  - map->odom TF (optional, publish_map_odom_tf=true)
@@ -75,8 +73,6 @@ struct LanePFConfig
   int num_particles = 500;
   std::string odom_topic = "/odometry/filtered";
   std::string lane_center_topic = "/lane_points_base";
-  std::string pf_pose_topic = "/lane_pf_pose";
-  std::string global_pose_topic = "/global_pose_odom";
   std::string global_pose_stamped_topic = "/global_pose";
 
   double motion_xy_noise = 0.004;
@@ -152,8 +148,6 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
   cfg.num_particles = node.declare_parameter<int>("num_particles", cfg.num_particles);
   cfg.odom_topic = node.declare_parameter<std::string>("odom_topic", cfg.odom_topic);
   cfg.lane_center_topic = node.declare_parameter<std::string>("lane_center_topic", cfg.lane_center_topic);
-  cfg.pf_pose_topic = node.declare_parameter<std::string>("pf_pose_topic", cfg.pf_pose_topic);
-  cfg.global_pose_topic = node.declare_parameter<std::string>("global_pose_topic", cfg.global_pose_topic);
   cfg.global_pose_stamped_topic = node.declare_parameter<std::string>(
     "global_pose_stamped_topic", cfg.global_pose_stamped_topic);
 
@@ -1057,10 +1051,6 @@ public:
       rclcpp::QoS(10),
       std::bind(&LanePFLocalizerNoMod::path_callback, this, _1));
 
-    pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
-      cfg_.pf_pose_topic, 10);
-    global_pose_pub_ = this->create_publisher<nav_msgs::msg::Odometry>(
-      cfg_.global_pose_topic, 10);
     global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
       cfg_.global_pose_stamped_topic, 10);
     particles_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
@@ -1581,20 +1571,6 @@ private:
     msg.pose.covariance[7] = 0.05;
     msg.pose.covariance[35] = 0.01;
 
-    pose_pub_->publish(msg);
-
-    nav_msgs::msg::Odometry global_pose_msg;
-    global_pose_msg.header = msg.header;
-    global_pose_msg.pose = msg.pose;
-    if (last_odom_valid_) {
-      global_pose_msg.child_frame_id =
-        last_odom_.child_frame_id.empty() ? "base_link" : last_odom_.child_frame_id;
-      global_pose_msg.twist = last_odom_.twist;
-    } else {
-      global_pose_msg.child_frame_id = "base_link";
-    }
-    global_pose_pub_->publish(global_pose_msg);
-
     geometry_msgs::msg::PoseStamped global_pose_stamped_msg;
     global_pose_stamped_msg.header = msg.header;
     global_pose_stamped_msg.pose = msg.pose.pose;
@@ -1840,8 +1816,6 @@ private:
   rclcpp::Subscription<LaneMsg>::SharedPtr lane_sub_;
   rclcpp::Subscription<PathMsg>::SharedPtr path_sub_;
 
-  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
-  rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr global_pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_stamped_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_pub_;
 
