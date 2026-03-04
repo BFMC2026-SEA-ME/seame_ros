@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+
+// ld는 control point 기준으로 계산해야함
 
 namespace control
 {
@@ -59,6 +62,10 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   if (!msg || msg->poses.empty()) return;
   latest_path_ = *msg;
   goal_reached_ = false;
+
+  // 경로 갱신시 초기화. path 갱신할때 튐 방지 
+  last_nearest_idx_ = 0 ; // path가 업데이트되면 최근접 인덱스 초기화 (점프 방지)
+  prev_Ld = lookahead_distance_; // 경로 갱신시 Ld도 초기화 (점프 방지)
 }
 
 void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -73,6 +80,101 @@ double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q
   const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
   const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
   return std::atan2(siny_cosp, cosy_cosp);
+}
+
+// 최근접 인덱스 주변에서만 탐색하도록 -> 점프를 통한 목표점 오탐색 방지
+// 누적거리가 ld를 넘는 다음 점을 사용. 
+int GlobalControlNode::find_nearest_index_windowed(
+  const nav_msgs::msg::Path & path_map,
+  double map_x, double map_y,
+  int last_idx,
+  int back_window,
+  int forward_window) const
+{
+  const int N = static_cast<int>(path_map.poses.size());
+  if (N <= 0) return 0;
+
+  const int begin = std::max(0, last_idx - back_window);
+  const int end   = std::min(N - 1, last_idx + forward_window);
+
+  int best_i = begin;
+  double best_d2 = std::numeric_limits<double>::infinity();
+
+  for (int i = begin; i <= end; ++i) {
+    const auto & p = path_map.poses[static_cast<std::size_t>(i)].pose.position;
+    const double dx = p.x - map_x;
+    const double dy = p.y - map_y;
+    const double d2 = dx*dx + dy*dy;
+    if (d2 < best_d2) {
+      best_d2 = d2;
+      best_i = i;
+    }
+  }
+  return best_i;
+}
+
+// pure pursuit 목표점 계산, nearest idx 앞으로 누적거리로 ld 찾기 
+bool GlobalControlNode::compute_lookahead_target_base_windowed(
+  const nav_msgs::msg::Path & path_map,
+  double map_x, double map_y, double map_yaw,
+  double lookahead_dist,
+  Point2D & target_base,
+  geometry_msgs::msg::Point & target_map_out,
+  double & actual_ld)
+{
+  const int N = static_cast<int>(path_map.poses.size()); // path 점 개수 
+  if (N < 2) return false; // 점이 너무 적으면 실패
+
+  // ld 거리 클램프. 
+  const double Ld = std::clamp(lookahead_dist, min_lookahead_, max_lookahead_);
+
+  // 1) nearest index update (windowed, forward-only-ish)
+  // 뒤로는 조금만, 앞으로는 넉넉히 (튜닝 포인트)
+  constexpr int kBack = 15;
+  constexpr int kFwd  = 100; // 경로가 촘촘하면 줄여도 됨 
+
+  // 주변 탐색 후 가까운 점 인덱스 찾기 (앞방향 누적거리 바탕으로 탐색 범위 조절)
+  last_nearest_idx_ = find_nearest_index_windowed(path_map, map_x, map_y, last_nearest_idx_, kBack, kFwd);
+
+  // 누적거리로 lookahead index 찾기 (nearest부터 앞으로만)
+  double acc = 0.0;
+  int target_idx = -1;
+
+  for (int i = last_nearest_idx_; i < N - 1; ++i) {
+    const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
+    const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
+    acc += std::hypot(b.x - a.x, b.y - a.y);
+    if (acc >= Ld) {
+      target_idx = i + 1;
+      break;
+    }
+  }
+
+  if (target_idx < 0) {
+    target_idx = N - 1; // 끝까지 못 채우면 마지막 점
+  }
+
+  // 3) target point를 base frame으로 변환 (lateral/forward)
+  const auto & tp = path_map.poses[static_cast<std::size_t>(target_idx)].pose.position;
+  target_map_out = tp;
+
+  const double cy = std::cos(map_yaw);
+  const double sy = std::sin(map_yaw);
+  const double dx = tp.x - map_x;
+  const double dy = tp.y - map_y;
+
+  const double xb =  cy * dx + sy * dy;   // forward
+  const double yb = -sy * dx + cy * dy;   // left
+
+  // Point2D: x=lateral, y=forward 규약 유지
+  target_base = Point2D{ yb, xb };
+
+  actual_ld = std::hypot(target_base.x, target_base.y);
+
+  // path 뒤의 점을 ld로 잡는거 방지 
+  if (target_base.y < 0.05) return false;  // forward가 뒤면 실패 처리
+
+  return (actual_ld > 1e-3);
 }
 
 bool GlobalControlNode::compute_lookahead_target_base(
@@ -211,6 +313,14 @@ void GlobalControlNode::on_timer()
 {
   if (!latest_path_.has_value() || !latest_pose_.has_value()) return;
 
+  const auto now = this->now();
+  double dt = 1.0 / std::max(1.0, control_rate_hz_);
+  if (last_ctrl_stamp_.nanoseconds() > 0) {
+    const double mdt = (now - last_ctrl_stamp_).seconds();
+    if (mdt > 1e-4 && std::isfinite(mdt)) dt = std::clamp(mdt, 1.0/200.0, 0.1);
+  }
+  last_ctrl_stamp_ = now;
+
   const auto & path = latest_path_.value();
   const auto & pose = latest_pose_.value();
 
@@ -235,7 +345,7 @@ void GlobalControlNode::on_timer()
     if (goal_reached_)
     {
       ackermann_msgs::msg::AckermannDriveStamped cmd;
-      cmd.header.stamp = this->now();
+      cmd.header.stamp = now;
       cmd.drive.speed = 0.0;
       cmd.drive.steering_angle = 0.0;
       cmd_pub_->publish(cmd);
@@ -259,12 +369,47 @@ void GlobalControlNode::on_timer()
   geometry_msgs::msg::Point target_map{};
   double actual_ld = 0.0;
 
-  if (!compute_lookahead_target_base(
-        path, ctrl_x, ctrl_y, yaw,
-        lookahead_distance_,
-        target_base, target_map, actual_ld))
+  // 1-pass (기본 Ld)
+  double Ld_cmd = lookahead_distance_;
+  if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+                                            target_base, target_map, actual_ld))
   {
-    return;
+    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+                                      target_base, target_map, actual_ld))
+    {
+      return;
+    }
+  }
+  Point2D target_base_1 = target_base;
+  geometry_msgs::msg::Point target_map_1 = target_map;
+  double actual_ld_1 = actual_ld;
+
+  // curvature estimate
+  const double L1 = std::max(1e-3, actual_ld);
+  const double curv_est = (2.0 * target_base.x) / (L1 * L1);
+
+  // adaptive Ld
+  const double k_ld = 1.2;
+  const double Ld_adapt = std::clamp(
+    max_lookahead_ / (1.0 + k_ld * std::abs(curv_est)),
+    min_lookahead_, max_lookahead_);
+
+  Ld_cmd = 0.7 * prev_Ld + 0.3 * Ld_adapt;
+  prev_Ld = Ld_cmd;
+
+  // 2-pass
+  if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+                                              target_base, target_map, actual_ld))
+  {
+    // windowed 실패 → global search로라도 한번 더 시도
+    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+                                      target_base, target_map, actual_ld))
+    {
+      // 그래도 실패하면 1-pass 유지
+      target_base = target_base_1;
+      target_map  = target_map_1;
+      actual_ld   = actual_ld_1;
+    }
   }
 
   // marker in map frame
@@ -276,32 +421,42 @@ void GlobalControlNode::on_timer()
     publish_robot_pose_marker_map(x, y, yaw, frame_id);
   }
 
-  // Pure Pursuit curvature: 2*lateral / L^2
-  // here target_base.x = lateral, target_base.y = forward, L = sqrt(x^2+y^2)
+
   const double L = std::max(1e-3, actual_ld);
+  // 곡률 계산 
   const double curvature = (2.0 * target_base.x) / (L * L);
 
+  // 조향각 계산 (Ackermann 모델, pure pursuit)
   double raw_steer = std::atan(car_L * curvature);
   double steer_cmd = raw_steer * g_steergain * steer_sign_;
 
   steer_cmd = std::clamp(steer_cmd, -max_angular_z_, max_angular_z_);
 
+  // rate limit
+  const double max_rate = 1.2; // rad/s (튜닝 포인트)
+  const double max_step = max_rate * dt;
+  steer_cmd = std::clamp(steer_cmd, prev_steer_cmd_ - max_step, prev_steer_cmd_ + max_step);
+
+  // (선택) sign flip guard: 반대방향 급변 더 강하게 제한
+  if ((prev_steer_cmd_ > 0.05 && steer_cmd < -0.05) || (prev_steer_cmd_ < -0.05 && steer_cmd > 0.05)) {
+    const double flip_rate = 0.6; // 더 보수적으로
+    const double flip_step = flip_rate * dt;
+    steer_cmd = std::clamp(steer_cmd, prev_steer_cmd_ - flip_step, prev_steer_cmd_ + flip_step);
+  }
+
+  prev_steer_cmd_ = steer_cmd;
+
   // 속도는 일단 고정(원하면 curvature 기반 감속 추가 가능)
   double v = std::clamp(base_speed_, min_speed_, max_speed_);
 
   ackermann_msgs::msg::AckermannDriveStamped cmd;
-  cmd.header.stamp = this->now();
+  cmd.header.stamp = now;
   cmd.drive.speed = v;
   cmd.drive.steering_angle = steer_cmd;
   cmd_pub_->publish(cmd);
 
   steer_debug_ = get_parameter("steer_debug").as_bool();
-  if (steer_debug_)
-  {
-    RCLCPP_INFO(get_logger(),
-      "PP(map): pose=(%.3f,%.3f, yaw=%.3f) target_base(l=%.3f,f=%.3f) L=%.3f steer=%.3f v=%.2f",
-      x, y, yaw, target_base.x, target_base.y, L, steer_cmd, v);
-  }
+
 }
 
 void GlobalControlNode::LoadParam()

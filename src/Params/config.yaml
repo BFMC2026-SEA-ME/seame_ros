@@ -120,7 +120,8 @@ min_speed: 10.0 # 너무 느리면 제어 불안정하니 10 이상 사용하기
 max_speed: 50.0 # 하드웨어 속도 상한값
 
 # 조향 최대각 (rad). 25deg = 0.436332 rad
-max_angular_z: 0.436332  # steer max val
+max_angular_z: 0.436332  # steer max val # 예전 cmd vel
+max_steering_angle: 0.436332 # ackermann steering max angle (rad)
 
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐

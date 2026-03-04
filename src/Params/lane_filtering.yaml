@@ -21,6 +21,6 @@
     bgr_white_min: 200
     downsample_stride: 4
     target_points: 160
-    morph_kernel_size: 1
+    morph_kernel_size: 1 # 3이 디폴트인데, 차선 상태가 1로도 괜찮으면 이거 유지 
 
     
