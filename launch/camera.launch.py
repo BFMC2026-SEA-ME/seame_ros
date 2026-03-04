@@ -46,6 +46,7 @@ def generate_launch_description():
                 'accel_info_qos': 'SENSOR_DATA',
 
                 'rgb_camera.color_profile': '640x480x30',
+                'rgb_camera.color_format': 'BGR8',   # 추가
 
                 'infra_fps': 30,
                 'infra_width': 848,

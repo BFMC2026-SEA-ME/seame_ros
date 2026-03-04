@@ -63,6 +63,7 @@ struct IpmLaneParams
   int downsample_stride = 4;
   int target_points = 200;
   int morph_kernel_size = 3;
+  bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -298,7 +299,60 @@ public:
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
   }
+  // 기존방식 --> vector 사용--> 부하가 큼 
+  // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
+  // {
+  //   std::vector<cv::Point3f> points;
+  //   if (mask.empty()) {
+  //     return points;
+  //   }
 
+  //   const auto & lut_x = geom.lut_x();
+  //   const auto & lut_y = geom.lut_y();
+
+  //   if (static_cast<int>(lut_x.size()) != mask.rows || static_cast<int>(lut_y.size()) != mask.cols) {
+  //     return points;
+  //   }
+
+  //   std::vector<cv::Point> nonzero_pts;
+  //   cv::findNonZero(mask, nonzero_pts);
+  //   if (nonzero_pts.empty()) {
+  //     return points;
+  //   }
+
+  //   points.reserve(nonzero_pts.size() / std::max(1, adaptive_stride_));
+  //   const int stride = std::max(1, adaptive_stride_);
+  //   int seen = 0;
+
+  //   for (size_t i = 0; i < nonzero_pts.size(); ++i) {
+  //     const int col = nonzero_pts[i].x;
+  //     const int row = nonzero_pts[i].y;
+
+  //     const float base_x = lut_x[row] + static_cast<float>(cam_x_);
+  //     if (base_x < x_filter_min_ || base_x > x_filter_max_) {
+  //       continue;
+  //     }
+
+  //     ++seen;
+  //     if ((seen - 1) % stride != 0) {
+  //       continue;
+  //     }
+
+  //     const float real_y = lut_y[col];
+  //     points.emplace_back(base_x, real_y, 0.0f);
+  //   }
+
+  //   if (seen > 0) {
+  //     adaptive_stride_ = std::max(base_stride_, seen / target_points_);
+  //     if (adaptive_stride_ < 1) {
+  //       adaptive_stride_ = 1;
+  //     }
+  //   }
+
+  //   return points;
+  // }
+
+  // 개선방식 --> 직접 픽셀 순회하면서 샘플링 (findNonZero + vector 방식보다 빠름)
   std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
   {
     std::vector<cv::Point3f> points;
@@ -313,39 +367,37 @@ public:
       return points;
     }
 
-    std::vector<cv::Point> nonzero_pts;
-    cv::findNonZero(mask, nonzero_pts);
-    if (nonzero_pts.empty()) {
-      return points;
-    }
-
-    points.reserve(nonzero_pts.size() / std::max(1, adaptive_stride_));
     const int stride = std::max(1, adaptive_stride_);
     int seen = 0;
 
-    for (size_t i = 0; i < nonzero_pts.size(); ++i) {
-      const int col = nonzero_pts[i].x;
-      const int row = nonzero_pts[i].y;
+    // 대략적인 reserve
+    points.reserve((mask.rows * mask.cols) / std::max(8, stride * 8));
+
+    for (int row = 0; row < mask.rows; ++row) {
+      const uint8_t * row_ptr = mask.ptr<uint8_t>(row);
 
       const float base_x = lut_x[row] + static_cast<float>(cam_x_);
       if (base_x < x_filter_min_ || base_x > x_filter_max_) {
         continue;
       }
 
-      ++seen;
-      if ((seen - 1) % stride != 0) {
-        continue;
-      }
+      for (int col = 0; col < mask.cols; ++col) {
+        if (row_ptr[col] == 0) {
+          continue;
+        }
 
-      const float real_y = lut_y[col];
-      points.emplace_back(base_x, real_y, 0.0f);
+        ++seen;
+        if ((seen - 1) % stride != 0) {
+          continue;
+        }
+
+        points.emplace_back(base_x, lut_y[col], 0.0f);
+      }
     }
 
     if (seen > 0) {
       adaptive_stride_ = std::max(base_stride_, seen / target_points_);
-      if (adaptive_stride_ < 1) {
-        adaptive_stride_ = 1;
-      }
+      adaptive_stride_ = std::max(1, adaptive_stride_);
     }
 
     return points;
@@ -375,7 +427,7 @@ public:
     param_cb_handle_ = this->add_on_set_parameters_callback(
       std::bind(&IpmLaneDetectionNode::on_param_change, this, _1));
 
-    auto qos_sensor = rclcpp::QoS(rclcpp::KeepLast(10))
+    auto qos_sensor = rclcpp::QoS(rclcpp::KeepLast(1))
       .reliability(rclcpp::ReliabilityPolicy::BestEffort)
       .history(rclcpp::HistoryPolicy::KeepLast);
 
@@ -438,6 +490,7 @@ private:
     this->declare_parameter("downsample_stride", params_.downsample_stride);
     this->declare_parameter("target_points", params_.target_points);
     this->declare_parameter("morph_kernel_size", params_.morph_kernel_size);
+    this->declare_parameter("img_debug", params_.img_debug);
 
     load_params();
   }
@@ -469,6 +522,7 @@ private:
     params_.downsample_stride = this->get_parameter("downsample_stride").as_int();
     params_.target_points = this->get_parameter("target_points").as_int();
     params_.morph_kernel_size = this->get_parameter("morph_kernel_size").as_int();
+    params_.img_debug = this->get_parameter("img_debug").as_bool();
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -499,6 +553,7 @@ private:
       else if (name == "downsample_stride") next_cfg.downsample_stride = p.as_int();
       else if (name == "target_points") next_cfg.target_points = p.as_int();
       else if (name == "morph_kernel_size") next_cfg.morph_kernel_size = p.as_int();
+      else if (name == "img_debug") next_cfg.img_debug = p.as_bool();
     }
 
     std::string reason;
@@ -534,6 +589,7 @@ private:
     if (!geometry_.set_camera(fx, fy, cx, cy)) {
       RCLCPP_WARN(this->get_logger(), "Failed to compute homography from camera info.");
     }
+    sub_info_.reset();  // 카메라 정보는 한 번만 받아오면 되므로 구독 해제
   }
 
   void cb_image(const sensor_msgs::msg::Image::SharedPtr msg)
@@ -575,11 +631,11 @@ private:
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
 
-  if (!mask.empty()) {
-    cv::Mat masked_bev;
-    cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
-    auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
-    pub_debug_bev_->publish(*debug_msg);
+    if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
+      cv::Mat masked_bev;
+      cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
+      auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
+      pub_debug_bev_->publish(*debug_msg);
   }
 
   if (points.empty()) {

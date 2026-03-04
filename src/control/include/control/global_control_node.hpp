@@ -35,6 +35,21 @@ private:
   void on_timer();
 
   // ===== Pure pursuit helpers =====
+  int find_nearest_index_windowed(
+    const nav_msgs::msg::Path & path_map,
+    double map_x, double map_y,
+    int last_idx,
+    int back_window,
+    int forward_window) const;
+
+  bool compute_lookahead_target_base_windowed(
+    const nav_msgs::msg::Path & path_map,
+    double map_x, double map_y, double map_yaw,
+    double lookahead_dist,
+    Point2D & target_base,
+    geometry_msgs::msg::Point & target_map_out,
+    double & actual_ld);
+
   bool compute_lookahead_target_base(
     const nav_msgs::msg::Path & path_map,
     double map_x, double map_y, double map_yaw,
@@ -82,6 +97,14 @@ private:
   bool stop_at_goal_         = true;
   double goal_stop_dist_     = 0.30; // [m]
   bool goal_reached_         = false;
+
+  // 점프하는 상황에서 이상한 목표점 선택 방지 
+  int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
+
+  // 조향 튐 방지 
+  double prev_steer_cmd_{0.0};
+  rclcpp::Time last_ctrl_stamp_;
+  double prev_Ld{0.4};
 
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;
