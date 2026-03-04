@@ -20,6 +20,7 @@
 #include <fstream>
 #include <optional>
 #include <filesystem>
+#include <functional>
 
 // ============================
 // CONFIG (코드 상수)
@@ -51,6 +52,21 @@ static double dist2d(double ax, double ay, double bx, double by) {
   const double dx = ax - bx;
   const double dy = ay - by;
   return std::sqrt(dx*dx + dy*dy);
+}
+
+static double angle_rad(const NodeXY& A, const NodeXY& B, const NodeXY& C) {
+  const double v1x = B.x - A.x;
+  const double v1y = B.y - A.y;
+  const double v2x = C.x - B.x;
+  const double v2y = C.y - B.y;
+  const double n1 = std::hypot(v1x, v1y);
+  const double n2 = std::hypot(v2x, v2y);
+  if (n1 < 1e-9 || n2 < 1e-9) return 0.0;
+
+  const double dot = v1x * v2x + v1y * v2y;
+  double c = dot / (n1 * n2);
+  c = std::max(-1.0, std::min(1.0, c));
+  return std::acos(c);
 }
 
 static std::vector<NodeXY> chaikin_smooth(const std::vector<NodeXY>& pts, int iterations)
@@ -270,6 +286,9 @@ public:
     global_pose_topic_ = declare_parameter("global_pose_topic", global_pose_topic_);
     publish_start_goal_markers_ = declare_parameter("publish_start_goal_markers",
                                                    publish_start_goal_markers_);
+    max_turn_deg_ = declare_parameter("max_turn_deg", max_turn_deg_);
+    forbid_backtrack_ = declare_parameter("forbid_backtrack", forbid_backtrack_);
+    turn_penalty_ = declare_parameter("turn_penalty", turn_penalty_);
 
     if (publish_map_odom_tf_) {
       static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(this);
@@ -332,6 +351,9 @@ public:
     RCLCPP_INFO(get_logger(),
                 "global_pose: topic=%s odom_topic=%s",
                 global_pose_topic_.c_str(), odom_topic_.c_str());
+    RCLCPP_INFO(get_logger(),
+                "Turn constraint: max_turn_deg=%.1f backtrack=%s penalty=%.2f",
+                max_turn_deg_, forbid_backtrack_ ? "true" : "false", turn_penalty_);
   }
 
 private:
@@ -552,10 +574,23 @@ private:
     out_path.clear();
     if (!nodes_.count(start) || !nodes_.count(goal)) return false;
 
+    struct StateKey {
+      std::string prev;
+      std::string cur;
+      bool operator==(const StateKey& o) const {
+        return prev == o.prev && cur == o.cur;
+      }
+    };
+    struct StateKeyHash {
+      std::size_t operator()(const StateKey& k) const noexcept {
+        return std::hash<std::string>()(k.prev) ^ (std::hash<std::string>()(k.cur) << 1);
+      }
+    };
+
     struct QItem {
       double f;
       double g;
-      std::string cur;
+      StateKey st;
       bool operator<(const QItem& o) const { return f > o.f; } // min-heap
     };
 
@@ -566,45 +601,74 @@ private:
     };
 
     std::priority_queue<QItem> pq;
-    std::unordered_map<std::string, double> best_g;
-    std::unordered_map<std::string, std::string> parent;
+    std::unordered_map<StateKey, double, StateKeyHash> best_g;
+    std::unordered_map<StateKey, StateKey, StateKeyHash> parent;
 
-    best_g[start] = 0.0;
-    parent[start] = "";
-    pq.push(QItem{h(start), 0.0, start});
+    const double max_turn = max_turn_deg_ * M_PI / 180.0;
+    StateKey start_st{"", start};
+    best_g[start_st] = 0.0;
+    parent[start_st] = start_st;
+    pq.push(QItem{h(start), 0.0, start_st});
 
     size_t iter = 0;
-    const size_t kMaxIter = 500000; // 안전장치
+    const size_t kMaxIter = 800000; // 안전장치
 
     while (!pq.empty() && iter++ < kMaxIter) {
       auto top = pq.top();
       pq.pop();
 
-      if (top.cur == goal) {
+      // stale
+      auto itbg = best_g.find(top.st);
+      if (itbg != best_g.end() && top.g > itbg->second + 1e-12) continue;
+
+      const std::string& prev = top.st.prev;
+      const std::string& cur = top.st.cur;
+
+      if (cur == goal) {
         // reconstruct
         std::vector<std::string> rev;
-        std::string c = goal;
-        while (!c.empty()) {
-          rev.push_back(c);
-          c = parent[c];
+        StateKey s = top.st;
+        while (true) {
+          rev.push_back(s.cur);
+          auto itp = parent.find(s);
+          if (itp == parent.end()) break;
+          StateKey ps = itp->second;
+          if (ps.prev == s.prev && ps.cur == s.cur) break;
+          s = ps;
         }
         out_path.assign(rev.rbegin(), rev.rend());
         return true;
       }
 
-      // stale
-      if (best_g.count(top.cur) && top.g > best_g[top.cur] + 1e-12) continue;
-
-      auto it = adj_.find(top.cur);
+      auto it = adj_.find(cur);
       if (it == adj_.end()) continue;
 
       for (const auto& e : it->second) {
-        if (!nodes_.count(e.to)) continue;
-        const double ng = top.g + e.w;
-        if (!best_g.count(e.to) || ng < best_g[e.to]) {
-          best_g[e.to] = ng;
-          parent[e.to] = top.cur;
-          pq.push(QItem{ng + h(e.to), ng, e.to});
+        const std::string& nxt = e.to;
+        if (!nodes_.count(nxt)) continue;
+
+        if (forbid_backtrack_ && !prev.empty() && nxt == prev) {
+          continue; // prev로 바로 되돌아가기 금지
+        }
+
+        double extra = 0.0;
+        if (!prev.empty()) {
+          const double ang = angle_rad(nodes_.at(prev), nodes_.at(cur), nodes_.at(nxt));
+          if (ang >= max_turn) {
+            continue; // 유턴급 급회전 금지
+          }
+          if (turn_penalty_ > 1e-9) {
+            extra = turn_penalty_ * (ang / M_PI);
+          }
+        }
+
+        const double ng = top.g + e.w + extra;
+        StateKey ns{cur, nxt};
+        auto it2 = best_g.find(ns);
+        if (it2 == best_g.end() || ng < it2->second) {
+          best_g[ns] = ng;
+          parent[ns] = top.st;
+          pq.push(QItem{ng + h(nxt), ng, ns});
         }
       }
     }
@@ -735,6 +799,9 @@ private:
       return false;
     }
 
+    // TF 앵커는 raw start node 좌표를 사용 (스무딩/리샘플 영향 제거)
+    const NodeXY start_raw = nodes_.at(start);
+
     std::vector<NodeXY> pts;
     pts.reserve(node_ids.size());
     for (const auto& nid : node_ids) {
@@ -771,7 +838,7 @@ private:
     cached_path_ = msg;
     graph_loaded_ = true;
 
-    path_start_ = pts.front();
+    path_start_ = start_raw;
     path_start_valid_ = true;
     path_start_yaw_valid_ = compute_start_yaw(pts, path_start_yaw_);
 
@@ -1003,6 +1070,9 @@ private:
   std::string smoothing_method_{"cubic"};
   double spline_sample_ds_{0.03};
   double spline_alpha_{0.5};
+  double max_turn_deg_{170.0};
+  bool forbid_backtrack_{true};
+  double turn_penalty_{0.0};
   std::string start_node_id_{DEFAULT_START_NODE_ID};
   std::string goal_node_id_{DEFAULT_GOAL_NODE_ID};
   std::string graphml_path_{};
