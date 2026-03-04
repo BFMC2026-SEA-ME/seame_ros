@@ -73,6 +73,8 @@ struct IpmLaneParams
   double lane_edge_max = 0.20;
   double x_bin_size = 0.05;
   bool centerline_require_both = false;
+  bool centerline_track = true;
+  double centerline_track_y_window = 0.12;
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -119,6 +121,10 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.x_bin_size < 0.0) {
     reason = "x_bin_size must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_track_y_window < 0.0) {
+    reason = "centerline_track_y_window must be >= 0";
     return false;
   }
   if (cfg.bgr_white_min < 0 || cfg.bgr_white_min > 255) {
@@ -362,6 +368,8 @@ public:
     lane_edge_max_ = edge_max;
     x_bin_size_ = cfg.x_bin_size;
     centerline_require_both_ = cfg.centerline_require_both;
+    centerline_track_ = cfg.centerline_track;
+    centerline_track_y_window_ = cfg.centerline_track_y_window;
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
   // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
@@ -511,27 +519,57 @@ public:
       }
     }
 
-    std::vector<cv::Point3f> out;
-    out.reserve(best.size());
+    std::vector<cv::Point3f> centers;
+    centers.reserve(best.size());
     for (const auto & kv : best) {
       const auto & b = kv.second;
       if (b.has_left && b.has_right) {
-        out.emplace_back(
+        centers.emplace_back(
           0.5f * (b.left.x + b.right.x),
           0.5f * (b.left.y + b.right.y),
           0.0f
         );
       } else if (!centerline_require_both_) {
         if (b.has_left) {
-          out.emplace_back(b.left.x, b.left.y - static_cast<float>(lane_half_width_), 0.0f);
+          centers.emplace_back(
+            b.left.x,
+            b.left.y - static_cast<float>(lane_half_width_),
+            0.0f
+          );
         } else if (b.has_right) {
-          out.emplace_back(b.right.x, b.right.y + static_cast<float>(lane_half_width_), 0.0f);
+          centers.emplace_back(
+            b.right.x,
+            b.right.y + static_cast<float>(lane_half_width_),
+            0.0f
+          );
         }
       }
     }
-    std::sort(out.begin(), out.end(),
+    std::sort(centers.begin(), centers.end(),
               [](const cv::Point3f & a, const cv::Point3f & b) { return a.x < b.x; });
-    return out;
+
+    if (!centerline_track_) {
+      return centers;
+    }
+
+    std::vector<cv::Point3f> tracked;
+    tracked.reserve(centers.size());
+    bool has_prev = false;
+    double prev_y = 0.0;
+    const double win = centerline_track_y_window_;
+    for (const auto & c : centers) {
+      if (!has_prev) {
+        tracked.push_back(c);
+        prev_y = c.y;
+        has_prev = true;
+        continue;
+      }
+      if (std::abs(static_cast<double>(c.y) - prev_y) <= win) {
+        tracked.push_back(c);
+        prev_y = c.y;
+      }
+    }
+    return tracked;
   }
 
 private:
@@ -547,6 +585,8 @@ private:
   double lane_edge_max_ = 0.20;
   double x_bin_size_ = 0.05;
   bool centerline_require_both_ = false;
+  bool centerline_track_ = true;
+  double centerline_track_y_window_ = 0.12;
 };
 
 class IpmLaneDetectionNode : public rclcpp::Node
@@ -634,6 +674,8 @@ private:
     this->declare_parameter("lane_edge_max", params_.lane_edge_max);
     this->declare_parameter("x_bin_size", params_.x_bin_size);
     this->declare_parameter("centerline_require_both", params_.centerline_require_both);
+    this->declare_parameter("centerline_track", params_.centerline_track);
+    this->declare_parameter("centerline_track_y_window", params_.centerline_track_y_window);
 
     load_params();
   }
@@ -672,6 +714,8 @@ private:
     params_.lane_edge_max = this->get_parameter("lane_edge_max").as_double();
     params_.x_bin_size = this->get_parameter("x_bin_size").as_double();
     params_.centerline_require_both = this->get_parameter("centerline_require_both").as_bool();
+    params_.centerline_track = this->get_parameter("centerline_track").as_bool();
+    params_.centerline_track_y_window = this->get_parameter("centerline_track_y_window").as_double();
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -709,6 +753,8 @@ private:
       else if (name == "lane_edge_max") next_cfg.lane_edge_max = p.as_double();
       else if (name == "x_bin_size") next_cfg.x_bin_size = p.as_double();
       else if (name == "centerline_require_both") next_cfg.centerline_require_both = p.as_bool();
+      else if (name == "centerline_track") next_cfg.centerline_track = p.as_bool();
+      else if (name == "centerline_track_y_window") next_cfg.centerline_track_y_window = p.as_double();
     }
 
     std::string reason;

@@ -28,5 +28,7 @@
     lane_edge_max: 0.20
     x_bin_size: 0.05
     centerline_require_both: false
+    centerline_track: true
+    centerline_track_y_window: 0.12
 
     
