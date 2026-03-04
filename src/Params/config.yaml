@@ -134,7 +134,7 @@ goal_stop_dist: 0.10 # [m]
 # lane centerline steering correction
 center_line_topic: "/center_line_points"
 lane_enable: true
-lane_kp: 1.6 # 차선 보정 비례 이득 (너무 크면 노이즈에 민감해질 수 있음)
+lane_kp: 1.8 # 차선 보정 비례 이득 (너무 크면 노이즈에 민감해질 수 있음)
 lane_max_add: 0.22 # [rad] # 최대 보정각 (너무 크면 노이즈에 민감해질 수 있음)
 lane_alpha: 0.2
 lane_timeout_s: 0.2
@@ -142,6 +142,8 @@ lane_min_x: 0.35  # 너무 가까우면 잡음에 흔들림, 너무 크면 끊�
 lane_max_x: 0.8 # 너무 크면 멀리 있는 점이 잡음이 될 수 있음 
 lane_max_abs_y: 0.4
 lane_decay: 0.9
+g_steergain: 0.8 # 조향 이득 (너무 크면 노이즈에 민감해질 수 있음)
+
 
 
 # speed Pid params
