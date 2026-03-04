@@ -634,6 +634,9 @@ public:
     // lane points base는 카메라 프레임 기준으로 x,y,z 좌표를 가지는 포인트 클라우드
     pub_lane_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/lane_points_base", 10);
     pub_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/bev_image", 10);
+    pub_centerline_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "/center_line_points",
+      rclcpp::QoS(rclcpp::KeepLast(1)).best_effort());
 
     point_fields_.resize(3);
     point_fields_[0].name = "x";
@@ -849,15 +852,12 @@ private:
 
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
-  std::vector<cv::Point3f> debug_points;
-  if (params_.img_debug) {
-    debug_points = sampler_.centerline_points(points);
-  }
+  const auto centerline = sampler_.centerline_points(points);
 
   if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
     cv::Mat masked_bev;
     cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
-    for (const auto & p : debug_points) {
+    for (const auto & p : centerline) {
       int row = 0;
       int col = 0;
       if (geometry_.base_to_bev(p.x, p.y, row, col)) {
@@ -866,6 +866,11 @@ private:
     }
     auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
     pub_debug_bev_->publish(*debug_msg);
+  }
+
+  if (!centerline.empty()) {
+    auto center_msg = create_pointcloud2(centerline, msg->header.stamp, "base_link");
+    pub_centerline_->publish(center_msg);
   }
 
   if (points.empty()) {
@@ -917,6 +922,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr sub_info_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_image_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_lane_base_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_centerline_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_debug_bev_;
 
   std::vector<sensor_msgs::msg::PointField> point_fields_;

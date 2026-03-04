@@ -131,6 +131,18 @@ control_point_x_offset: 0.0
 stop_at_goal: true
 goal_stop_dist: 0.10 # [m]
 
+# lane centerline steering correction
+center_line_topic: "/center_line_points"
+lane_enable: true
+lane_kp: 1.2
+lane_max_add: 0.15 # [rad]
+lane_alpha: 0.2
+lane_timeout_s: 0.2
+lane_min_x: 0.35  # 너무 가까우면 잡음에 흔들림, 너무 크면 끊겼을때 보정이 안됨
+lane_max_x: 0.8 # 너무 크면 멀리 있는 점이 잡음이 될 수 있음 
+lane_max_abs_y: 0.4
+lane_decay: 0.9
+
 
 # speed Pid params
 slope_speed_kp: 15.0

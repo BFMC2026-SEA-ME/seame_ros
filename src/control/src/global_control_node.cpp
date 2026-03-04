@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include <sensor_msgs/point_cloud2_iterator.hpp>
+
 // ld는 control point 기준으로 계산해야함
 
 namespace control
@@ -21,14 +23,25 @@ GlobalControlNode::GlobalControlNode()
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   cmd_topic_   = declare_parameter("cmd_topic",   cmd_topic_);
+  centerline_topic_ = declare_parameter("center_line_topic", centerline_topic_);
   steer_sign_  = declare_parameter("steer_sign",  steer_sign_);
   control_point_x_offset_ = declare_parameter("control_point_x_offset", control_point_x_offset_);
   stop_at_goal_ = declare_parameter("stop_at_goal", stop_at_goal_);
   goal_stop_dist_ = declare_parameter("goal_stop_dist", goal_stop_dist_);
+  lane_enable_ = declare_parameter("lane_enable", lane_enable_);
+  lane_kp_ = declare_parameter("lane_kp", lane_kp_);
+  lane_max_add_ = declare_parameter("lane_max_add", lane_max_add_);
+  lane_alpha_ = declare_parameter("lane_alpha", lane_alpha_);
+  lane_timeout_s_ = declare_parameter("lane_timeout_s", lane_timeout_s_);
+  lane_min_x_ = declare_parameter("lane_min_x", lane_min_x_);
+  lane_max_x_ = declare_parameter("lane_max_x", lane_max_x_);
+  lane_max_abs_y_ = declare_parameter("lane_max_abs_y", lane_max_abs_y_);
+  lane_decay_ = declare_parameter("lane_decay", lane_decay_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
   auto cmd_qos  = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
+  auto lane_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
 
   path_sub_ = create_subscription<nav_msgs::msg::Path>(
     path_topic_, path_qos,
@@ -37,6 +50,10 @@ GlobalControlNode::GlobalControlNode()
   pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
     pose_topic_, pose_qos,
     std::bind(&GlobalControlNode::on_pose, this, std::placeholders::_1));
+
+  centerline_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+    centerline_topic_, lane_qos,
+    std::bind(&GlobalControlNode::on_centerline, this, std::placeholders::_1));
 
   cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
 
@@ -72,6 +89,48 @@ void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr
 {
   if (!msg) return;
   latest_pose_ = *msg;
+}
+
+void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+{
+  if (!msg) return;
+
+  bool found = false;
+  double best_x = 0.0;
+  double best_y = 0.0;
+
+  sensor_msgs::PointCloud2ConstIterator<float> iter_x(*msg, "x");
+  sensor_msgs::PointCloud2ConstIterator<float> iter_y(*msg, "y");
+  const std::size_t total = static_cast<std::size_t>(msg->width) * msg->height;
+  for (std::size_t i = 0; i < total; ++i, ++iter_x, ++iter_y) {
+    const float x = *iter_x;
+    const float y = *iter_y;
+    if (!std::isfinite(x) || !std::isfinite(y)) {
+      continue;
+    }
+    if (x < lane_min_x_) {
+      continue;
+    }
+    if (lane_max_x_ > 0.0 && x > lane_max_x_) {
+      continue;
+    }
+    if (std::abs(y) > lane_max_abs_y_) {
+      continue;
+    }
+    if (!found || x > best_x) {
+      best_x = static_cast<double>(x);
+      best_y = static_cast<double>(y);
+      found = true;
+    }
+  }
+
+  std::lock_guard<std::mutex> lock(lane_mtx_);
+  has_center_far_ = found;
+  if (found) {
+    center_far_x_ = best_x;
+    center_far_y_ = best_y;
+    center_far_stamp_ = msg->header.stamp;
+  }
 }
 
 double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q)
@@ -430,6 +489,56 @@ void GlobalControlNode::on_timer()
   double raw_steer = std::atan(car_L * curvature);
   double steer_cmd = raw_steer * g_steergain * steer_sign_;
 
+  // lane centerline correction (optional)
+  if (lane_enable_) {
+    bool has = false;
+    double lx = 0.0;
+    double ly = 0.0;
+    rclcpp::Time lstamp;
+    {
+      std::lock_guard<std::mutex> lock(lane_mtx_);
+      has = has_center_far_;
+      lx = center_far_x_;
+      ly = center_far_y_;
+      lstamp = center_far_stamp_;
+    }
+
+    bool lane_ok = has;
+    if (lane_ok) {
+      if (lstamp.nanoseconds() == 0) {
+        lane_ok = false;
+      } else {
+        const double age = (now - lstamp).seconds();
+        if (!std::isfinite(age) || age > lane_timeout_s_) {
+          lane_ok = false;
+        }
+      }
+      if (lane_ok && lx < lane_min_x_) {
+        lane_ok = false;
+      }
+      if (lane_ok && lane_max_x_ > 0.0 && lx > lane_max_x_) {
+        lane_ok = false;
+      }
+      if (lane_ok && std::abs(ly) > lane_max_abs_y_) {
+        lane_ok = false;
+      }
+    }
+
+    if (lane_ok) {
+      double lane_raw = (-lane_kp_ * ly) * steer_sign_;
+      lane_raw = std::clamp(lane_raw, -lane_max_add_, lane_max_add_);
+      const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
+      lane_steer_lp_ = (1.0 - alpha) * lane_steer_lp_ + alpha * lane_raw;
+    } else {
+      const double decay = std::clamp(lane_decay_, 0.0, 1.0);
+      lane_steer_lp_ *= decay;
+    }
+
+    steer_cmd += lane_steer_lp_;
+  } else {
+    lane_steer_lp_ = 0.0;
+  }
+
   steer_cmd = std::clamp(steer_cmd, -max_angular_z_, max_angular_z_);
 
   // rate limit
@@ -502,6 +611,26 @@ void GlobalControlNode::LoadParam()
       stop_at_goal_       = node["stop_at_goal"].as<bool>();
     if (node["goal_stop_dist"])
       goal_stop_dist_     = node["goal_stop_dist"].as<double>();
+    if (node["center_line_topic"])
+      centerline_topic_   = node["center_line_topic"].as<std::string>();
+    if (node["lane_enable"])
+      lane_enable_        = node["lane_enable"].as<bool>();
+    if (node["lane_kp"])
+      lane_kp_            = node["lane_kp"].as<double>();
+    if (node["lane_max_add"])
+      lane_max_add_       = node["lane_max_add"].as<double>();
+    if (node["lane_alpha"])
+      lane_alpha_         = node["lane_alpha"].as<double>();
+    if (node["lane_timeout_s"])
+      lane_timeout_s_     = node["lane_timeout_s"].as<double>();
+    if (node["lane_min_x"])
+      lane_min_x_         = node["lane_min_x"].as<double>();
+    if (node["lane_max_x"])
+      lane_max_x_         = node["lane_max_x"].as<double>();
+    if (node["lane_max_abs_y"])
+      lane_max_abs_y_     = node["lane_max_abs_y"].as<double>();
+    if (node["lane_decay"])
+      lane_decay_         = node["lane_decay"].as<double>();
 
     // (선택) topic override도 yaml에 넣고 싶으면
     if (node["global_path_topic"])
