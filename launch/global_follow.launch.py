@@ -52,7 +52,7 @@ def generate_launch_description() -> LaunchDescription:
         description="Use simulation time (true for rosbag --clock)",
     )
     planning_mode_arg = DeclareLaunchArgument(
-        "planning_mode",
+        "planning_mode", # planning 모드 선택 
         default_value="default",
         description="Planning mode: default | click_node | local",
         # default : follow global path with lane keep
