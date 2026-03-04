@@ -126,8 +126,8 @@ struct LanePFConfig
   double odom_yaw_prior_sigma_deg = 10.0;
   double odom_yaw_prior_mix = 0.5;
   bool use_path_start_init_map_odom = true;
-  double path_start_init_x_offset = 0.0;
-  double path_start_init_y_offset = 0.0;
+  double path_start_init_x_offset = - 0.055;
+  double path_start_init_y_offset = -0.02;
   double path_start_init_yaw_offset = 0.0;
   bool use_path_prior = true;
   double path_prior_sigma_m = 0.12;
