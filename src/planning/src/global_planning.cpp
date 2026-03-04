@@ -883,7 +883,6 @@ private:
           continue;
         } else {
           header_parsed = true;
-          has_header = false;
           ix = 0; iy = 1;
           if (tokens.size() >= 3) iyaw = 2;
           if (tokens.size() >= 4) inode = 3;
