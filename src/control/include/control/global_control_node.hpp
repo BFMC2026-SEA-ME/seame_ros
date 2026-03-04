@@ -35,6 +35,21 @@ private:
   void on_timer();
 
   // ===== Pure pursuit helpers =====
+  int find_nearest_index_windowed(
+    const nav_msgs::msg::Path & path_map,
+    double map_x, double map_y,
+    int last_idx,
+    int back_window,
+    int forward_window) const;
+
+  bool compute_lookahead_target_base_windowed(
+    const nav_msgs::msg::Path & path_map,
+    double map_x, double map_y, double map_yaw,
+    double lookahead_dist,
+    Point2D & target_base,
+    geometry_msgs::msg::Point & target_map_out,
+    double & actual_ld);
+
   bool compute_lookahead_target_base(
     const nav_msgs::msg::Path & path_map,
     double map_x, double map_y, double map_yaw,
