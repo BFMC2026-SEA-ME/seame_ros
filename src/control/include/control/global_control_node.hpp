@@ -101,6 +101,7 @@ private:
   double lane_max_x_         = 1.2;  // <=0 disables max-x filter
   double lane_max_abs_y_     = 0.4;
   double lane_decay_         = 0.9;  // decay factor when lane data is invalid
+  double lane_y_bias_        = 0.0;  // +y pulls vehicle to the left in base_link
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;

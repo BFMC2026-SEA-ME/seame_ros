@@ -37,6 +37,7 @@ GlobalControlNode::GlobalControlNode()
   lane_max_x_ = declare_parameter("lane_max_x", lane_max_x_);
   lane_max_abs_y_ = declare_parameter("lane_max_abs_y", lane_max_abs_y_);
   lane_decay_ = declare_parameter("lane_decay", lane_decay_);
+  lane_y_bias_ = declare_parameter("lane_y_bias", lane_y_bias_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -525,7 +526,8 @@ void GlobalControlNode::on_timer()
     }
 
     if (lane_ok) {
-      double lane_raw = (-lane_kp_ * ly) * steer_sign_;
+      const double ly_bias = ly + lane_y_bias_;
+      double lane_raw = (-lane_kp_ * ly_bias) * steer_sign_;
       lane_raw = std::clamp(lane_raw, -lane_max_add_, lane_max_add_);
       const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
       lane_steer_lp_ = (1.0 - alpha) * lane_steer_lp_ + alpha * lane_raw;
@@ -631,6 +633,8 @@ void GlobalControlNode::LoadParam()
       lane_max_abs_y_     = node["lane_max_abs_y"].as<double>();
     if (node["lane_decay"])
       lane_decay_         = node["lane_decay"].as<double>();
+    if (node["lane_y_bias"])
+      lane_y_bias_        = node["lane_y_bias"].as<double>();
 
     // (선택) topic override도 yaml에 넣고 싶으면
     if (node["global_path_topic"])
