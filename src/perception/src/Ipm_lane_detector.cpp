@@ -592,7 +592,7 @@ private:
   double x_bin_size_ = 0.05;
   bool centerline_require_both_ = false;
   bool centerline_track_ = true;
-  double centerline_track_y_window_ = 0.12;
+  double centerline_track_y_window_ = 0.05; // x가 가까운 쪽부터 연속적으로 추적할 때 허용되는 y 차이 최대값 (m)
 };
 
 class IpmLaneDetectionNode : public rclcpp::Node
