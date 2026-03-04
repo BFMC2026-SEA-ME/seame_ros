@@ -158,6 +158,24 @@ public:
   const std::vector<float> & lut_y() const { return lut_y_; }
   int bev_width() const { return bev_width_; }
   int bev_height() const { return bev_height_; }
+  bool base_to_bev(double x, double y, int & row, int & col) const
+  {
+    if (bev_width_ <= 0 || bev_height_ <= 0) {
+      return false;
+    }
+    if (x < x_min_ || x > x_max_ || y < y_min_ || y > y_max_) {
+      return false;
+    }
+    const double row_f =
+      (x_max_ - x) / (x_max_ - x_min_) * static_cast<double>(bev_height_ - 1);
+    const double col_f =
+      (y_max_ - y) / (y_max_ - y_min_) * static_cast<double>(bev_width_ - 1);
+    row = static_cast<int>(std::lround(row_f));
+    col = static_cast<int>(std::lround(col_f));
+    row = std::clamp(row, 0, bev_height_ - 1);
+    col = std::clamp(col, 0, bev_width_ - 1);
+    return true;
+  }
 
 private:
   void update_bev_scale()
@@ -697,11 +715,18 @@ private:
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
 
-    if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
-      cv::Mat masked_bev;
-      cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
-      auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
-      pub_debug_bev_->publish(*debug_msg);
+  if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
+    cv::Mat masked_bev;
+    cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
+    for (const auto & p : points) {
+      int row = 0;
+      int col = 0;
+      if (geometry_.base_to_bev(p.x, p.y, row, col)) {
+        cv::circle(masked_bev, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
+      }
+    }
+    auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
+    pub_debug_bev_->publish(*debug_msg);
   }
 
   if (points.empty()) {
