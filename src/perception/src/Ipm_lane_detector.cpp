@@ -4,6 +4,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 
 #include <rclcpp/rclcpp.hpp>
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
@@ -64,6 +65,17 @@ struct IpmLaneParams
   int target_points = 200;
   int morph_kernel_size = 3;
   bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
+
+  // 차선 중심 기반 노이즈 제거
+  bool centerline_filter = true;
+  double lane_center_margin = 0.05;
+  double lane_edge_min = 0.13;
+  double lane_edge_max = 0.20;
+  double x_bin_size = 0.05;
+  bool centerline_require_both = false;
+  bool centerline_track = true;
+  double centerline_track_y_window = 0.12;
+  bool centerline_use_lower_half = true;
 };
 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -90,6 +102,30 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.morph_kernel_size < 1) {
     reason = "morph_kernel_size must be >= 1";
+    return false;
+  }
+  if (cfg.lane_width <= 0.0) {
+    reason = "lane_width must be > 0";
+    return false;
+  }
+  if (cfg.lane_center_margin < 0.0) {
+    reason = "lane_center_margin must be >= 0";
+    return false;
+  }
+  if (cfg.lane_edge_min < 0.0 || cfg.lane_edge_max < 0.0) {
+    reason = "lane_edge_min/max must be >= 0";
+    return false;
+  }
+  if (cfg.lane_edge_max > 0.0 && cfg.lane_edge_max < cfg.lane_edge_min) {
+    reason = "lane_edge_max must be >= lane_edge_min";
+    return false;
+  }
+  if (cfg.x_bin_size < 0.0) {
+    reason = "x_bin_size must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_track_y_window < 0.0) {
+    reason = "centerline_track_y_window must be >= 0";
     return false;
   }
   if (cfg.bgr_white_min < 0 || cfg.bgr_white_min > 255) {
@@ -140,6 +176,24 @@ public:
   const std::vector<float> & lut_y() const { return lut_y_; }
   int bev_width() const { return bev_width_; }
   int bev_height() const { return bev_height_; }
+  bool base_to_bev(double x, double y, int & row, int & col) const
+  {
+    if (bev_width_ <= 0 || bev_height_ <= 0) {
+      return false;
+    }
+    if (x < x_min_ || x > x_max_ || y < y_min_ || y > y_max_) {
+      return false;
+    }
+    const double row_f =
+      (x_max_ - x) / (x_max_ - x_min_) * static_cast<double>(bev_height_ - 1);
+    const double col_f =
+      (y_max_ - y) / (y_max_ - y_min_) * static_cast<double>(bev_width_ - 1);
+    row = static_cast<int>(std::lround(row_f));
+    col = static_cast<int>(std::lround(col_f));
+    row = std::clamp(row, 0, bev_height_ - 1);
+    col = std::clamp(col, 0, bev_width_ - 1);
+    return true;
+  }
 
 private:
   void update_bev_scale()
@@ -298,6 +352,27 @@ public:
     x_filter_min_ = cfg.x_filter_min;
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
+    centerline_filter_ = cfg.centerline_filter;
+    lane_half_width_ = cfg.lane_width * 0.5;
+    double edge_min = cfg.lane_edge_min;
+    double edge_max = cfg.lane_edge_max;
+    if (edge_max <= 0.0) {
+      edge_max = lane_half_width_ + cfg.lane_center_margin;
+    }
+    if (edge_min <= 0.0) {
+      edge_min = std::max(0.0, lane_half_width_ - cfg.lane_center_margin);
+    }
+    if (edge_max < edge_min) {
+      std::swap(edge_min, edge_max);
+    }
+    lane_edge_min_ = edge_min;
+    lane_edge_max_ = edge_max;
+    x_bin_size_ = cfg.x_bin_size;
+    centerline_require_both_ = cfg.centerline_require_both;
+    centerline_track_ = cfg.centerline_track;
+    centerline_track_y_window_ = cfg.centerline_track_y_window;
+    centerline_use_lower_half_ = cfg.centerline_use_lower_half;
+    centerline_min_x_ = 0.5 * (cfg.x_min + cfg.x_max);
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
   // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
@@ -403,6 +478,113 @@ public:
     return points;
   }
 
+  std::vector<cv::Point3f> centerline_points(const std::vector<cv::Point3f> & points) const
+  {
+    if (!centerline_filter_) {
+      return {};
+    }
+
+    std::vector<cv::Point3f> candidates;
+    candidates.reserve(points.size());
+    for (const auto & p : points) {
+      // 차량과 가까운 구간만 사용 (x가 작을수록 가까움)
+      if (centerline_use_lower_half_ && p.x > centerline_min_x_) {
+        continue;
+      }
+      const double ay = std::abs(p.y);
+      if (ay >= lane_edge_min_ && ay <= lane_edge_max_) {
+        candidates.push_back(p);
+      }
+    }
+
+    if (candidates.empty() || x_bin_size_ <= 1e-6) {
+      return candidates;
+    }
+
+    struct BinBest {
+      bool has_left = false;
+      bool has_right = false;
+      cv::Point3f left;
+      cv::Point3f right;
+    };
+
+    std::unordered_map<int, BinBest> best;
+    best.reserve(candidates.size() / 4 + 4);
+    for (const auto & p : candidates) {
+      const int bin = static_cast<int>(std::floor(p.x / x_bin_size_));
+      auto & b = best[bin];
+      if (p.y >= 0.0f) {
+        if (!b.has_left || std::abs(p.y) < std::abs(b.left.y)) {
+          b.left = p;
+          b.has_left = true;
+        }
+      } else {
+        if (!b.has_right || std::abs(p.y) < std::abs(b.right.y)) {
+          b.right = p;
+          b.has_right = true;
+        }
+      }
+    }
+
+    std::vector<cv::Point3f> centers;
+    centers.reserve(best.size());
+    for (const auto & kv : best) {
+      const auto & b = kv.second;
+      if (b.has_left && b.has_right) {
+        centers.emplace_back(
+          0.5f * (b.left.x + b.right.x),
+          0.5f * (b.left.y + b.right.y),
+          0.0f
+        );
+      } else if (!centerline_require_both_) {
+        if (b.has_left) {
+          centers.emplace_back(
+            b.left.x,
+            b.left.y - static_cast<float>(lane_half_width_),
+            0.0f
+          );
+        } else if (b.has_right) {
+          centers.emplace_back(
+            b.right.x,
+            b.right.y + static_cast<float>(lane_half_width_),
+            0.0f
+          );
+        }
+      }
+    }
+    std::sort(centers.begin(), centers.end(),
+              [](const cv::Point3f & a, const cv::Point3f & b) { return a.x < b.x; });
+
+    if (!centerline_track_) {
+      return centers;
+    }
+
+    // image 하단(가까운 x)부터 연속적으로 추적
+    std::vector<cv::Point3f> tracked;
+    tracked.reserve(centers.size());
+    const double win = centerline_track_y_window_;
+    const int n = static_cast<int>(centers.size());
+    if (n == 0) {
+      return tracked;
+    }
+
+    // 가장 가까운 포인트부터 시작 (x가 큰 쪽)
+    int idx = n - 1;
+    tracked.push_back(centers[static_cast<std::size_t>(idx)]);
+    double prev_y = centers[static_cast<std::size_t>(idx)].y;
+
+    for (idx = n - 2; idx >= 0; --idx) {
+      const auto & c = centers[static_cast<std::size_t>(idx)];
+      if (std::abs(static_cast<double>(c.y) - prev_y) <= win) {
+        tracked.push_back(c);
+        prev_y = c.y;
+      }
+    }
+
+    std::reverse(tracked.begin(), tracked.end());
+    return tracked;
+  }
+
 private:
   int base_stride_ = 4;
   int target_points_ = 200;
@@ -410,6 +592,16 @@ private:
   double x_filter_min_ = 0.15;
   double x_filter_max_ = 1.0;
   double cam_x_ = -0.032;
+  bool centerline_filter_ = true;
+  double lane_half_width_ = 0.175;
+  double lane_edge_min_ = 0.13;
+  double lane_edge_max_ = 0.20;
+  double x_bin_size_ = 0.05;
+  bool centerline_require_both_ = false;
+  bool centerline_track_ = true;
+  double centerline_track_y_window_ = 0.08; // x가 가까운 쪽부터 연속적으로 추적할 때 허용되는 y 차이 최대값 (m)
+  bool centerline_use_lower_half_ = true;
+  double centerline_min_x_ = 0.0;
 };
 
 class IpmLaneDetectionNode : public rclcpp::Node
@@ -442,6 +634,9 @@ public:
     // lane points base는 카메라 프레임 기준으로 x,y,z 좌표를 가지는 포인트 클라우드
     pub_lane_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/lane_points_base", 10);
     pub_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/bev_image", 10);
+    pub_centerline_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
+      "/center_line_points",
+      rclcpp::QoS(rclcpp::KeepLast(1)).best_effort());
 
     point_fields_.resize(3);
     point_fields_[0].name = "x";
@@ -491,6 +686,15 @@ private:
     this->declare_parameter("target_points", params_.target_points);
     this->declare_parameter("morph_kernel_size", params_.morph_kernel_size);
     this->declare_parameter("img_debug", params_.img_debug);
+    this->declare_parameter("centerline_filter", params_.centerline_filter);
+    this->declare_parameter("lane_center_margin", params_.lane_center_margin);
+    this->declare_parameter("lane_edge_min", params_.lane_edge_min);
+    this->declare_parameter("lane_edge_max", params_.lane_edge_max);
+    this->declare_parameter("x_bin_size", params_.x_bin_size);
+    this->declare_parameter("centerline_require_both", params_.centerline_require_both);
+    this->declare_parameter("centerline_track", params_.centerline_track);
+    this->declare_parameter("centerline_track_y_window", params_.centerline_track_y_window);
+    this->declare_parameter("centerline_use_lower_half", params_.centerline_use_lower_half);
 
     load_params();
   }
@@ -523,6 +727,15 @@ private:
     params_.target_points = this->get_parameter("target_points").as_int();
     params_.morph_kernel_size = this->get_parameter("morph_kernel_size").as_int();
     params_.img_debug = this->get_parameter("img_debug").as_bool();
+    params_.centerline_filter = this->get_parameter("centerline_filter").as_bool();
+    params_.lane_center_margin = this->get_parameter("lane_center_margin").as_double();
+    params_.lane_edge_min = this->get_parameter("lane_edge_min").as_double();
+    params_.lane_edge_max = this->get_parameter("lane_edge_max").as_double();
+    params_.x_bin_size = this->get_parameter("x_bin_size").as_double();
+    params_.centerline_require_both = this->get_parameter("centerline_require_both").as_bool();
+    params_.centerline_track = this->get_parameter("centerline_track").as_bool();
+    params_.centerline_track_y_window = this->get_parameter("centerline_track_y_window").as_double();
+    params_.centerline_use_lower_half = this->get_parameter("centerline_use_lower_half").as_bool();
   }
 
   rcl_interfaces::msg::SetParametersResult on_param_change(
@@ -554,6 +767,15 @@ private:
       else if (name == "target_points") next_cfg.target_points = p.as_int();
       else if (name == "morph_kernel_size") next_cfg.morph_kernel_size = p.as_int();
       else if (name == "img_debug") next_cfg.img_debug = p.as_bool();
+      else if (name == "centerline_filter") next_cfg.centerline_filter = p.as_bool();
+      else if (name == "lane_center_margin") next_cfg.lane_center_margin = p.as_double();
+      else if (name == "lane_edge_min") next_cfg.lane_edge_min = p.as_double();
+      else if (name == "lane_edge_max") next_cfg.lane_edge_max = p.as_double();
+      else if (name == "x_bin_size") next_cfg.x_bin_size = p.as_double();
+      else if (name == "centerline_require_both") next_cfg.centerline_require_both = p.as_bool();
+      else if (name == "centerline_track") next_cfg.centerline_track = p.as_bool();
+      else if (name == "centerline_track_y_window") next_cfg.centerline_track_y_window = p.as_double();
+      else if (name == "centerline_use_lower_half") next_cfg.centerline_use_lower_half = p.as_bool();
     }
 
     std::string reason;
@@ -630,12 +852,25 @@ private:
 
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
+  const auto centerline = sampler_.centerline_points(points);
 
-    if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
-      cv::Mat masked_bev;
-      cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
-      auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
-      pub_debug_bev_->publish(*debug_msg);
+  if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
+    cv::Mat masked_bev;
+    cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
+    for (const auto & p : centerline) {
+      int row = 0;
+      int col = 0;
+      if (geometry_.base_to_bev(p.x, p.y, row, col)) {
+        cv::circle(masked_bev, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
+      }
+    }
+    auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
+    pub_debug_bev_->publish(*debug_msg);
+  }
+
+  if (!centerline.empty()) {
+    auto center_msg = create_pointcloud2(centerline, msg->header.stamp, "base_link");
+    pub_centerline_->publish(center_msg);
   }
 
   if (points.empty()) {
@@ -687,6 +922,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr sub_info_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_image_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_lane_base_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_centerline_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_debug_bev_;
 
   std::vector<sensor_msgs::msg::PointField> point_fields_;

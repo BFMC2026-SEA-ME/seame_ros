@@ -7,12 +7,14 @@
 #include <visualization_msgs/msg/marker.hpp>
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include <yaml-cpp/yaml.h>
 
 #include <optional>
 #include <string>
 #include <vector>
+#include <mutex>
 
 namespace control
 {
@@ -32,6 +34,7 @@ private:
   // ===== ROS callbacks / loop =====
   void on_path(const nav_msgs::msg::Path::SharedPtr msg);
   void on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
+  void on_centerline(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void on_timer();
 
   // ===== Pure pursuit helpers =====
@@ -71,6 +74,7 @@ private:
   std::string path_topic_ = "/global_path";
   std::string pose_topic_ = "/global_pose";
   std::string cmd_topic_  = "/ackermann_cmd";
+  std::string centerline_topic_ = "/center_line_points";
   std::string config_file_ = "src/Params/config.yaml";
 
   // --- pure pursuit params ---
@@ -86,6 +90,18 @@ private:
   double max_angular_z_      = 1.0; // now used as max steering angle (rad)
   double g_steergain         = 1.0;
   double steer_sign_         = 1.0; // +1 normal, -1 invert
+
+  // lane centerline correction params
+  bool lane_enable_          = true;
+  double lane_kp_            = 1.2;
+  double lane_max_add_       = 0.15; // [rad]
+  double lane_alpha_         = 0.2;  // low-pass for lane correction
+  double lane_timeout_s_     = 0.2;
+  double lane_min_x_         = 0.3;
+  double lane_max_x_         = 1.2;  // <=0 disables max-x filter
+  double lane_max_abs_y_     = 0.4;
+  double lane_decay_         = 0.9;  // decay factor when lane data is invalid
+  double lane_y_bias_        = 0.0;  // +y pulls vehicle to the left in base_link
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -105,6 +121,14 @@ private:
   double prev_steer_cmd_{0.0};
   rclcpp::Time last_ctrl_stamp_;
   double prev_Ld{0.4};
+  double lane_steer_lp_{0.0};
+
+  // lane centerline state
+  std::mutex lane_mtx_;
+  bool has_center_far_{false};
+  double center_far_x_{0.0};
+  double center_far_y_{0.0};
+  rclcpp::Time center_far_stamp_;
 
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;
@@ -113,6 +137,7 @@ private:
   // --- ROS interface ---
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr centerline_sub_;
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;

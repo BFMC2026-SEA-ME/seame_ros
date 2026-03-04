@@ -102,8 +102,6 @@ def generate_launch_description() -> LaunchDescription:
             "use_sim_time": use_sim_time,
             "odom_topic": "/odometry/filtered",
             "lane_center_topic": "/lane_points_base",
-            "pf_pose_topic": "/lane_pf_pose",
-            "global_pose_topic": "/global_pose_odom",
             "global_pose_stamped_topic": "/global_pose",
             "motion_xy_noise": 0.01,
             "motion_yaw_noise_deg": 2.0,
