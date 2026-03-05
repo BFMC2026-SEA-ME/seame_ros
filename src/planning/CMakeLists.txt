@@ -7,6 +7,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(msg REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
@@ -86,6 +87,7 @@ target_link_libraries(global_planning
 # ament deps
 # =========================
 ament_target_dependencies(planning_node
+  msg
   rclcpp
   geometry_msgs
   nav_msgs
@@ -95,6 +97,7 @@ ament_target_dependencies(planning_node
 )
 
 ament_target_dependencies(global_planning
+  msg
   rclcpp
   geometry_msgs
   nav_msgs
