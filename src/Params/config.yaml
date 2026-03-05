@@ -108,42 +108,100 @@ path_debug: false
 centerline_offset: 0.008  #(m)
 
 ################################################ control params ##############################################################
-# pure pursuit param
-lookahead_distance: 0.40 # 기본 35 lookahead (m)
-min_lookahead: 0.40 # 최소 lookahead
-max_lookahead: 0.70 # 최대 lookahead
-car_L: 0.26 # 차량 축간 거리 (m)
+# Pure Pursuit 기본 lookahead 거리 [m]
+# 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
+# 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
+lookahead_distance: 0.40
+
+# lookahead 하한 [m]
+# 속도/상황에 따라 계산된 lookahead가 너무 작아지면 조향이 예민해지므로 최소값 제한
+min_lookahead: 0.40
+
+# lookahead 상한 [m]
+# 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
+max_lookahead: 0.70
+
+# 차량 wheelbase(축간거리) [m]
+# Pure Pursuit 곡률 -> 조향각 변환에 직접 사용, 차량 실측값과 맞아야 함
+car_L: 0.26
 
 # speed: cmd_vel.linear.x = 0 ~ 50 근처 사용
-base_speed: 25.0 # 직선 기준 속도
-min_speed: 15.0 # 너무 느리면 제어 불안정하니 10 이상 사용하기 
-max_speed: 50.0 # 하드웨어 속도 상한값
+# 기본 주행 속도(기본값) - longitudinal command 없을 때 사용
+base_speed: 25.0
+# 최소 속도 제한 (너무 느리면 조향 제어가 불안정해질 수 있음)
+min_speed: 15.0
+# 최대 속도 제한 (하드웨어/안전 상한)
+max_speed: 50.0
 
 # 조향 최대각 (rad). 25deg = 0.436332 rad
-max_angular_z: 0.436332  # steer max val # 예전 cmd vel
-max_steering_angle: 0.436332 # ackermann steering max angle (rad)
+# 최종 조향 커맨드 clamp 상한/하한 [rad]
+# 값 ↑ : 급조향 가능(코너 대응 ↑) / 값 ↓ : 안정적이나 코너 추종 실패 가능
+max_angular_z: 0.436332
+# Ackermann 조향각 상한(노드 구현에 따라 동일하게 사용됨)
+max_steering_angle: 0.436332
 
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
 control_point_x_offset: 0.0
 
-# 목표점(경로 마지막 점) 근처 정지 옵션
+# 경로 마지막 점 정지 옵션
+# true: 마지막 구간 인덱스 + 거리조건 둘 다 만족하면 정지
+# false: 정지 로직 비활성
 stop_at_goal: true
-goal_stop_dist: 0.10 # [m]
+# 마지막 점까지 거리 임계값 [m]
+# 값 ↑ : 일찍 멈춤 / 값 ↓ : 더 끝까지 진입 후 멈춤
+goal_stop_dist: 0.10
 
 # lane centerline steering correction
+# center_line_points는 base_link 프레임 기준 사용
 center_line_topic: "/center_line_points"
+
+# lane 보정 사용 여부
+# true면 steer_cmd = global_pp + lane_correction
 lane_enable: true
-lane_kp: 2.3 # 차선 보정 비례 이득 (조금 더 강화)
-lane_max_add: 0.28 # [rad] 최대 보정각 (차선 이탈 구간에서 보정 여유)
-lane_alpha: 0.22 # low-pass filter for lane correction (반응 약간 빠르게)
+
+# lane 보정 P 이득 (delta_lane = -lane_kp * y_far)
+# 값 ↑ : 차선 복귀 강함 / 과하면 좌우 흔들림 증가
+lane_kp: 2.5
+
+# lane 보정 단독 최대 조향각 [rad]
+# 값 ↑ : 이탈 복귀 강해짐 / 과하면 급조향으로 불안정
+lane_max_add: 0.3
+
+# lane 보정 저역통과필터 alpha (0~1)
+# 값 ↑ : 반응 빠름(노이즈 영향 ↑), 값 ↓ : 부드러움(반응 느림)
+lane_alpha: 0.24
+
+# lane 데이터 타임아웃 [s]
+# 이 시간보다 오래된 centerline은 무효 처리
 lane_timeout_s: 0.2
-lane_min_x: 0.35  # 너무 가까우면 잡음에 흔들림, 너무 크면 끊겼을때 보정이 안됨
-lane_max_x: 1.0 # 조금 더 먼 centerline 점까지 사용
+
+# far-point 후보 x 최소값 [m] (base_link 전방거리)
+# 너무 작으면 근거리 노이즈를 따라 흔들릴 수 있음
+lane_min_x: 0.35
+
+# far-point 후보 x 최대값 [m]
+# 너무 먼 점(오검출/왜곡) 제외. <=0이면 최대 필터 비활성
+lane_max_x: 1.0
+
+# far-point 후보 |y| 최대값 [m]
+# 차선으로 보기 어려운 측방 외란 점 제거
 lane_max_abs_y: 0.4
+
+# lane 데이터 끊겼을 때 보정값 감쇠계수 (0~1)
+# 1.0: 유지, 0.0: 즉시 0, 보통 0.85~0.95 사용
 lane_decay: 0.9
-lane_y_bias: -0.03 # +y bias (m) to pull vehicle left in base_link
-g_steergain: 0.72 # global path 조향 영향 약간 더 감소 (lane 보정 상대적 강화)
+
+# 차선 중심 오프셋 보정 [m] (이미지 중심이 차량 중심 x 의심중 )
+# ly_bias = ly + lane_y_bias
+# 차량이 한쪽으로 붙는 상시 편차(카메라 중심/장착 오차)를 보정
+# 예) 차량이 -y(오른쪽)으로 붙으면 lane_y_bias를 음수로 더 주면 +y쪽으로 끌어올림
+lane_y_bias: -0.03
+
+# global path(PP) 조향 gain
+# 값 ↑ : global path 추종 힘 증가 (lane 보정 상대 약화)
+# 값 ↓ : lane 보정 상대 강화 (과하면 global 경로 형상 무시 가능)
+g_steergain: 0.70
 
 
 
@@ -168,35 +226,3 @@ align_to_path_start: false
 # /global_pose를 사용하면 컨트롤러에서는 이 값들을 사용하지 않습니다.
 align_yaw_to_path: false
 
-################################################ global path params later ##############################################################
-
-# # Planning Parameters
-
-# # Car Specification
-# WheelBase: 0.26           # m
-# # Carwidth: 0.18           # m
-# MaxSpeed: 5              # m/s, (100.0/3.6)
-# MaxCurvature: 1.0      # 계산 필요 
-
-# # Frenet Path Parameters
-# SamplingTime: 0.2             # s
-# MaxPredictionTime: 5.0       # s
-# MinPredictionTime: 4.0        # s
-# SpeedSamplingTime: 1.39       # m/s, (5.0 / 3.6)
-# SpeedSamplingNum: 0       
-# SafetyDistance: 0.01          # m
-# CostJ: 0.1                    # 종방향 가속도 변화량에 대한 Cost
-# CostT: 0.1                    # 도달 시간에 대한 Cost
-# CostD: 1.0                    # 횡방향 가속도 변화량에 대한 Cost
-# CostLat: 1.0                  # 횡방향 총 비용에 대한 Cost
-# costLon: 1.0                  # 종방향 총 비용에 대한 Cost
-
-# # Controller Selection
-# Stanley: false
-# PurePursuit: false
-# MPC: false
-
-
-# # road info
-# # 실제 차폭 --> 픽셀 차폭 계산필요 
-# Lane_width : 35 # cm 
