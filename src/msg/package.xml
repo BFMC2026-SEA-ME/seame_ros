@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <package format="3">
-  <name>msg</name>
+  <name>seame_msgs</name>
   <version>0.0.1</version>
   <description>Custom interfaces for SEA-ME stack.</description>
   <maintainer email="todo@example.com">SEA:ME Team</maintainer>

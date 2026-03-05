@@ -6,7 +6,7 @@ if(NOT CMAKE_CXX_STANDARD)
 endif()
 
 find_package(ament_cmake REQUIRED)
-find_package(msg REQUIRED)
+find_package(seame_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -43,7 +43,7 @@ target_include_directories(CameraProcessing
 
 
 ament_target_dependencies(CameraProcessing
-  msg
+  seame_msgs
   rclcpp
   sensor_msgs
   cv_bridge
@@ -75,7 +75,7 @@ target_include_directories(new_lane_pf_localizer_nomod
 )
 
 ament_target_dependencies(new_lane_pf_localizer_nomod
-  msg
+  seame_msgs
   rclcpp
   geometry_msgs
   nav_msgs
@@ -97,7 +97,7 @@ target_include_directories(ipm_lane_detection_cpp
 )
 
 ament_target_dependencies(ipm_lane_detection_cpp
-  msg
+  seame_msgs
   rclcpp
   rcl_interfaces
   sensor_msgs

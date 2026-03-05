@@ -7,7 +7,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(msg REQUIRED)
+find_package(seame_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(ackermann_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
@@ -51,7 +51,7 @@ target_include_directories(global_control_node  PRIVATE include
     ${EIGEN3_INCLUDE_DIRS} )
 
 ament_target_dependencies(control_node
-  msg
+  seame_msgs
   rclcpp
   geometry_msgs
   nav_msgs
@@ -61,7 +61,7 @@ ament_target_dependencies(control_node
   yaml-cpp)
 
 ament_target_dependencies(pid_control
-  msg
+  seame_msgs
   rclcpp
   geometry_msgs
   std_msgs
@@ -72,7 +72,7 @@ ament_target_dependencies(pid_control
 )
 
 ament_target_dependencies(global_control_node
-  msg
+  seame_msgs
   rclcpp
   geometry_msgs
   ackermann_msgs
