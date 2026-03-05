@@ -38,6 +38,9 @@ GlobalControlNode::GlobalControlNode()
   lane_max_abs_y_ = declare_parameter("lane_max_abs_y", lane_max_abs_y_);
   lane_decay_ = declare_parameter("lane_decay", lane_decay_);
   lane_y_bias_ = declare_parameter("lane_y_bias", lane_y_bias_);
+  strict_path_order_ = declare_parameter("strict_path_order", strict_path_order_);
+  max_index_advance_per_cycle_ = declare_parameter(
+    "max_index_advance_per_cycle", max_index_advance_per_cycle_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -78,12 +81,36 @@ GlobalControlNode::GlobalControlNode()
 void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
 {
   if (!msg || msg->poses.empty()) return;
-  latest_path_ = *msg;
-  goal_reached_ = false;
 
-  // 경로 갱신시 초기화. path 갱신할때 튐 방지 
+  // Ignore header.stamp churn from periodic republishes and reset indices
+  // only when path geometry actually changes.
+  std::uint64_t sig = 1469598103934665603ULL;  // FNV-1a offset basis
+  const std::uint64_t prime = 1099511628211ULL;
+  sig ^= static_cast<std::uint64_t>(msg->poses.size());
+  sig *= prime;
+  for (const auto & ps : msg->poses) {
+    const auto qx = static_cast<std::int64_t>(std::llround(ps.pose.position.x * 1000.0));
+    const auto qy = static_cast<std::int64_t>(std::llround(ps.pose.position.y * 1000.0));
+    sig ^= static_cast<std::uint64_t>(qx);
+    sig *= prime;
+    sig ^= static_cast<std::uint64_t>(qy);
+    sig *= prime;
+  }
+
+  const bool path_changed = (!has_path_signature_) || (sig != last_path_signature_);
+  has_path_signature_ = true;
+  last_path_signature_ = sig;
+
+  latest_path_ = *msg;
+  if (!path_changed) {
+    return;
+  }
+
+  goal_reached_ = false;
+  // 경로가 실제로 바뀐 경우에만 초기화
   last_nearest_idx_ = 0 ; // path가 업데이트되면 최근접 인덱스 초기화 (점프 방지)
   prev_Ld = lookahead_distance_; // 경로 갱신시 Ld도 초기화 (점프 방지)
+  lane_steer_lp_ = 0.0;
 }
 
 void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -154,8 +181,11 @@ int GlobalControlNode::find_nearest_index_windowed(
   const int N = static_cast<int>(path_map.poses.size());
   if (N <= 0) return 0;
 
-  const int begin = std::max(0, last_idx - back_window);
-  const int end   = std::min(N - 1, last_idx + forward_window);
+  const int clamped_last = std::clamp(last_idx, 0, N - 1);
+  const int begin = strict_path_order_
+    ? clamped_last
+    : std::max(0, clamped_last - back_window);
+  const int end   = std::min(N - 1, clamped_last + forward_window);
 
   int best_i = begin;
   double best_d2 = std::numeric_limits<double>::infinity();
@@ -170,6 +200,13 @@ int GlobalControlNode::find_nearest_index_windowed(
       best_i = i;
     }
   }
+
+  if (strict_path_order_) {
+    best_i = std::max(best_i, clamped_last);
+    const int max_adv = std::max(1, max_index_advance_per_cycle_);
+    best_i = std::min(best_i, clamped_last + max_adv);
+  }
+
   return best_i;
 }
 
@@ -434,11 +471,9 @@ void GlobalControlNode::on_timer()
   if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
                                             target_base, target_map, actual_ld))
   {
+    if (strict_path_order_) return;
     if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                      target_base, target_map, actual_ld))
-    {
-      return;
-    }
+                                       target_base, target_map, actual_ld)) return;
   }
   Point2D target_base_1 = target_base;
   geometry_msgs::msg::Point target_map_1 = target_map;
@@ -461,11 +496,18 @@ void GlobalControlNode::on_timer()
   if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
                                               target_base, target_map, actual_ld))
   {
-    // windowed 실패 → global search로라도 한번 더 시도
-    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                      target_base, target_map, actual_ld))
-    {
-      // 그래도 실패하면 1-pass 유지
+    if (!strict_path_order_) {
+      // windowed 실패 → global search로라도 한번 더 시도
+      if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+                                        target_base, target_map, actual_ld))
+      {
+        // 그래도 실패하면 1-pass 유지
+        target_base = target_base_1;
+        target_map  = target_map_1;
+        actual_ld   = actual_ld_1;
+      }
+    } else {
+      // strict 모드에서는 경로 순서를 깨지 않도록 1-pass 유지
       target_base = target_base_1;
       target_map  = target_map_1;
       actual_ld   = actual_ld_1;
@@ -635,6 +677,10 @@ void GlobalControlNode::LoadParam()
       lane_decay_         = node["lane_decay"].as<double>();
     if (node["lane_y_bias"])
       lane_y_bias_        = node["lane_y_bias"].as<double>();
+    if (node["strict_path_order"])
+      strict_path_order_  = node["strict_path_order"].as<bool>();
+    if (node["max_index_advance_per_cycle"])
+      max_index_advance_per_cycle_ = node["max_index_advance_per_cycle"].as<int>();
 
     // (선택) topic override도 yaml에 넣고 싶으면
     if (node["global_path_topic"])

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <cstdint>
 
 namespace control
 {
@@ -116,6 +117,8 @@ private:
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
+  bool strict_path_order_{true};      // true면 인덱스 역행/과도한 점프 방지
+  int max_index_advance_per_cycle_{12}; // 한 제어주기 최대 인덱스 전진량
 
   // 조향 튐 방지 
   double prev_steer_cmd_{0.0};
@@ -133,6 +136,8 @@ private:
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;
   std::optional<geometry_msgs::msg::PoseStamped> latest_pose_;
+  std::uint64_t last_path_signature_{0ULL};
+  bool has_path_signature_{false};
 
   // --- ROS interface ---
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
