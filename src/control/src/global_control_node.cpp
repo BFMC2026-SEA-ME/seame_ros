@@ -29,6 +29,7 @@ GlobalControlNode::GlobalControlNode()
   control_point_x_offset_ = declare_parameter("control_point_x_offset", control_point_x_offset_);
   stop_at_goal_ = declare_parameter("stop_at_goal", stop_at_goal_);
   goal_stop_dist_ = declare_parameter("goal_stop_dist", goal_stop_dist_);
+  goal_stop_index_window_ = declare_parameter("goal_stop_index_window", goal_stop_index_window_);
   lane_enable_ = declare_parameter("lane_enable", lane_enable_);
   lane_kp_ = declare_parameter("lane_kp", lane_kp_);
   lane_max_add_ = declare_parameter("lane_max_add", lane_max_add_);
@@ -455,9 +456,17 @@ void GlobalControlNode::on_timer()
   // stop if near goal (last path point)
   if (stop_at_goal_ && !path.poses.empty())
   {
+    bool allow_goal_stop = true;
+    if (strict_path_order_ && path.poses.size() > 1) {
+      const int N = static_cast<int>(path.poses.size());
+      const int idx = std::clamp(last_target_idx_, 0, N - 1);
+      const int remain = (N - 1) - idx;
+      allow_goal_stop = (remain <= std::max(0, goal_stop_index_window_));
+    }
+
     const auto & goal = path.poses.back().pose.position;
     const double dist_to_goal = std::hypot(x - goal.x, y - goal.y);
-    if (dist_to_goal <= goal_stop_dist_)
+    if (allow_goal_stop && dist_to_goal <= goal_stop_dist_)
     {
       goal_reached_ = true;
     }
@@ -692,6 +701,8 @@ void GlobalControlNode::LoadParam()
       stop_at_goal_       = node["stop_at_goal"].as<bool>();
     if (node["goal_stop_dist"])
       goal_stop_dist_     = node["goal_stop_dist"].as<double>();
+    if (node["goal_stop_index_window"])
+      goal_stop_index_window_ = node["goal_stop_index_window"].as<int>();
     if (node["center_line_topic"])
       centerline_topic_   = node["center_line_topic"].as<std::string>();
     if (node["longitudinal_cmd_topic"])

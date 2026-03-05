@@ -116,6 +116,7 @@ private:
   bool steer_debug_          = false;
   bool stop_at_goal_         = true;
   double goal_stop_dist_     = 0.30; // [m]
+  int goal_stop_index_window_{20};   // end 구간으로 진입했을 때만 정지 허용
   bool goal_reached_         = false;
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
