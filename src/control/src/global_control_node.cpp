@@ -41,6 +41,8 @@ GlobalControlNode::GlobalControlNode()
   strict_path_order_ = declare_parameter("strict_path_order", strict_path_order_);
   max_index_advance_per_cycle_ = declare_parameter(
     "max_index_advance_per_cycle", max_index_advance_per_cycle_);
+  max_target_advance_per_cycle_ = declare_parameter(
+    "max_target_advance_per_cycle", max_target_advance_per_cycle_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -109,6 +111,7 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   goal_reached_ = false;
   // 경로가 실제로 바뀐 경우에만 초기화
   last_nearest_idx_ = 0 ; // path가 업데이트되면 최근접 인덱스 초기화 (점프 방지)
+  last_target_idx_ = 0;
   prev_Ld = lookahead_distance_; // 경로 갱신시 Ld도 초기화 (점프 방지)
   lane_steer_lp_ = 0.0;
 }
@@ -249,6 +252,14 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
 
   if (target_idx < 0) {
     target_idx = N - 1; // 끝까지 못 채우면 마지막 점
+  }
+
+  if (strict_path_order_) {
+    last_target_idx_ = std::clamp(last_target_idx_, 0, N - 1);
+    target_idx = std::max(target_idx, last_target_idx_);
+    const int max_adv_tgt = std::max(1, max_target_advance_per_cycle_);
+    target_idx = std::min(target_idx, last_target_idx_ + max_adv_tgt);
+    last_target_idx_ = target_idx;
   }
 
   // 3) target point를 base frame으로 변환 (lateral/forward)
@@ -681,6 +692,8 @@ void GlobalControlNode::LoadParam()
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
       max_index_advance_per_cycle_ = node["max_index_advance_per_cycle"].as<int>();
+    if (node["max_target_advance_per_cycle"])
+      max_target_advance_per_cycle_ = node["max_target_advance_per_cycle"].as<int>();
 
     // (선택) topic override도 yaml에 넣고 싶으면
     if (node["global_path_topic"])

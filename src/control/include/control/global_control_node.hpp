@@ -119,6 +119,8 @@ private:
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
   bool strict_path_order_{true};      // true면 인덱스 역행/과도한 점프 방지
   int max_index_advance_per_cycle_{12}; // 한 제어주기 최대 인덱스 전진량
+  int last_target_idx_{0};
+  int max_target_advance_per_cycle_{20};
 
   // 조향 튐 방지 
   double prev_steer_cmd_{0.0};

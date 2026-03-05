@@ -134,8 +134,8 @@ goal_stop_dist: 0.10 # [m]
 # lane centerline steering correction
 center_line_topic: "/center_line_points"
 lane_enable: true
-lane_kp: 1.6 # 차선 보정 비례 이득 (너무 크면 노이즈에 민감해질 수 있음)
-lane_max_add: 0.18 # [rad] # 최대 보정각 (너무 크면 노이즈에 민감해질 수 있음)
+lane_kp: 1.8 # 차선 보정 비례 이득 (너무 크면 노이즈에 민감해질 수 있음)
+lane_max_add: 0.22 # [rad] # 최대 보정각 (너무 크면 노이즈에 민감해질 수 있음)
 lane_alpha: 0.2 # low-pass filter for lane correction (0-1, 클수록 부드럽지만 반응 느림)
 lane_timeout_s: 0.2
 lane_min_x: 0.35  # 너무 가까우면 잡음에 흔들림, 너무 크면 끊겼을때 보정이 안됨
