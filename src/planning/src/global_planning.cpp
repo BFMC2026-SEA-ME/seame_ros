@@ -330,10 +330,10 @@ public:
         "/global_planning/start_goal_markers", rclcpp::QoS(1).transient_local().reliable());
     }
     start_pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
-      start_pose_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      start_pose_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_start_pose, this, std::placeholders::_1));
     goal_sub_ = create_subscription<std_msgs::msg::String>(
-      goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_goal_msg, this, std::placeholders::_1));
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
@@ -1264,6 +1264,13 @@ private:
   bool replan_from_current_pose(bool force)
   {
     if (!graph_loaded_ || !latest_start_pose_) {
+      if (!graph_loaded_) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000 /*ms*/,
+                             "Cannot replan: graph/path not loaded yet.");
+      } else {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000 /*ms*/,
+                             "Cannot replan: start_pose_topic has no message yet.");
+      }
       return false;
     }
     const auto& p = latest_start_pose_.value();
@@ -1276,6 +1283,8 @@ private:
     }
     start_node_id_ = start_id;
     if (!build_path_cached_safe(start_node_id_, goal_node_id_)) {
+      RCLCPP_WARN(get_logger(), "Replan failed: start=%s goal=%s",
+                  start_node_id_.c_str(), goal_node_id_.c_str());
       return false;
     }
     last_planned_start_ = start_node_id_;
@@ -1287,6 +1296,7 @@ private:
   {
     if (!msg) return;
     latest_start_pose_ = *msg;
+    has_external_start_pose_ = true;
   }
 
   void on_goal_msg(const std_msgs::msg::String::SharedPtr msg)
@@ -1297,10 +1307,53 @@ private:
                            "Ignoring goal update (planning_mode is not click_node).");
       return;
     }
-    const std::string goal = trim_copy(msg->data);
-    if (goal.empty()) return;
+    const std::string raw_goal = trim_copy(msg->data);
+    RCLCPP_INFO(get_logger(), "Goal message received: '%s'", raw_goal.c_str());
+    if (raw_goal.empty()) return;
+
+    std::string goal = raw_goal;
+    if (!nodes_.count(goal)) {
+      // Accept payloads like "47", "'47'", "\"47\"", "node:47", etc.
+      std::string digits;
+      bool collecting = false;
+      for (char c : raw_goal) {
+        if (std::isdigit(static_cast<unsigned char>(c))) {
+          digits.push_back(c);
+          collecting = true;
+        } else if (collecting) {
+          break;
+        }
+      }
+      if (!digits.empty() && nodes_.count(digits)) {
+        goal = digits;
+      }
+    }
+
+    if (!nodes_.count(goal)) {
+      RCLCPP_WARN(get_logger(),
+                  "Ignoring goal update: unknown node id payload='%s'",
+                  raw_goal.c_str());
+      return;
+    }
+
     goal_node_id_ = goal;
-    replan_from_current_pose(true);
+    const bool ok = replan_from_current_pose(true);
+    if (!ok) {
+      // Fallback: if current pose is not ready yet, keep last planned start.
+      if (!nodes_.count(start_node_id_)) {
+        start_node_id_ = DEFAULT_START_NODE_ID;
+      }
+      if (!build_path_cached_safe(start_node_id_, goal_node_id_)) {
+        RCLCPP_WARN(get_logger(),
+                    "Goal received but path build failed (fallback): start=%s goal=%s",
+                    start_node_id_.c_str(), goal_node_id_.c_str());
+      } else {
+        last_planned_start_ = start_node_id_;
+        last_planned_goal_ = goal_node_id_;
+      }
+    } else {
+      RCLCPP_INFO(get_logger(), "Goal updated: %s", goal_node_id_.c_str());
+    }
   }
 
   void publish_start_goal_info()
@@ -1444,6 +1497,11 @@ private:
     out.pose.orientation.w = std::cos(map_yaw * 0.5);
 
     global_pose_pub_->publish(out);
+
+    // Fallback source for click-node replanning if external start pose is absent.
+    if (!has_external_start_pose_) {
+      latest_start_pose_ = out;
+    }
   }
 
 private:
@@ -1499,6 +1557,7 @@ private:
   std::string last_planned_start_;
   std::string last_planned_goal_;
   std::optional<geometry_msgs::msg::PoseStamped> latest_start_pose_;
+  bool has_external_start_pose_{false};
 
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
