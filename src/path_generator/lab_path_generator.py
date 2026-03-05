@@ -44,6 +44,10 @@ DRAG_SMOOTH_WINDOW = 8
 DRAG_SMOOTH_ALPHA = 0.45
 DRAG_SMOOTH_ITER = 2
 BLOCKED_INTERSECTION_NODE_IDS = {"13", "74", "30", "115"}
+SAVE_SMOOTH_ENABLE = True
+SAVE_SMOOTH_ALPHA = 0.22
+SAVE_SMOOTH_ITER = 10
+SAVE_RESAMPLE_DS = RESAMPLE_DS
 
 DRAW_ALL_NODES = True
 NODE_DOT_SIZE = 8
@@ -362,6 +366,37 @@ def smooth_path_local(
             ny = (1.0 - alpha) * cur[i][1] + alpha * ay
             out[i] = (nx, ny)
     return out
+
+
+def smooth_path_global(
+    points: list[tuple[float, float]],
+    alpha: float,
+    iterations: int,
+) -> list[tuple[float, float]]:
+    """Laplacian-like global smoothing while keeping endpoints fixed."""
+    if len(points) < 3 or iterations <= 0:
+        return points[:]
+    a = max(0.0, min(1.0, alpha))
+    out = points[:]
+    for _ in range(iterations):
+        cur = out[:]
+        for i in range(1, len(cur) - 1):
+            ax = 0.5 * (cur[i - 1][0] + cur[i + 1][0])
+            ay = 0.5 * (cur[i - 1][1] + cur[i + 1][1])
+            nx = (1.0 - a) * cur[i][0] + a * ax
+            ny = (1.0 - a) * cur[i][1] + a * ay
+            out[i] = (nx, ny)
+    return out
+
+
+def smooth_and_resample_for_save(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    if len(points) < 2:
+        return points[:]
+    pts = points[:]
+    if SAVE_SMOOTH_ENABLE:
+        pts = smooth_path_global(pts, SAVE_SMOOTH_ALPHA, SAVE_SMOOTH_ITER)
+    pts = resample_polyline(pts, SAVE_RESAMPLE_DS)
+    return pts
 
 
 def nearest_path_index_px(
@@ -921,15 +956,18 @@ def main():
         if len(state["full_nodes"]) < 2 or not state["path_pts"]:
             set_text("Nothing to save yet. Append at least one segment.")
             return
+        smoothed_pts = smooth_and_resample_for_save(state["path_pts"])
+        state["path_pts"] = smoothed_pts
+        draw_path_xy(state["path_pts"])
         pts, yaws, node_ids_out, edge_ids = build_dense_path_and_ids(
-            G, state["full_nodes"], edge_id_map, RESAMPLE_DS, pts_override=state["path_pts"]
+            G, state["full_nodes"], edge_id_map, RESAMPLE_DS, pts_override=smoothed_pts
         )
         if state["used_temp"]:
             node_ids_out = [-1] * len(pts)
             edge_ids = [-1] * len(pts)
         save_path_csv(OUTPUT_PATH, pts, yaws, node_ids_out, edge_ids)
         state["dirty"] = False
-        set_text(f"Saved: {OUTPUT_PATH} (poses={len(pts)})")
+        set_text(f"Saved (smoothed): {OUTPUT_PATH} (poses={len(pts)})")
 
     def on_button_press(event):
         if event.inaxes != ax or event.xdata is None or event.ydata is None:
@@ -1060,11 +1098,10 @@ def main():
             if len(state["path_pts"]) < 3:
                 set_text("No path to smooth yet.")
                 return
-            mid = len(state["path_pts"]) // 2
-            state["path_pts"] = smooth_path_local(state["path_pts"], mid, len(state["path_pts"]), 0.2, 2)
+            state["path_pts"] = smooth_and_resample_for_save(state["path_pts"])
             draw_path_xy(state["path_pts"])
             state["dirty"] = True
-            set_text("Applied global smooth pass. Press 'S' to save.")
+            set_text("Applied global smooth+resample preview. Press 'S' to save.")
             return
 
     draw_start_goal_markers()

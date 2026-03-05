@@ -91,6 +91,7 @@ def generate_launch_description() -> LaunchDescription:
             graphml_path = candidate
             break
 
+    # path 파일 경로 
     # precomputed csv 경로 (repo 우선, 없으면 빈 값)
     default_path_file = ""
     for candidate in (
