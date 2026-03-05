@@ -24,6 +24,7 @@ GlobalControlNode::GlobalControlNode()
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   cmd_topic_   = declare_parameter("cmd_topic",   cmd_topic_);
   centerline_topic_ = declare_parameter("center_line_topic", centerline_topic_);
+  longitudinal_cmd_topic_ = declare_parameter("longitudinal_cmd_topic", longitudinal_cmd_topic_);
   steer_sign_  = declare_parameter("steer_sign",  steer_sign_);
   control_point_x_offset_ = declare_parameter("control_point_x_offset", control_point_x_offset_);
   stop_at_goal_ = declare_parameter("stop_at_goal", stop_at_goal_);
@@ -61,6 +62,10 @@ GlobalControlNode::GlobalControlNode()
     centerline_topic_, lane_qos,
     std::bind(&GlobalControlNode::on_centerline, this, std::placeholders::_1));
 
+  longitudinal_cmd_sub_ = create_subscription<seame_msgs::msg::LongitudinalCommand>(
+    longitudinal_cmd_topic_, cmd_qos,
+    std::bind(&GlobalControlNode::on_longitudinal_cmd, this, std::placeholders::_1));
+
   cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
 
   if (publish_markers_) {
@@ -75,8 +80,8 @@ GlobalControlNode::GlobalControlNode()
     std::bind(&GlobalControlNode::on_timer, this));
 
   RCLCPP_INFO(get_logger(),
-    "GlobalControl node ready | path=%s pose=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
-    path_topic_.c_str(), pose_topic_.c_str(), cmd_topic_.c_str(),
+    "GlobalControl node ready | path=%s pose=%s long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
+    path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
     lookahead_distance_, car_L, base_speed_);
 }
 
@@ -162,6 +167,13 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     center_far_y_ = best_y;
     center_far_stamp_ = msg->header.stamp;
   }
+}
+
+void GlobalControlNode::on_longitudinal_cmd(
+  const seame_msgs::msg::LongitudinalCommand::SharedPtr msg)
+{
+  if (!msg) return;
+  latest_longitudinal_cmd_ = *msg;
 }
 
 double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q)
@@ -610,8 +622,22 @@ void GlobalControlNode::on_timer()
 
   prev_steer_cmd_ = steer_cmd;
 
-  // 속도는 일단 고정(원하면 curvature 기반 감속 추가 가능)
-  double v = std::clamp(base_speed_, min_speed_, max_speed_);
+  // 속도: 기본은 base_speed_, longitudinal command가 있으면 target_speed로 override
+  double requested_speed = base_speed_;
+  if (latest_longitudinal_cmd_.has_value()) {
+    const auto & long_cmd = latest_longitudinal_cmd_.value();
+    if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
+      requested_speed = 0.0;
+    } else {
+      const double target = static_cast<double>(long_cmd.target_speed);
+      if (std::isfinite(target)) {
+        requested_speed = target;
+      }
+    }
+  }
+  double v = (requested_speed <= 0.0)
+    ? 0.0
+    : std::clamp(requested_speed, min_speed_, max_speed_);
 
   ackermann_msgs::msg::AckermannDriveStamped cmd;
   cmd.header.stamp = now;
@@ -668,6 +694,8 @@ void GlobalControlNode::LoadParam()
       goal_stop_dist_     = node["goal_stop_dist"].as<double>();
     if (node["center_line_topic"])
       centerline_topic_   = node["center_line_topic"].as<std::string>();
+    if (node["longitudinal_cmd_topic"])
+      longitudinal_cmd_topic_ = node["longitudinal_cmd_topic"].as<std::string>();
     if (node["lane_enable"])
       lane_enable_        = node["lane_enable"].as<bool>();
     if (node["lane_kp"])

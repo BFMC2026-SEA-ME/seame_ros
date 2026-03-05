@@ -8,6 +8,7 @@
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <seame_msgs/msg/longitudinal_command.hpp>
 
 #include <yaml-cpp/yaml.h>
 
@@ -36,6 +37,7 @@ private:
   void on_path(const nav_msgs::msg::Path::SharedPtr msg);
   void on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
   void on_centerline(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+  void on_longitudinal_cmd(const seame_msgs::msg::LongitudinalCommand::SharedPtr msg);
   void on_timer();
 
   // ===== Pure pursuit helpers =====
@@ -76,6 +78,7 @@ private:
   std::string pose_topic_ = "/global_pose";
   std::string cmd_topic_  = "/ackermann_cmd";
   std::string centerline_topic_ = "/center_line_points";
+  std::string longitudinal_cmd_topic_ = "/longitudinal_cmd";
   std::string config_file_ = "src/Params/config.yaml";
 
   // --- pure pursuit params ---
@@ -138,6 +141,7 @@ private:
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;
   std::optional<geometry_msgs::msg::PoseStamped> latest_pose_;
+  std::optional<seame_msgs::msg::LongitudinalCommand> latest_longitudinal_cmd_;
   std::uint64_t last_path_signature_{0ULL};
   bool has_path_signature_{false};
 
@@ -145,6 +149,7 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr centerline_sub_;
+  rclcpp::Subscription<seame_msgs::msg::LongitudinalCommand>::SharedPtr longitudinal_cmd_sub_;
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;
