@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cctype>
 #include <cstdlib>
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -624,6 +625,173 @@ private:
   // ---------------------------
   // A* path on adjacency list
   // ---------------------------
+  bool load_graph_index_only_safe(const std::string& path)
+  {
+    if (!nodes_.empty() && !edge_id_map_.empty()) {
+      return true;
+    }
+
+    using namespace tinyxml2;
+
+    if (path.empty()) {
+      RCLCPP_WARN(get_logger(), "graphml_path is empty. cannot remap default path ids from graph.");
+      return false;
+    }
+
+    std::ifstream f(path);
+    if (!f.good()) {
+      RCLCPP_WARN(get_logger(), "graphml file not readable for id remap: %s", path.c_str());
+      return false;
+    }
+
+    XMLDocument doc;
+    XMLError ret = doc.LoadFile(path.c_str());
+    if (ret != XML_SUCCESS) {
+      RCLCPP_WARN(get_logger(), "graphml parse failed for id remap. ret=%d msg=%s",
+                  static_cast<int>(ret), doc.ErrorStr());
+      return false;
+    }
+
+    XMLElement* root = doc.RootElement();
+    if (!root) {
+      RCLCPP_WARN(get_logger(), "graphml root is null for id remap.");
+      return false;
+    }
+
+    std::unordered_map<std::string, std::string> key_attr;
+    auto keys = children_by_local(root, "key");
+    for (auto* key : keys) {
+      const char* id = key->Attribute("id");
+      const char* attr_name = key->Attribute("attr.name");
+      if (!attr_name) {
+        attr_name = key->Attribute("attr_name");
+      }
+      if (id && attr_name) {
+        key_attr[id] = attr_name;
+      }
+    }
+
+    XMLElement* graph = first_child_by_local(root, "graph");
+    if (!graph) {
+      RCLCPP_WARN(get_logger(), "graph element missing in graphml for id remap.");
+      return false;
+    }
+
+    nodes_.clear();
+    adj_.clear();
+    edge_id_map_.clear();
+
+    for (auto* node : children_by_local(graph, "node")) {
+      const char* nid = node->Attribute("id");
+      if (!nid) continue;
+
+      double x = std::numeric_limits<double>::quiet_NaN();
+      double y = std::numeric_limits<double>::quiet_NaN();
+      for (auto* data : children_by_local(node, "data")) {
+        const char* key = data->Attribute("key");
+        const char* txt = data->GetText();
+        if (!key || !txt) continue;
+
+        std::string k = key;
+        std::string name;
+        if (key_attr.count(k)) name = key_attr[k];
+        else if (k == "d0") name = "x";
+        else if (k == "d1") name = "y";
+        else name = k;
+
+        try {
+          if (name == "x") x = std::stod(txt);
+          if (name == "y") y = std::stod(txt);
+        } catch (...) {
+          continue;
+        }
+      }
+
+      if (!std::isfinite(x) || !std::isfinite(y)) {
+        continue;
+      }
+      nodes_[nid] = NodeXY{x, y};
+      adj_[nid];
+    }
+
+    int edge_idx = 0;
+    for (auto* edge : children_by_local(graph, "edge")) {
+      const char* src = edge->Attribute("source");
+      const char* dst = edge->Attribute("target");
+      if (!src || !dst) continue;
+      if (!nodes_.count(src) || !nodes_.count(dst)) continue;
+
+      const auto& A = nodes_.at(src);
+      const auto& B = nodes_.at(dst);
+      const double length = dist2d(A.x, A.y, B.x, B.y);
+      adj_[src].push_back(Edge{dst, length});
+      edge_id_map_[EdgeKey{src, dst}] = edge_idx++;
+    }
+
+    if (nodes_.empty() || edge_id_map_.empty()) {
+      RCLCPP_WARN(get_logger(), "graph index load failed for id remap. nodes=%zu edges=%zu",
+                  nodes_.size(), edge_id_map_.size());
+      return false;
+    }
+
+    RCLCPP_INFO(get_logger(), "graph index loaded for default id remap. nodes=%zu edges=%zu",
+                nodes_.size(), edge_id_map_.size());
+    return true;
+  }
+
+  bool infer_raw_ids_from_graph(const std::vector<NodeXY>& raw_pts,
+                                std::vector<int>& raw_edge_ids,
+                                std::vector<int>& raw_node_ids) const
+  {
+    raw_edge_ids.clear();
+    raw_node_ids.clear();
+    if (raw_pts.empty() || nodes_.empty() || edge_id_map_.empty()) {
+      return false;
+    }
+
+    struct SegInfo {
+      NodeXY a;
+      NodeXY b;
+      int edge_id;
+      int node_a;
+      int node_b;
+    };
+
+    std::vector<SegInfo> segs;
+    segs.reserve(edge_id_map_.size());
+    for (const auto& kv : edge_id_map_) {
+      const auto it_a = nodes_.find(kv.first.src);
+      const auto it_b = nodes_.find(kv.first.dst);
+      if (it_a == nodes_.end() || it_b == nodes_.end()) continue;
+      segs.push_back(SegInfo{
+        it_a->second, it_b->second, kv.second, to_int_id(kv.first.src), to_int_id(kv.first.dst)});
+    }
+
+    if (segs.empty()) return false;
+
+    raw_edge_ids.reserve(raw_pts.size());
+    raw_node_ids.reserve(raw_pts.size());
+    for (const auto& p : raw_pts) {
+      double best_d2 = std::numeric_limits<double>::infinity();
+      double best_t = 0.0;
+      size_t best_i = 0;
+
+      for (size_t i = 0; i < segs.size(); ++i) {
+        double t = 0.0;
+        const double d2 = point_seg_dist2(p, segs[i].a, segs[i].b, t);
+        if (d2 < best_d2) {
+          best_d2 = d2;
+          best_t = t;
+          best_i = i;
+        }
+      }
+
+      raw_edge_ids.push_back(segs[best_i].edge_id);
+      raw_node_ids.push_back(best_t <= 0.5 ? segs[best_i].node_a : segs[best_i].node_b);
+    }
+    return true;
+  }
+
   bool astar_safe(const std::string& start, const std::string& goal, std::vector<std::string>& out_path)
   {
     out_path.clear();
@@ -1013,6 +1181,31 @@ private:
     }
     if (!remap_dense_ids(node_ids, cached_node_ids_) && !node_ids.empty()) {
       RCLCPP_WARN(get_logger(), "default path node_ids could not be remapped to dense path.");
+    }
+
+    auto has_any_valid_id = [](const std::vector<int>& ids) {
+      return std::any_of(ids.begin(), ids.end(), [](int v) { return v >= 0; });
+    };
+
+    const bool need_edge_from_graph = !has_any_valid_id(cached_edge_ids_);
+    const bool need_node_from_graph = !has_any_valid_id(cached_node_ids_);
+    if (need_edge_from_graph || need_node_from_graph) {
+      if (load_graph_index_only_safe(graphml_path_)) {
+        std::vector<int> raw_edge_ids_graph;
+        std::vector<int> raw_node_ids_graph;
+        if (infer_raw_ids_from_graph(raw_pts, raw_edge_ids_graph, raw_node_ids_graph)) {
+          if (need_edge_from_graph && remap_dense_ids(raw_edge_ids_graph, cached_edge_ids_)) {
+            RCLCPP_INFO(get_logger(), "default path edge_ids remapped from graphml (csv ids missing/invalid).");
+          }
+          if (need_node_from_graph && remap_dense_ids(raw_node_ids_graph, cached_node_ids_)) {
+            RCLCPP_INFO(get_logger(), "default path node_ids remapped from graphml (csv ids missing/invalid).");
+          }
+        } else {
+          RCLCPP_WARN(get_logger(), "failed to infer graph-based node/edge ids for default path.");
+        }
+      } else {
+        RCLCPP_WARN(get_logger(), "graph index unavailable. default path node/edge ids may stay empty.");
+      }
     }
 
     // TF 앵커는 원본 첫 점 사용 (click_node의 raw start anchor와 동일 의도)
