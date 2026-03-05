@@ -938,12 +938,27 @@ private:
       return false;
     }
 
+    // default mode path를 click_node와 동일 파이프라인으로 후처리
+    const std::vector<NodeXY> raw_pts = pts;
+    if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
+      pts = chaikin_smooth(pts, smoothing_iterations_);
+    } else if (smoothing_method_ == "catmull") {
+      pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
+    } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
+      pts = bspline_smooth(pts, spline_sample_ds_);
+    }
+    pts = resample(pts, RESAMPLE_DS);
+
+    if (pts.size() < 2) {
+      RCLCPP_ERROR(get_logger(), "default path became too short after smoothing/resample: %zu", pts.size());
+      return false;
+    }
+
     nav_msgs::msg::Path msg;
     msg.header.frame_id = default_path_frame_.empty() ? FRAME_ID : default_path_frame_;
     msg.header.stamp = now();
     msg.poses.reserve(pts.size());
 
-    const bool yaw_available = (yaws.size() == pts.size());
     for (size_t i = 0; i < pts.size(); ++i) {
       const auto& p = pts[i];
       geometry_msgs::msg::PoseStamped ps;
@@ -952,37 +967,65 @@ private:
       ps.pose.position.x = p.x;
       ps.pose.position.y = p.y;
       ps.pose.position.z = 0.0;
-      if (yaw_available) {
-        const double yaw = yaws[i];
-        ps.pose.orientation.z = std::sin(yaw * 0.5);
-        ps.pose.orientation.w = std::cos(yaw * 0.5);
-      } else {
-        ps.pose.orientation.w = 1.0;
-      }
+      // click_node 모드와 동일하게 orientation은 사용하지 않음
+      ps.pose.orientation.w = 1.0;
       msg.poses.push_back(ps);
     }
 
     cached_path_ = msg;
     cached_edge_ids_.clear();
     cached_node_ids_.clear();
-    if (edge_ids.size() == pts.size()) cached_edge_ids_ = std::move(edge_ids);
-    if (node_ids.size() == pts.size()) cached_node_ids_ = std::move(node_ids);
 
-    path_start_ = pts.front();
-    path_start_valid_ = true;
-    if (yaw_available) {
-      path_start_yaw_ = yaws.front();
-      path_start_yaw_valid_ = true;
-    } else {
-      path_start_yaw_valid_ = compute_start_yaw(pts, path_start_yaw_);
+    auto remap_dense_ids = [&](const std::vector<int>& raw_ids, std::vector<int>& out_ids) -> bool {
+      out_ids.clear();
+      if (raw_ids.size() != raw_pts.size() || raw_pts.empty() || pts.empty()) {
+        return false;
+      }
+
+      std::vector<double> s_raw(raw_pts.size(), 0.0);
+      for (size_t i = 1; i < raw_pts.size(); ++i) {
+        s_raw[i] = s_raw[i - 1] + dist2d(raw_pts[i - 1].x, raw_pts[i - 1].y, raw_pts[i].x, raw_pts[i].y);
+      }
+      std::vector<double> s_new(pts.size(), 0.0);
+      for (size_t i = 1; i < pts.size(); ++i) {
+        s_new[i] = s_new[i - 1] + dist2d(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
+      }
+
+      out_ids.resize(pts.size(), -1);
+      size_t j = 0;
+      for (size_t i = 0; i < pts.size(); ++i) {
+        const double s = s_new[i];
+        while (j + 1 < s_raw.size() && s_raw[j + 1] < s) {
+          ++j;
+        }
+        size_t best = j;
+        if (j + 1 < s_raw.size() &&
+            std::abs(s_raw[j + 1] - s) < std::abs(s_raw[j] - s)) {
+          best = j + 1;
+        }
+        out_ids[i] = raw_ids[best];
+      }
+      return true;
+    };
+
+    if (!remap_dense_ids(edge_ids, cached_edge_ids_) && !edge_ids.empty()) {
+      RCLCPP_WARN(get_logger(), "default path edge_ids could not be remapped to dense path.");
     }
+    if (!remap_dense_ids(node_ids, cached_node_ids_) && !node_ids.empty()) {
+      RCLCPP_WARN(get_logger(), "default path node_ids could not be remapped to dense path.");
+    }
+
+    // TF 앵커는 원본 첫 점 사용 (click_node의 raw start anchor와 동일 의도)
+    path_start_ = raw_pts.front();
+    path_start_valid_ = true;
+    path_start_yaw_valid_ = compute_start_yaw(pts, path_start_yaw_);
 
     map_tf_initialized_ = false;
     map_odom_published_ = false;
     graph_loaded_ = true;
 
-    RCLCPP_INFO(get_logger(), "Loaded default path file: %s (poses=%zu)",
-                path.c_str(), cached_path_.poses.size());
+    RCLCPP_INFO(get_logger(), "Loaded default path file: %s (raw=%zu -> poses=%zu, smooth=%s)",
+                path.c_str(), raw_pts.size(), cached_path_.poses.size(), smoothing_method_.c_str());
     if (!cached_edge_ids_.empty() && cached_edge_ids_.size() != cached_path_.poses.size()) {
       RCLCPP_WARN(get_logger(), "edge_ids size(%zu) != path poses(%zu)",
                   cached_edge_ids_.size(), cached_path_.poses.size());
