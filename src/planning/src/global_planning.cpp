@@ -429,6 +429,23 @@ private:
     Local
   };
 
+  const char* planning_mode_to_cstr(PlanningMode m) const
+  {
+    switch (m) {
+      case PlanningMode::Default: return "default";
+      case PlanningMode::ClickNode: return "click_node";
+      case PlanningMode::Local: return "local";
+      default: return "default";
+    }
+  }
+
+  void set_runtime_planning_mode(PlanningMode m)
+  {
+    planning_mode_ = m;
+    planning_mode_str_ = planning_mode_to_cstr(m);
+    this->set_parameter(rclcpp::Parameter("planning_mode", planning_mode_str_));
+  }
+
   // ---------------------------
   // Robust GraphML load (never throw)
   // ---------------------------
@@ -1669,6 +1686,11 @@ private:
   {
     if (!msg || !msg->data) return;
     if (planning_mode_ == PlanningMode::ClickNode) return;
+    if (planning_mode_ != PlanningMode::Local) {
+      pre_lane_change_mode_ = planning_mode_;
+      set_runtime_planning_mode(PlanningMode::Local);
+      RCLCPP_INFO(get_logger(), "lane_change_started=true -> runtime planning_mode switched to local");
+    }
     lane_change_active_ = true;
     set_active_path_from_local();
   }
@@ -1679,6 +1701,13 @@ private:
     if (planning_mode_ == PlanningMode::ClickNode) return;
     lane_change_active_ = false;
     set_active_path_global_trimmed_from_pose();
+    if (pre_lane_change_mode_.has_value()) {
+      set_runtime_planning_mode(pre_lane_change_mode_.value());
+      RCLCPP_INFO(get_logger(),
+                  "lane_return_completed=true -> runtime planning_mode restored to %s",
+                  planning_mode_str_.c_str());
+      pre_lane_change_mode_.reset();
+    }
   }
 
   void on_start_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -1918,6 +1947,7 @@ private:
   bool lane_change_active_{false};
   bool local_active_{false};
   size_t global_resume_min_index_{0};
+  std::optional<PlanningMode> pre_lane_change_mode_;
   bool map_tf_initialized_{false};
   double map_tf_x_{0.0};
   double map_tf_y_{0.0};
