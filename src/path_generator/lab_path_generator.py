@@ -600,7 +600,7 @@ def main():
     if DRAW_ALL_NODES:
         xs = [nodes_px[n][0] for n in node_ids]
         ys = [nodes_px[n][1] for n in node_ids]
-        ax.scatter(xs, ys, s=NODE_DOT_SIZE)
+        ax.scatter(xs, ys, s=NODE_DOT_SIZE, c="red")
     blocked_nodes_in_graph = [n for n in BLOCKED_INTERSECTION_NODE_IDS if n in G.nodes]
     if blocked_nodes_in_graph:
         bxs = [nodes_px[n][0] for n in blocked_nodes_in_graph]
