@@ -162,7 +162,7 @@ lane_enable: true
 
 # lane 보정 P 이득 (delta_lane = -lane_kp * y_far)
 # 값 ↑ : 차선 복귀 강함 / 과하면 좌우 흔들림 증가
-lane_kp: 2.6
+lane_kp: 2.5
 
 # lane 보정 단독 최대 조향각 [rad]
 # 값 ↑ : 이탈 복귀 강해짐 / 과하면 급조향으로 불안정
