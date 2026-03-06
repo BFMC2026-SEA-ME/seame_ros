@@ -1660,7 +1660,7 @@ private:
       }
     }
 
-    if (planning_mode_ == PlanningMode::Local && lane_change_active_) {
+    if (lane_change_active_) {
       set_active_path_from_local();
     }
   }
@@ -1668,7 +1668,7 @@ private:
   void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg || !msg->data) return;
-    if (planning_mode_ != PlanningMode::Local) return;
+    if (planning_mode_ == PlanningMode::ClickNode) return;
     lane_change_active_ = true;
     set_active_path_from_local();
   }
@@ -1676,7 +1676,7 @@ private:
   void on_lane_return_completed(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg || !msg->data) return;
-    if (planning_mode_ != PlanningMode::Local) return;
+    if (planning_mode_ == PlanningMode::ClickNode) return;
     lane_change_active_ = false;
     set_active_path_global_trimmed_from_pose();
   }
