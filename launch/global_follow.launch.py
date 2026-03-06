@@ -214,6 +214,7 @@ def generate_launch_description() -> LaunchDescription:
             "spline_alpha": 0.5,
             "graphml_path": str(graphml_path) if graphml_path is not None else "",
             "planning_mode": LaunchConfiguration("planning_mode"),
+            "enable_lane_change_switch": False,
             "default_path_file": LaunchConfiguration("default_path_file"),
             "default_path_frame": LaunchConfiguration("default_path_frame"),
             "publish_start_goal_markers": LaunchConfiguration("use_rviz"),

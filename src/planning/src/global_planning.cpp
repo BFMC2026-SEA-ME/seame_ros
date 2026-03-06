@@ -298,6 +298,7 @@ public:
     local_path_topic_ = declare_parameter("local_path_topic", local_path_topic_);
     lane_change_started_topic_ = declare_parameter("lane_change_started_topic", lane_change_started_topic_);
     lane_return_completed_topic_ = declare_parameter("lane_return_completed_topic", lane_return_completed_topic_);
+    enable_lane_change_switch_ = declare_parameter("enable_lane_change_switch", enable_lane_change_switch_);
     replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
     smoothing_iterations_ = declare_parameter("smoothing_iterations", smoothing_iterations_);
     smoothing_method_ = declare_parameter("smoothing_method", smoothing_method_);
@@ -417,6 +418,8 @@ public:
                 local_path_topic_.c_str(),
                 lane_change_started_topic_.c_str(),
                 lane_return_completed_topic_.c_str());
+    RCLCPP_INFO(get_logger(), "lane-change path switch: %s",
+                enable_lane_change_switch_ ? "enabled" : "disabled");
     RCLCPP_INFO(get_logger(),
                 "Turn constraint: max_turn_deg=%.1f backtrack=%s penalty=%.2f",
                 max_turn_deg_, forbid_backtrack_ ? "true" : "false", turn_penalty_);
@@ -1677,7 +1680,7 @@ private:
       }
     }
 
-    if (lane_change_active_) {
+    if (enable_lane_change_switch_ && lane_change_active_) {
       set_active_path_from_local();
     }
   }
@@ -1685,6 +1688,7 @@ private:
   void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg || !msg->data) return;
+    if (!enable_lane_change_switch_) return;
     if (planning_mode_ == PlanningMode::ClickNode) return;
     if (planning_mode_ != PlanningMode::Local) {
       pre_lane_change_mode_ = planning_mode_;
@@ -1698,6 +1702,7 @@ private:
   void on_lane_return_completed(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg || !msg->data) return;
+    if (!enable_lane_change_switch_) return;
     if (planning_mode_ == PlanningMode::ClickNode) return;
     lane_change_active_ = false;
     set_active_path_global_trimmed_from_pose();
@@ -1948,6 +1953,7 @@ private:
   bool local_active_{false};
   size_t global_resume_min_index_{0};
   std::optional<PlanningMode> pre_lane_change_mode_;
+  bool enable_lane_change_switch_{false};
   bool map_tf_initialized_{false};
   double map_tf_x_{0.0};
   double map_tf_y_{0.0};
