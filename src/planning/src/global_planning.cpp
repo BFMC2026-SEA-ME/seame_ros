@@ -5,6 +5,7 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/int32_multi_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
@@ -294,6 +295,9 @@ public:
     goal_node_id_ = declare_parameter("goal_node_id", goal_node_id_);
     start_pose_topic_ = declare_parameter("start_pose_topic", start_pose_topic_);
     goal_topic_ = declare_parameter("goal_topic", goal_topic_);
+    local_path_topic_ = declare_parameter("local_path_topic", local_path_topic_);
+    lane_change_started_topic_ = declare_parameter("lane_change_started_topic", lane_change_started_topic_);
+    lane_return_completed_topic_ = declare_parameter("lane_return_completed_topic", lane_return_completed_topic_);
     replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
     smoothing_iterations_ = declare_parameter("smoothing_iterations", smoothing_iterations_);
     smoothing_method_ = declare_parameter("smoothing_method", smoothing_method_);
@@ -336,6 +340,15 @@ public:
     goal_sub_ = create_subscription<std_msgs::msg::String>(
       goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_goal_msg, this, std::placeholders::_1));
+    local_path_sub_ = create_subscription<nav_msgs::msg::Path>(
+      local_path_topic_, rclcpp::QoS(rclcpp::KeepLast(1)).best_effort(),
+      std::bind(&GlobalPlanningNode::on_local_path, this, std::placeholders::_1));
+    lane_change_started_sub_ = create_subscription<std_msgs::msg::Bool>(
+      lane_change_started_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
+      std::bind(&GlobalPlanningNode::on_lane_change_started, this, std::placeholders::_1));
+    lane_return_completed_sub_ = create_subscription<std_msgs::msg::Bool>(
+      lane_return_completed_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
+      std::bind(&GlobalPlanningNode::on_lane_return_completed, this, std::placeholders::_1));
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
       std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
@@ -367,12 +380,15 @@ public:
     const bool initial_load_ok = (planning_mode_ == PlanningMode::ClickNode)
       ? load_graphml_safe(graphml_path_)
       : load_default_path_safe(default_path_file_);
+    if (initial_load_ok) {
+      set_active_path_from_global();
+    }
 
     RCLCPP_INFO(get_logger(), "global_planning node started.");
     RCLCPP_INFO(get_logger(), "planning_mode=%s",
                 planning_mode_str_.c_str());
     if (planning_mode_ == PlanningMode::Local) {
-      RCLCPP_WARN(get_logger(), "planning_mode=local is not implemented yet. Using default path.");
+      RCLCPP_INFO(get_logger(), "planning_mode=local: global/local path switching enabled by lane change topics.");
     }
     if (planning_mode_ != PlanningMode::ClickNode) {
       RCLCPP_INFO(get_logger(), "default_path_file=%s frame=%s",
@@ -397,6 +413,10 @@ public:
     RCLCPP_INFO(get_logger(),
                 "global_pose: topic=%s odom_topic=%s",
                 global_pose_topic_.c_str(), odom_topic_.c_str());
+    RCLCPP_INFO(get_logger(), "local mode topics: local_path=%s lane_start=%s lane_return=%s",
+                local_path_topic_.c_str(),
+                lane_change_started_topic_.c_str(),
+                lane_return_completed_topic_.c_str());
     RCLCPP_INFO(get_logger(),
                 "Turn constraint: max_turn_deg=%.1f backtrack=%s penalty=%.2f",
                 max_turn_deg_, forbid_backtrack_ ? "true" : "false", turn_penalty_);
@@ -1216,6 +1236,9 @@ private:
     map_tf_initialized_ = false;
     map_odom_published_ = false;
     graph_loaded_ = true;
+    if (!local_active_) {
+      set_active_path_from_global();
+    }
 
     RCLCPP_INFO(get_logger(), "Loaded default path file: %s (raw=%zu -> poses=%zu, smooth=%s)",
                 path.c_str(), raw_pts.size(), cached_path_.poses.size(), smoothing_method_.c_str());
@@ -1453,6 +1476,9 @@ private:
     cached_edge_ids_ = std::move(edge_ids);
     cached_node_ids_ = std::move(node_ids_dense);
     graph_loaded_ = true;
+    if (!local_active_) {
+      set_active_path_from_global();
+    }
 
     path_start_ = start_raw;
     path_start_valid_ = true;
@@ -1526,6 +1552,133 @@ private:
     last_planned_start_ = start_node_id_;
     last_planned_goal_ = goal_node_id_;
     return true;
+  }
+
+  void set_active_path_from_global()
+  {
+    selected_path_ = cached_path_;
+    selected_edge_ids_ = cached_edge_ids_;
+    selected_node_ids_ = cached_node_ids_;
+    local_active_ = false;
+  }
+
+  bool nearest_path_index_from_pose(const nav_msgs::msg::Path& path,
+                                    const geometry_msgs::msg::PoseStamped& pose,
+                                    size_t min_index,
+                                    size_t& out_idx) const
+  {
+    if (path.poses.empty()) return false;
+    const size_t begin = std::min(min_index, path.poses.size() - 1);
+    const double px = pose.pose.position.x;
+    const double py = pose.pose.position.y;
+
+    size_t best = begin;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (size_t i = begin; i < path.poses.size(); ++i) {
+      const double dx = path.poses[i].pose.position.x - px;
+      const double dy = path.poses[i].pose.position.y - py;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best_d2 = d2;
+        best = i;
+      }
+    }
+    out_idx = best;
+    return std::isfinite(best_d2);
+  }
+
+  void set_active_path_global_trimmed_from_pose()
+  {
+    if (!latest_start_pose_.has_value() || cached_path_.poses.size() < 2) {
+      set_active_path_from_global();
+      return;
+    }
+
+    size_t idx = 0;
+    if (!nearest_path_index_from_pose(cached_path_, latest_start_pose_.value(), global_resume_min_index_, idx)) {
+      set_active_path_from_global();
+      return;
+    }
+    if (idx + 2 >= cached_path_.poses.size()) {
+      idx = (cached_path_.poses.size() > 2) ? (cached_path_.poses.size() - 2) : 0;
+    }
+
+    global_resume_min_index_ = idx;
+    selected_path_ = cached_path_;
+    selected_path_.poses.erase(selected_path_.poses.begin(),
+                               selected_path_.poses.begin() + idx);
+
+    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
+      selected_edge_ids_.assign(cached_edge_ids_.begin() + idx, cached_edge_ids_.end());
+    } else {
+      selected_edge_ids_.clear();
+    }
+    if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
+      selected_node_ids_.assign(cached_node_ids_.begin() + idx, cached_node_ids_.end());
+    } else {
+      selected_node_ids_.clear();
+    }
+    local_active_ = false;
+    RCLCPP_INFO(get_logger(), "Switched to global path from nearest index=%zu/%zu",
+                idx, cached_path_.poses.size());
+  }
+
+  void set_active_path_from_local()
+  {
+    if (!local_path_valid_ || local_path_cache_.poses.size() < 2) {
+      RCLCPP_WARN(get_logger(), "Local path is not ready. keep global path.");
+      return;
+    }
+    selected_path_ = local_path_cache_;
+    selected_edge_ids_ = local_edge_ids_;
+    selected_node_ids_ = local_node_ids_;
+    local_active_ = true;
+    RCLCPP_INFO(get_logger(), "Switched to local path. poses=%zu", selected_path_.poses.size());
+  }
+
+  void on_local_path(const nav_msgs::msg::Path::SharedPtr msg)
+  {
+    if (!msg || msg->poses.size() < 2) {
+      return;
+    }
+    local_path_cache_ = *msg;
+    local_path_valid_ = true;
+
+    local_edge_ids_.clear();
+    local_node_ids_.clear();
+    std::vector<NodeXY> pts;
+    pts.reserve(local_path_cache_.poses.size());
+    for (const auto& ps : local_path_cache_.poses) {
+      pts.push_back(NodeXY{ps.pose.position.x, ps.pose.position.y});
+    }
+    if (load_graph_index_only_safe(graphml_path_)) {
+      std::vector<int> raw_edge_ids;
+      std::vector<int> raw_node_ids;
+      if (infer_raw_ids_from_graph(pts, raw_edge_ids, raw_node_ids)) {
+        local_edge_ids_ = std::move(raw_edge_ids);
+        local_node_ids_ = std::move(raw_node_ids);
+      }
+    }
+
+    if (planning_mode_ == PlanningMode::Local && lane_change_active_) {
+      set_active_path_from_local();
+    }
+  }
+
+  void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
+  {
+    if (!msg || !msg->data) return;
+    if (planning_mode_ != PlanningMode::Local) return;
+    lane_change_active_ = true;
+    set_active_path_from_local();
+  }
+
+  void on_lane_return_completed(const std_msgs::msg::Bool::SharedPtr msg)
+  {
+    if (!msg || !msg->data) return;
+    if (planning_mode_ != PlanningMode::Local) return;
+    lane_change_active_ = false;
+    set_active_path_global_trimmed_from_pose();
   }
 
   void on_start_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -1682,24 +1835,28 @@ private:
       return;
     }
 
+    if (selected_path_.poses.empty()) {
+      set_active_path_from_global();
+    }
+
     // stamp refresh & publish
     const rclcpp::Time t = now();
-    cached_path_.header.stamp = t;
+    selected_path_.header.stamp = t;
 
-    for (auto& ps : cached_path_.poses) {
+    for (auto& ps : selected_path_.poses) {
       ps.header.stamp = t;
     }
 
-    path_pub_->publish(cached_path_);
+    path_pub_->publish(selected_path_);
 
-    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
+    if (!selected_edge_ids_.empty() && selected_edge_ids_.size() == selected_path_.poses.size()) {
       std_msgs::msg::Int32MultiArray edge_ids_msg;
-      edge_ids_msg.data = cached_edge_ids_;
+      edge_ids_msg.data = selected_edge_ids_;
       edge_ids_pub_->publish(edge_ids_msg);
     }
-    if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
+    if (!selected_node_ids_.empty() && selected_node_ids_.size() == selected_path_.poses.size()) {
       std_msgs::msg::Int32MultiArray node_ids_msg;
-      node_ids_msg.data = cached_node_ids_;
+      node_ids_msg.data = selected_node_ids_;
       node_ids_pub_->publish(node_ids_msg);
     }
   }
@@ -1751,6 +1908,16 @@ private:
   nav_msgs::msg::Path cached_path_;
   std::vector<int> cached_edge_ids_;
   std::vector<int> cached_node_ids_;
+  nav_msgs::msg::Path selected_path_;
+  std::vector<int> selected_edge_ids_;
+  std::vector<int> selected_node_ids_;
+  nav_msgs::msg::Path local_path_cache_;
+  std::vector<int> local_edge_ids_;
+  std::vector<int> local_node_ids_;
+  bool local_path_valid_{false};
+  bool lane_change_active_{false};
+  bool local_active_{false};
+  size_t global_resume_min_index_{0};
   bool map_tf_initialized_{false};
   double map_tf_x_{0.0};
   double map_tf_y_{0.0};
@@ -1774,6 +1941,9 @@ private:
   bool publish_start_goal_markers_{true};
   std::string start_pose_topic_{"/global_pose"};
   std::string goal_topic_{"/global_planning/goal_node_id"};
+  std::string local_path_topic_{"/local_path"};
+  std::string lane_change_started_topic_{"/lane_change_started"};
+  std::string lane_return_completed_topic_{"/lane_return_completed"};
   double replan_rate_hz_{0.0};
   int smoothing_iterations_{1};
   std::string smoothing_method_{"cubic"};
@@ -1804,6 +1974,9 @@ private:
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr goal_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr local_path_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_change_started_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_return_completed_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
