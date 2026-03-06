@@ -162,15 +162,15 @@ lane_enable: true
 
 # lane 보정 P 이득 (delta_lane = -lane_kp * y_far)
 # 값 ↑ : 차선 복귀 강함 / 과하면 좌우 흔들림 증가
-lane_kp: 2.3
+lane_kp: 2.5
 
 # lane 보정 단독 최대 조향각 [rad]
 # 값 ↑ : 이탈 복귀 강해짐 / 과하면 급조향으로 불안정
-lane_max_add: 0.28
+lane_max_add: 0.3
 
 # lane 보정 저역통과필터 alpha (0~1)
 # 값 ↑ : 반응 빠름(노이즈 영향 ↑), 값 ↓ : 부드러움(반응 느림)
-lane_alpha: 0.2
+lane_alpha: 0.3
 
 # lane 데이터 타임아웃 [s]
 # 이 시간보다 오래된 centerline은 무효 처리
@@ -201,7 +201,7 @@ lane_y_bias: -0.025
 # global path(PP) 조향 gain
 # 값 ↑ : global path 추종 힘 증가 (lane 보정 상대 약화)
 # 값 ↓ : lane 보정 상대 강화 (과하면 global 경로 형상 무시 가능)
-g_steergain: 0.85
+g_steergain: 0.9
 
 
 
