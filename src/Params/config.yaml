@@ -174,7 +174,7 @@ lane_alpha: 0.3
 
 # lane 데이터 타임아웃 [s]
 # 이 시간보다 오래된 centerline은 무효 처리
-lane_timeout_s: 0.15
+lane_timeout_s: 0.1
 
 # far-point 후보 x 최소값 [m] (base_link 전방거리)
 # 너무 작으면 근거리 노이즈를 따라 흔들릴 수 있음
@@ -182,7 +182,7 @@ lane_min_x: 0.35
 
 # far-point 후보 x 최대값 [m]
 # 너무 먼 점(오검출/왜곡) 제외. <=0이면 최대 필터 비활성
-lane_max_x: 0.8
+lane_max_x: 0.6
 
 # far-point 후보 |y| 최대값 [m]
 # 차선으로 보기 어려운 측방 외란 점 제거
