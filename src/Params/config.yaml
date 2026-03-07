@@ -178,7 +178,7 @@ lane_timeout_s: 0.1
 
 # far-point 후보 x 최소값 [m] (base_link 전방거리)
 # 너무 작으면 근거리 노이즈를 따라 흔들릴 수 있음
-lane_min_x: 0.35
+lane_min_x: 0.4
 
 # far-point 후보 x 최대값 [m]
 # 너무 먼 점(오검출/왜곡) 제외. <=0이면 최대 필터 비활성
