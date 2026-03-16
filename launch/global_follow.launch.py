@@ -4,8 +4,9 @@ Launch global planning and control nodes together.
 Usage: ros2 launch <package> global_follow.launch.py [use_rviz:=true] [use_map_odom:=true]
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, RegisterEventHandler
 from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessStart
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import os
@@ -14,12 +15,6 @@ from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description() -> LaunchDescription:
-    # CameraNode = Node(
-    #     package="perception",
-    #     executable="CameraProcessing",
-    #     name="CameraProcessing_node",
-    #     output="screen",
-    # )
 
     use_map_odom_arg = DeclareLaunchArgument(
         "use_map_odom",
@@ -69,17 +64,9 @@ def generate_launch_description() -> LaunchDescription:
     if not os.path.exists(lane_filtering_param):
         lane_filtering_param = str(params_dir / "lane_filtering.yaml")
 
-    # map image 경로 (repo map 우선, 없으면 perception share)
-    map_image_path = None
-    for candidate in (
-        repo_root / "src" / "map" / "lab" / "lab_track.pgm",
-        repo_root / "src" / "map" / "lab" / "lab_track.png",
-        Path(perception_share) / "maps" / "lab_track.pgm",
-        Path(perception_share) / "maps" / "lab_track.png",
-    ):
-        if candidate.exists():
-            map_image_path = candidate
-            break
+
+    # 사용할 맵 이미지 파일명.
+    map_image_name = "lab_track.pgm"
 
     # graphml 경로 (repo 우선, 없으면 perception share)
     graphml_path = None
@@ -179,19 +166,18 @@ def generate_launch_description() -> LaunchDescription:
     )
 
     map_making_params = {
+        "image_path": map_image_name,
         "publish_map_to_odom_tf": False,
         "use_sim_time": use_sim_time,
     }
-    if map_image_path is not None:
-        map_making_params["image_path"] = str(map_image_path)
 
-    # map_making = Node(
-    #     package="perception",
-    #     executable="lab_map_making.py",
-    #     name="map_making",
-    #     output="screen",
-    #     parameters=[map_making_params],
-    # )
+    map_making = Node(
+        package="perception",
+        executable="lab_map_making.py",
+        name="map_making",
+        output="screen",
+        parameters=[map_making_params],
+    )
 
     PlanningNode = Node(
         package="planning",
@@ -258,6 +244,19 @@ def generate_launch_description() -> LaunchDescription:
         condition=IfCondition(LaunchConfiguration("use_rviz")),
     )
 
+    launch_remaining_nodes = RegisterEventHandler(
+        OnProcessStart( #map 먼저 띄워지고 다른 노드들이 띄워지게 
+            target_action=map_making,
+            on_start=[
+                lane_detection_ipm,
+                pf_localizer,
+                PlanningNode,
+                controlNode,
+                rviz_node,
+            ],
+        )
+    )
+
     return LaunchDescription([
         use_rviz_arg,
         rviz_config_arg,
@@ -270,10 +269,6 @@ def generate_launch_description() -> LaunchDescription:
         planning_mode_arg,
         default_path_file_arg,
         default_path_frame_arg,
-        # map_making,
-        lane_detection_ipm,
-        pf_localizer,
-        PlanningNode,
-        controlNode,
-        rviz_node,
+        map_making,
+        launch_remaining_nodes,
     ])

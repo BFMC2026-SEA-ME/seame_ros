@@ -20,26 +20,35 @@ class SimpleMapPublisher(Node):
     def __init__(self):
         super().__init__('simple_map_publisher')
 
-        # 파라미터
-        def _candidate_map_paths():
-            candidates = []
+        # 노드 파라미터와 맵 탐색 경로를 준비한다.
+        def _map_search_dirs():
+            directories = []
             try:
                 share_dir = get_package_share_directory('perception')
-                candidates.extend([
-                    Path(share_dir) / 'maps' / 'lab_track.pgm',
-                    Path(share_dir) / 'maps' / 'lab_track.png',
-                    Path(share_dir) / 'maps' / 'lab_track.jpg',
-                ])
+                directories.append(Path(share_dir) / 'maps')
             except Exception:
                 pass
 
-            # fallback: repo src/map/lab/
+            # 설치본 share에 맵이 없으면 repo 내부 원본 경로를 fallback으로 사용한다.
             repo_root = Path(__file__).resolve().parents[3]
-            candidates.extend([
-                repo_root / 'src' / 'map' / 'lab' / 'lab_track.pgm',
-                repo_root / 'src' / 'map' / 'lab' / 'lab_track.png',
-                repo_root / 'src' / 'map' / 'lab' / 'lab_track.jpg',
-            ])
+            directories.append(repo_root / 'src' / 'map' / 'lab')
+            return directories
+
+        def _candidate_map_paths(requested_path: str = ""):
+            candidates = []
+
+            if requested_path:
+                requested = Path(requested_path).expanduser()
+                candidates.append(requested)
+                for directory in _map_search_dirs():
+                    candidates.append(directory / requested.name)
+
+            for directory in _map_search_dirs():
+                candidates.extend([
+                    directory / 'lab_track.pgm',
+                    directory / 'lab_track.png',
+                    directory / 'lab_track.jpg',
+                ])
             return candidates
 
         def _default_map_path() -> str:
@@ -58,7 +67,7 @@ class SimpleMapPublisher(Node):
         self.declare_parameter('origin_yaw', 0.0)
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('publish_map_to_odom_tf', True)
-        # use_sim_time is often pre-declared by launch; avoid double declaration
+        # launch에서 미리 선언된 경우가 많아서 중복 선언을 피한다.
         if not self.has_parameter('use_sim_time'):
             self.declare_parameter('use_sim_time', False)
 
@@ -76,7 +85,9 @@ class SimpleMapPublisher(Node):
                 f"Invalid image_path: {image_path}. Trying fallback candidates."
             )
             image_path = ""
-            for candidate in _candidate_map_paths():
+            for candidate in _candidate_map_paths(
+                self.get_parameter('image_path').get_parameter_value().string_value
+            ):
                 if candidate.exists():
                     image_path = str(candidate)
                     break
@@ -85,7 +96,7 @@ class SimpleMapPublisher(Node):
             self.get_logger().error(f"No valid map image found. image_path: {image_path}")
             raise SystemExit
 
-        # PGM 그대로 읽어서 occupancygrid로 변환
+        # 흑백 맵 이미지를 읽어 OccupancyGrid로 변환한다.
         self.get_logger().info(f"Loading map image: {image_path}")
         img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
         if img is None:
@@ -94,15 +105,13 @@ class SimpleMapPublisher(Node):
 
         height, width = img.shape[:2]
 
-        # 좌표계 기준: 원점=왼쪽 아래, x=오른쪽, y=위
-        # 이미지 좌표는 원점이 왼쪽 위이므로 상하 플립으로 y축을 맞춘다.
+        # ROS map 좌표계는 좌하단 원점, 이미지 좌표계는 좌상단 원점이므로
+        # y축 방향을 맞추기 위해 상하 반전한다.
         img = cv2.flip(img, 0)
 
-        # 0(흰색)~255(검정) → 0~100
-        # 흰색 = free(0), 검정 = occupied(100)
-        # occ = 100 - (img.astype(np.float32) / 255.0 * 100.0)
-        # occ = np.clip(occ, 0, 100).astype(np.int8)
-
+        # OpenCV grayscale 기준으로 0=검정, 255=흰색이다.
+        # 현재 변환식은 검정 픽셀을 free(0), 흰 픽셀을 occupied(100)로 보낸다.
+        # 따라서 검은 바탕 + 흰 차선 이미지라면 RViz에서는 흰 바탕 + 검은 차선으로 보인다.
         occ = (img.astype(np.float32) / 255.0 * 100.0)
         occ = np.clip(occ, 0, 100).astype(np.int8)
 
@@ -125,7 +134,7 @@ class SimpleMapPublisher(Node):
 
         self.grid.data = occ.flatten().tolist()
 
-        # Publish a static TF map -> odom so RViz has a map frame (identity by default).
+        # 필요하면 map -> odom 정적 TF를 identity로 한 번 내보낸다.
         if publish_map_to_odom_tf:
             self.tf_broadcaster = tf2_ros.StaticTransformBroadcaster(self)
             tf_msg = TransformStamped()
@@ -138,7 +147,7 @@ class SimpleMapPublisher(Node):
             tf_msg.transform.rotation.w = 1.0
             self.tf_broadcaster.sendTransform(tf_msg)
 
-        # Publish /map with transient_local durability to match typical map QoS.
+        # /map은 일반적인 map server와 맞추기 위해 transient_local QoS로 퍼블리시한다.
         map_qos = QoSProfile(
             history=QoSHistoryPolicy.KEEP_LAST,
             depth=1,
@@ -147,7 +156,7 @@ class SimpleMapPublisher(Node):
         )
         self.pub = self.create_publisher(OccupancyGrid, '/map', map_qos)
 
-        # 1Hz로 계속 퍼블리시 → QoS 꼬여도 RViz가 언젠간 받음
+        # 정적 맵이지만 1Hz로 반복 송신해서 늦게 붙은 구독자도 받을 수 있게 한다.
         self.timer = self.create_timer(1.0, self.timer_cb)
 
         self.get_logger().info(

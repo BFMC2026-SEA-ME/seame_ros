@@ -6,6 +6,7 @@ Usage: ros2 launch <package> lane_follow.launch.py
 from launch import LaunchDescription
 from launch_ros.actions import Node
 
+# simple lane detection and following with rospy
 
 def generate_launch_description() -> LaunchDescription:
     CameraNode = Node(
