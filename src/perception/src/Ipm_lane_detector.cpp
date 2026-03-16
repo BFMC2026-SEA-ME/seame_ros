@@ -1,3 +1,4 @@
+#include <array>
 #include <memory>
 #include <vector>
 #include <string>
@@ -37,36 +38,40 @@ using std::placeholders::_1;
 //  - 마스크 픽셀을 차량 좌표계 포인트로 샘플링하여 PointCloud2 발행
 // -----------------------------------------------------------------------------
 
+// YAML/ROS 파라미터로 읽은 값을 한곳에 모아두는 내부 설정 구조체 , 디폴트 값 설정
 struct IpmLaneParams
 {
   double lane_width = 0.35;
   double cam_height = 0.2742;
   double cam_pitch = 0.421149;
-  double cam_x = -0.032;  // 좌표 오프셋 값 (카메라 중심에서 차량 중심까지의 거리)
-  double cam_y = 0.0;
-  double cam_z = 0.24;
+  double cam_x = -0.032;  // 좌표 오프셋 값 (카메라 중심에서 base_link 까지의 거리)
 
+  // IPM 변환과 샘플링 범위 설정
   double x_min = 0.2;
   double x_max = 1.5;
   double y_min = -0.6;
   double y_max = 0.6;
 
+  // bird eye view 이미지 해상도 
   int bev_width = 240;
   int bev_height = 180;
 
+  // 샘플링과 필터링 관련 파라미터
   double x_filter_min = 0.15;
   double x_filter_max = 1.0;
 
+  // 차선 폭과 중심선 필터링 관련 파라미터
   double hsv_s_max = 60.0;
   double hsv_v_min = 200.0;
   int bgr_white_min = 150;
 
+  // 샘플링과 디버그 관련 파라미터
   int downsample_stride = 4;
   int target_points = 200;
   int morph_kernel_size = 3;
   bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
 
-  // 차선 중심 기반 노이즈 제거
+  // 차선 중심 기반 노이즈 제거 변수
   bool centerline_filter = true;
   double lane_center_margin = 0.05;
   double lane_edge_min = 0.13;
@@ -78,6 +83,66 @@ struct IpmLaneParams
   bool centerline_use_lower_half = true;
 };
 
+template<typename T>
+struct ParamDesc
+{
+  const char * name;
+  T IpmLaneParams::* member;
+};
+
+constexpr std::array<ParamDesc<double>, 17> kDoubleParams{{
+  {"lane_width", &IpmLaneParams::lane_width},
+  {"cam_height", &IpmLaneParams::cam_height},
+  {"cam_pitch", &IpmLaneParams::cam_pitch},
+  {"cam_x", &IpmLaneParams::cam_x},
+  {"x_min", &IpmLaneParams::x_min},
+  {"x_max", &IpmLaneParams::x_max},
+  {"y_min", &IpmLaneParams::y_min},
+  {"y_max", &IpmLaneParams::y_max},
+  {"x_filter_min", &IpmLaneParams::x_filter_min},
+  {"x_filter_max", &IpmLaneParams::x_filter_max},
+  {"hsv_s_max", &IpmLaneParams::hsv_s_max},
+  {"hsv_v_min", &IpmLaneParams::hsv_v_min},
+  {"lane_center_margin", &IpmLaneParams::lane_center_margin},
+  {"lane_edge_min", &IpmLaneParams::lane_edge_min},
+  {"lane_edge_max", &IpmLaneParams::lane_edge_max},
+  {"x_bin_size", &IpmLaneParams::x_bin_size},
+  {"centerline_track_y_window", &IpmLaneParams::centerline_track_y_window},
+}};
+
+constexpr std::array<ParamDesc<int>, 6> kIntParams{{
+  {"bev_width", &IpmLaneParams::bev_width},
+  {"bev_height", &IpmLaneParams::bev_height},
+  {"bgr_white_min", &IpmLaneParams::bgr_white_min},
+  {"downsample_stride", &IpmLaneParams::downsample_stride},
+  {"target_points", &IpmLaneParams::target_points},
+  {"morph_kernel_size", &IpmLaneParams::morph_kernel_size},
+}};
+
+constexpr std::array<ParamDesc<bool>, 5> kBoolParams{{
+  {"img_debug", &IpmLaneParams::img_debug},
+  {"centerline_filter", &IpmLaneParams::centerline_filter},
+  {"centerline_require_both", &IpmLaneParams::centerline_require_both},
+  {"centerline_track", &IpmLaneParams::centerline_track},
+  {"centerline_use_lower_half", &IpmLaneParams::centerline_use_lower_half},
+}};
+
+double param_value_as(const rclcpp::Parameter & param, double)
+{
+  return param.as_double();
+}
+
+int param_value_as(const rclcpp::Parameter & param, int)
+{
+  return param.as_int();
+}
+
+bool param_value_as(const rclcpp::Parameter & param, bool)
+{
+  return param.as_bool();
+}
+
+// 파라미터 조합이 계산 가능한 범위인지 검사 & load 할때 검사해서 이상하면 반영 x 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
 {
   if (cfg.bev_width <= 0 || cfg.bev_height <= 0) {
@@ -143,6 +208,7 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
 class IpmGeometry
 {
 public:
+  // 파라미터 변경 시 IPM 범위와 LUT를 다시 계산한다.
   void set_params(const IpmLaneParams & cfg)
   {
     cam_height_ = cfg.cam_height;
@@ -160,6 +226,7 @@ public:
     }
   }
 
+  // camera_info에서 받은 intrinsic으로 homography를 준비한다.
   bool set_camera(double fx, double fy, double cx, double cy)
   {
     fx_ = fx;
@@ -170,12 +237,16 @@ public:
     return compute_homography();
   }
 
+  // BEV 좌표를 빠르게 쓰기 위한 lookup table과 homography를 노출한다.
   bool ready() const { return !H_.empty(); }
   const cv::Mat & homography() const { return H_; }
+  // Lut : BEV 이미지의 각 row/col이 실제 차량 좌표의 어느 x,y에 대응하는지 미리 계산해둔 테이블
   const std::vector<float> & lut_x() const { return lut_x_; }
   const std::vector<float> & lut_y() const { return lut_y_; }
   int bev_width() const { return bev_width_; }
   int bev_height() const { return bev_height_; }
+
+  // base_link 평면 좌표를 BEV 픽셀 좌표로 변환한다.
   bool base_to_bev(double x, double y, int & row, int & col) const
   {
     if (bev_width_ <= 0 || bev_height_ <= 0) {
@@ -196,6 +267,7 @@ public:
   }
 
 private:
+  // 각 BEV row/col이 실제 차량 좌표의 어느 x,y에 대응하는지 LUT를 만든다.
   void update_bev_scale()
   {
     lut_x_.clear();
@@ -219,6 +291,7 @@ private:
     }
   }
 
+  // 평면 바닥 기준 4점으로 원본 이미지 -> BEV homography(3*3 변환행렬)를 계산한다.
   bool compute_homography()
   {
     if (!camera_ready_ || bev_width_ <= 0 || bev_height_ <= 0) {
@@ -290,6 +363,7 @@ private:
 class LaneMaskExtractor
 {
 public:
+  // 색상 임계값과 morphology 커널을 파라미터로 갱신한다.
   void set_params(const IpmLaneParams & cfg)
   {
     hsv_s_max_ = cfg.hsv_s_max;
@@ -299,6 +373,7 @@ public:
     kernel_ = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(kernel_size_, kernel_size_));
   }
 
+  // BEV 이미지에서 흰색 차선 마스크를 추출한다.
   cv::Mat extract(const cv::Mat & bev)
   {
     if (bev.empty()) {
@@ -344,6 +419,7 @@ private:
 class LanePointSampler
 {
 public:
+  // 샘플링 간격과 중심선 추정 관련 파라미터를 적용한다.
   void set_params(const IpmLaneParams & cfg)
   {
     base_stride_ = std::max(1, cfg.downsample_stride);
@@ -427,7 +503,7 @@ public:
   //   return points;
   // }
 
-  // 개선방식 --> 직접 픽셀 순회하면서 샘플링 (findNonZero + vector 방식보다 빠름)
+  // BEV 마스크를 순회하며 차량 좌표계 차선 포인트로 샘플링한다.
   std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
   {
     std::vector<cv::Point3f> points;
@@ -478,6 +554,7 @@ public:
     return points;
   }
 
+  // 좌우 차선 후보로부터 차선 중심선을 추정한다.
   std::vector<cv::Point3f> centerline_points(const std::vector<cv::Point3f> & points) const
   {
     if (!centerline_filter_) {
@@ -607,6 +684,7 @@ private:
 class IpmLaneDetectionNode : public rclcpp::Node
 {
 public:
+  // 구독/퍼블리셔를 만들고 초기 파라미터를 로드한다.
   IpmLaneDetectionNode()
   : Node("ipm_lane_detection_cpp")
   {
@@ -658,124 +736,67 @@ public:
   }
 
 private:
+  template<typename T, std::size_t N>
+  void declare_param_group(const std::array<ParamDesc<T>, N> & descriptors)
+  {
+    for (const auto & desc : descriptors) {
+      this->declare_parameter(desc.name, params_.*(desc.member));
+    }
+  }
+
+  template<typename T, std::size_t N>
+  void load_param_group(
+    IpmLaneParams & cfg,
+    const std::array<ParamDesc<T>, N> & descriptors) const
+  {
+    for (const auto & desc : descriptors) {
+      cfg.*(desc.member) = param_value_as(this->get_parameter(desc.name), T{});
+    }
+  }
+
+  template<typename T, std::size_t N>
+  bool assign_param_if_present(
+    IpmLaneParams & cfg,
+    const rclcpp::Parameter & param,
+    const std::array<ParamDesc<T>, N> & descriptors) const
+  {
+    const auto & name = param.get_name();
+    for (const auto & desc : descriptors) {
+      if (name == desc.name) {
+        cfg.*(desc.member) = param_value_as(param, T{});
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // ROS 파라미터를 선언하고 현재 값으로 초기화한다.
   void declare_and_load_params()
   {
-    this->declare_parameter("lane_width", params_.lane_width);
-    this->declare_parameter("cam_height", params_.cam_height);
-    this->declare_parameter("cam_pitch", params_.cam_pitch);
-    this->declare_parameter("cam_x", params_.cam_x);
-    this->declare_parameter("cam_y", params_.cam_y);
-    this->declare_parameter("cam_z", params_.cam_z);
-
-    this->declare_parameter("x_min", params_.x_min);
-    this->declare_parameter("x_max", params_.x_max);
-    this->declare_parameter("y_min", params_.y_min);
-    this->declare_parameter("y_max", params_.y_max);
-
-    this->declare_parameter("bev_width", params_.bev_width);
-    this->declare_parameter("bev_height", params_.bev_height);
-
-    this->declare_parameter("x_filter_min", params_.x_filter_min);
-    this->declare_parameter("x_filter_max", params_.x_filter_max);
-
-    this->declare_parameter("hsv_s_max", params_.hsv_s_max);
-    this->declare_parameter("hsv_v_min", params_.hsv_v_min);
-    this->declare_parameter("bgr_white_min", params_.bgr_white_min);
-
-    this->declare_parameter("downsample_stride", params_.downsample_stride);
-    this->declare_parameter("target_points", params_.target_points);
-    this->declare_parameter("morph_kernel_size", params_.morph_kernel_size);
-    this->declare_parameter("img_debug", params_.img_debug);
-    this->declare_parameter("centerline_filter", params_.centerline_filter);
-    this->declare_parameter("lane_center_margin", params_.lane_center_margin);
-    this->declare_parameter("lane_edge_min", params_.lane_edge_min);
-    this->declare_parameter("lane_edge_max", params_.lane_edge_max);
-    this->declare_parameter("x_bin_size", params_.x_bin_size);
-    this->declare_parameter("centerline_require_both", params_.centerline_require_both);
-    this->declare_parameter("centerline_track", params_.centerline_track);
-    this->declare_parameter("centerline_track_y_window", params_.centerline_track_y_window);
-    this->declare_parameter("centerline_use_lower_half", params_.centerline_use_lower_half);
-
+    declare_param_group(kDoubleParams);
+    declare_param_group(kIntParams);
+    declare_param_group(kBoolParams);
     load_params();
   }
 
+  // 선언된 ROS 파라미터를 내부 설정 구조체로 복사한다.
   void load_params()
   {
-    params_.lane_width = this->get_parameter("lane_width").as_double();
-    params_.cam_height = this->get_parameter("cam_height").as_double();
-    params_.cam_pitch = this->get_parameter("cam_pitch").as_double();
-    params_.cam_x = this->get_parameter("cam_x").as_double();
-    params_.cam_y = this->get_parameter("cam_y").as_double();
-    params_.cam_z = this->get_parameter("cam_z").as_double();
-
-    params_.x_min = this->get_parameter("x_min").as_double();
-    params_.x_max = this->get_parameter("x_max").as_double();
-    params_.y_min = this->get_parameter("y_min").as_double();
-    params_.y_max = this->get_parameter("y_max").as_double();
-
-    params_.bev_width = this->get_parameter("bev_width").as_int();
-    params_.bev_height = this->get_parameter("bev_height").as_int();
-
-    params_.x_filter_min = this->get_parameter("x_filter_min").as_double();
-    params_.x_filter_max = this->get_parameter("x_filter_max").as_double();
-
-    params_.hsv_s_max = this->get_parameter("hsv_s_max").as_double();
-    params_.hsv_v_min = this->get_parameter("hsv_v_min").as_double();
-    params_.bgr_white_min = this->get_parameter("bgr_white_min").as_int();
-
-    params_.downsample_stride = this->get_parameter("downsample_stride").as_int();
-    params_.target_points = this->get_parameter("target_points").as_int();
-    params_.morph_kernel_size = this->get_parameter("morph_kernel_size").as_int();
-    params_.img_debug = this->get_parameter("img_debug").as_bool();
-    params_.centerline_filter = this->get_parameter("centerline_filter").as_bool();
-    params_.lane_center_margin = this->get_parameter("lane_center_margin").as_double();
-    params_.lane_edge_min = this->get_parameter("lane_edge_min").as_double();
-    params_.lane_edge_max = this->get_parameter("lane_edge_max").as_double();
-    params_.x_bin_size = this->get_parameter("x_bin_size").as_double();
-    params_.centerline_require_both = this->get_parameter("centerline_require_both").as_bool();
-    params_.centerline_track = this->get_parameter("centerline_track").as_bool();
-    params_.centerline_track_y_window = this->get_parameter("centerline_track_y_window").as_double();
-    params_.centerline_use_lower_half = this->get_parameter("centerline_use_lower_half").as_bool();
+    load_param_group(params_, kDoubleParams);
+    load_param_group(params_, kIntParams);
+    load_param_group(params_, kBoolParams);
   }
 
+  // 런타임 파라미터 변경 요청을 검증하고 처리한다.
   rcl_interfaces::msg::SetParametersResult on_param_change(
     const std::vector<rclcpp::Parameter> & parameters)
   {
     auto next_cfg = params_;
 
     for (const auto & p : parameters) {
-      const auto & name = p.get_name();
-
-      if (name == "lane_width") next_cfg.lane_width = p.as_double();
-      else if (name == "cam_height") next_cfg.cam_height = p.as_double();
-      else if (name == "cam_pitch") next_cfg.cam_pitch = p.as_double();
-      else if (name == "cam_x") next_cfg.cam_x = p.as_double();
-      else if (name == "cam_y") next_cfg.cam_y = p.as_double();
-      else if (name == "cam_z") next_cfg.cam_z = p.as_double();
-      else if (name == "x_min") next_cfg.x_min = p.as_double();
-      else if (name == "x_max") next_cfg.x_max = p.as_double();
-      else if (name == "y_min") next_cfg.y_min = p.as_double();
-      else if (name == "y_max") next_cfg.y_max = p.as_double();
-      else if (name == "bev_width") next_cfg.bev_width = p.as_int();
-      else if (name == "bev_height") next_cfg.bev_height = p.as_int();
-      else if (name == "x_filter_min") next_cfg.x_filter_min = p.as_double();
-      else if (name == "x_filter_max") next_cfg.x_filter_max = p.as_double();
-      else if (name == "hsv_s_max") next_cfg.hsv_s_max = p.as_double();
-      else if (name == "hsv_v_min") next_cfg.hsv_v_min = p.as_double();
-      else if (name == "bgr_white_min") next_cfg.bgr_white_min = p.as_int();
-      else if (name == "downsample_stride") next_cfg.downsample_stride = p.as_int();
-      else if (name == "target_points") next_cfg.target_points = p.as_int();
-      else if (name == "morph_kernel_size") next_cfg.morph_kernel_size = p.as_int();
-      else if (name == "img_debug") next_cfg.img_debug = p.as_bool();
-      else if (name == "centerline_filter") next_cfg.centerline_filter = p.as_bool();
-      else if (name == "lane_center_margin") next_cfg.lane_center_margin = p.as_double();
-      else if (name == "lane_edge_min") next_cfg.lane_edge_min = p.as_double();
-      else if (name == "lane_edge_max") next_cfg.lane_edge_max = p.as_double();
-      else if (name == "x_bin_size") next_cfg.x_bin_size = p.as_double();
-      else if (name == "centerline_require_both") next_cfg.centerline_require_both = p.as_bool();
-      else if (name == "centerline_track") next_cfg.centerline_track = p.as_bool();
-      else if (name == "centerline_track_y_window") next_cfg.centerline_track_y_window = p.as_double();
-      else if (name == "centerline_use_lower_half") next_cfg.centerline_use_lower_half = p.as_bool();
+      assign_param_if_present(next_cfg, p, kDoubleParams);
+      assign_param_if_present(next_cfg, p, kIntParams);
+      assign_param_if_present(next_cfg, p, kBoolParams);
     }
 
     std::string reason;
@@ -795,6 +816,7 @@ private:
     return result;
   }
 
+  // camera_info에서 intrinsic을 한 번 받아 IPM geometry를 완성한다.
   void cb_cam_info(const sensor_msgs::msg::CameraInfo::SharedPtr msg)
   {
     if (camera_info_received_) {
@@ -814,6 +836,7 @@ private:
     sub_info_.reset();  // 카메라 정보는 한 번만 받아오면 되므로 구독 해제
   }
 
+  // 입력 영상을 BEV로 변환하고 차선 포인트/중심선을 퍼블리시한다.
   void cb_image(const sensor_msgs::msg::Image::SharedPtr msg)
 {
   if (!geometry_.ready()) {
@@ -881,6 +904,7 @@ private:
   pub_lane_base_->publish(pc_msg);
 }
 
+  // cv::Point3f 배열을 PointCloud2 메시지로 패킹한다.
   sensor_msgs::msg::PointCloud2 create_pointcloud2(
     const std::vector<cv::Point3f> & points,
     const builtin_interfaces::msg::Time & stamp,
@@ -931,6 +955,7 @@ private:
 
 int main(int argc, char ** argv)
 {
+  // 노드를 생성하고 종료될 때까지 spin한다.
   rclcpp::init(argc, argv);
   auto node = std::make_shared<IpmLaneDetectionNode>();
   rclcpp::spin(node);

@@ -111,7 +111,8 @@ def generate_launch_description() -> LaunchDescription:
         name="lane_detection",
         parameters=lane_detection_params,
     )
-
+    
+    # Localizer 노드 파라미터 
     pf_localizer = Node(
         package="perception",
         executable="new_lane_pf_localizer_nomod",
@@ -179,6 +180,7 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[map_making_params],
     )
 
+    # Planning 노드 파라미터
     PlanningNode = Node(
         package="planning",
         executable="global_planning",
@@ -210,6 +212,7 @@ def generate_launch_description() -> LaunchDescription:
     config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml"))
     rviz_config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz"))
 
+    # Control 노드 파라미터 
     controlNode = Node(
         package="control",
         executable="global_control_node",
@@ -241,11 +244,13 @@ def generate_launch_description() -> LaunchDescription:
         name="rviz2",
         output="screen",
         arguments=["-d", LaunchConfiguration("rviz_config")],
+        # global_follow.rviz 안에 /map display가 포함되어 있어서
+        # use_rviz:=true 이면 RViz가 map 토픽도 함께 표시한다.
         condition=IfCondition(LaunchConfiguration("use_rviz")),
     )
 
     launch_remaining_nodes = RegisterEventHandler(
-        OnProcessStart( #map 먼저 띄워지고 다른 노드들이 띄워지게 
+        OnProcessStart( # map publisher를 먼저 띄운 뒤 나머지 노드와 RViz를 시작한다.
             target_action=map_making,
             on_start=[
                 lane_detection_ipm,
