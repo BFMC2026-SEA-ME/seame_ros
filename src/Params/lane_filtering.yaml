@@ -7,9 +7,9 @@
     cam_pitch: 0.35482648842062802785
     cam_x: -0.032
     x_min: 0.2
-    x_max: 1.0
-    y_min: -0.3 # 오른쪽
-    y_max: 0.3 # 왼쪽
+    x_max: 0.95
+    y_min: -0.125 # 오른쪽
+    y_max: 0.175 # 왼쪽
     bev_width: 240
     bev_height: 180
     x_filter_min: 0.15 
