@@ -49,8 +49,8 @@ struct IpmLaneParams
   // IPM 변환과 샘플링 범위 설정
   double x_min = 0.2;
   double x_max = 0.95;
-  double y_min = -1.25;
-  double y_max = 1.75;
+  double y_min = -0.25;
+  double y_max = 0.25;
 
   // bird eye view 이미지 해상도 
   int bev_width = 240;

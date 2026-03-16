@@ -8,8 +8,8 @@
     cam_x: -0.032
     x_min: 0.2
     x_max: 0.95
-    y_min: -1.25 # 오른쪽
-    y_max: 1.75 # 왼쪽
+    y_min: -0.25 # 오른쪽
+    y_max: 0.25 # 왼쪽
     bev_width: 240
     bev_height: 180
     x_filter_min: 0.15 
