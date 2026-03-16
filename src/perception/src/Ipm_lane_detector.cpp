@@ -60,7 +60,16 @@ struct IpmLaneParams
   double x_filter_min = 0.15;
   double x_filter_max = 1.0;
 
-  // 차선 폭과 중심선 필터링 관련 파라미터
+  // 흰색 차선을 분리하기 위한 threshold 파라미터.
+  // hsv_s_max:
+  //   HSV의 S(채도) 상한이다. 흰색에 가까울수록 채도가 낮으므로
+  //   이 값을 낮추면 색이 섞인 바닥/반사광을 더 강하게 제거한다.
+  // hsv_v_min:
+  //   HSV의 V(명도) 하한이다. 밝은 픽셀만 통과시키는 역할을 하며
+  //   값을 높이면 어두운 바닥 노이즈는 줄지만 실제 차선도 일부 잘릴 수 있다.
+  // bgr_white_min:
+  //   BGR 각 채널이 이 값 이상인 픽셀만 흰색 후보로 인정한다.
+  //   HSV만으로는 남는 밝은 잡광을 한 번 더 걸러내는 보조 threshold다.
   double hsv_s_max = 60.0;
   double hsv_v_min = 200.0;
   int bgr_white_min = 150;
@@ -70,7 +79,11 @@ struct IpmLaneParams
   int target_points = 200;
   int morph_kernel_size = 3;
   bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
-  bool trackbar_debug = false;  // OpenCV 트랙바로 threshold를 실시간 조정할지 여부
+  // OpenCV 트랙바로 hsv_s_max / hsv_v_min / bgr_white_min과
+  // IPM 영역(x_min / x_max / y_min / y_max)을 실시간 조정할지 여부.
+  // false면 기존과 동일하게 YAML/ROS 파라미터 값만 사용하고,
+  // true면 디버그 창에서 threshold를 바꾸면서 마스크 결과를 바로 볼 수 있다.
+  bool trackbar_debug = false;
 
   // 차선 중심 기반 노이즈 제거 변수
   bool centerline_filter = true;
@@ -740,6 +753,39 @@ public:
 
 private:
   static constexpr const char * kTrackbarWindowName = "ipm_lane_threshold_debug";
+  static constexpr int kTrackbarMeterScale = 100;
+  static constexpr int kTrackbarXMaxCm = 300;
+  static constexpr int kTrackbarYSpanCm = 300;
+  static constexpr int kTrackbarYOffsetCm = kTrackbarYSpanCm / 2;
+  static constexpr double kTrackbarMinGapM = 0.01;
+
+  static int meters_to_x_slider(double value_m)
+  {
+    return std::clamp(
+      static_cast<int>(std::lround(value_m * kTrackbarMeterScale)),
+      0,
+      kTrackbarXMaxCm);
+  }
+
+  static int meters_to_y_slider(double value_m)
+  {
+    return std::clamp(
+      static_cast<int>(std::lround(value_m * kTrackbarMeterScale)) + kTrackbarYOffsetCm,
+      0,
+      kTrackbarYSpanCm);
+  }
+
+  static double x_slider_to_meters(int value)
+  {
+    return static_cast<double>(std::clamp(value, 0, kTrackbarXMaxCm)) /
+      static_cast<double>(kTrackbarMeterScale);
+  }
+
+  static double y_slider_to_meters(int value)
+  {
+    return static_cast<double>(std::clamp(value, 0, kTrackbarYSpanCm) - kTrackbarYOffsetCm) /
+      static_cast<double>(kTrackbarMeterScale);
+  }
 
   template<typename T, std::size_t N>
   void declare_param_group(const std::array<ParamDesc<T>, N> & descriptors)
@@ -775,7 +821,7 @@ private:
     return false;
   }
 
-  // trackbar_debug가 켜지면 threshold 조정용 OpenCV 창과 트랙바를 준비한다.
+  // trackbar_debug가 켜지면 threshold와 IPM 영역 조정용 OpenCV 창과 트랙바를 준비한다.
   void update_trackbar_window()
   {
     if (!params_.trackbar_debug) {
@@ -793,16 +839,25 @@ private:
       trackbar_hsv_s_max_ = std::clamp(static_cast<int>(std::lround(params_.hsv_s_max)), 0, 255);
       trackbar_hsv_v_min_ = std::clamp(static_cast<int>(std::lround(params_.hsv_v_min)), 0, 255);
       trackbar_bgr_white_min_ = std::clamp(params_.bgr_white_min, 0, 255);
+      trackbar_x_min_ = meters_to_x_slider(params_.x_min);
+      trackbar_x_max_ = meters_to_x_slider(params_.x_max);
+      trackbar_y_min_ = meters_to_y_slider(params_.y_min);
+      trackbar_y_max_ = meters_to_y_slider(params_.y_max);
 
       cv::createTrackbar("hsv_s_max", kTrackbarWindowName, &trackbar_hsv_s_max_, 255);
       cv::createTrackbar("hsv_v_min", kTrackbarWindowName, &trackbar_hsv_v_min_, 255);
       cv::createTrackbar("bgr_white_min", kTrackbarWindowName, &trackbar_bgr_white_min_, 255);
+      cv::createTrackbar("x_min(cm)", kTrackbarWindowName, &trackbar_x_min_, kTrackbarXMaxCm);
+      cv::createTrackbar("x_max(cm)", kTrackbarWindowName, &trackbar_x_max_, kTrackbarXMaxCm);
+      cv::createTrackbar("y_min(+150cm)", kTrackbarWindowName, &trackbar_y_min_, kTrackbarYSpanCm);
+      cv::createTrackbar("y_max(+150cm)", kTrackbarWindowName, &trackbar_y_max_, kTrackbarYSpanCm);
     }
 
     sync_trackbars_from_params();
   }
 
   // 파라미터 값이 바뀌면 트랙바 위치도 같이 맞춘다.
+  // ROS 파라미터로 threshold를 바꿨을 때 화면상 트랙바도 같은 값을 가리키게 한다.
   void sync_trackbars_from_params()
   {
     if (!trackbar_window_initialized_) {
@@ -812,23 +867,68 @@ private:
     trackbar_hsv_s_max_ = std::clamp(static_cast<int>(std::lround(params_.hsv_s_max)), 0, 255);
     trackbar_hsv_v_min_ = std::clamp(static_cast<int>(std::lround(params_.hsv_v_min)), 0, 255);
     trackbar_bgr_white_min_ = std::clamp(params_.bgr_white_min, 0, 255);
+    trackbar_x_min_ = meters_to_x_slider(params_.x_min);
+    trackbar_x_max_ = meters_to_x_slider(params_.x_max);
+    trackbar_y_min_ = meters_to_y_slider(params_.y_min);
+    trackbar_y_max_ = meters_to_y_slider(params_.y_max);
 
     cv::setTrackbarPos("hsv_s_max", kTrackbarWindowName, trackbar_hsv_s_max_);
     cv::setTrackbarPos("hsv_v_min", kTrackbarWindowName, trackbar_hsv_v_min_);
     cv::setTrackbarPos("bgr_white_min", kTrackbarWindowName, trackbar_bgr_white_min_);
+    cv::setTrackbarPos("x_min(cm)", kTrackbarWindowName, trackbar_x_min_);
+    cv::setTrackbarPos("x_max(cm)", kTrackbarWindowName, trackbar_x_max_);
+    cv::setTrackbarPos("y_min(+150cm)", kTrackbarWindowName, trackbar_y_min_);
+    cv::setTrackbarPos("y_max(+150cm)", kTrackbarWindowName, trackbar_y_max_);
   }
 
   // 트랙바를 움직인 값을 현재 threshold 파라미터에 반영한다.
+  // 이 값은 디버그 확인용으로 즉시 mask extractor에 반영되며,
+  // 노드를 재시작하면 YAML/ROS 파라미터 값으로 다시 시작한다.
   void sync_params_from_trackbars()
   {
     if (!params_.trackbar_debug || !trackbar_window_initialized_) {
       return;
     }
 
-    params_.hsv_s_max = static_cast<double>(trackbar_hsv_s_max_);
-    params_.hsv_v_min = static_cast<double>(trackbar_hsv_v_min_);
-    params_.bgr_white_min = trackbar_bgr_white_min_;
+    IpmLaneParams next_cfg = params_;
+    next_cfg.hsv_s_max = static_cast<double>(trackbar_hsv_s_max_);
+    next_cfg.hsv_v_min = static_cast<double>(trackbar_hsv_v_min_);
+    next_cfg.bgr_white_min = trackbar_bgr_white_min_;
+    next_cfg.x_min = x_slider_to_meters(trackbar_x_min_);
+    next_cfg.x_max = x_slider_to_meters(trackbar_x_max_);
+    next_cfg.y_min = y_slider_to_meters(trackbar_y_min_);
+    next_cfg.y_max = y_slider_to_meters(trackbar_y_max_);
+
+    if (next_cfg.x_max <= next_cfg.x_min + kTrackbarMinGapM) {
+      next_cfg.x_max = std::min(
+        static_cast<double>(kTrackbarXMaxCm) / static_cast<double>(kTrackbarMeterScale),
+        next_cfg.x_min + kTrackbarMinGapM);
+    }
+    if (next_cfg.y_max <= next_cfg.y_min + kTrackbarMinGapM) {
+      next_cfg.y_max = std::min(
+        static_cast<double>(kTrackbarYSpanCm - kTrackbarYOffsetCm) /
+        static_cast<double>(kTrackbarMeterScale),
+        next_cfg.y_min + kTrackbarMinGapM);
+    }
+
+    const bool changed =
+      next_cfg.hsv_s_max != params_.hsv_s_max ||
+      next_cfg.hsv_v_min != params_.hsv_v_min ||
+      next_cfg.bgr_white_min != params_.bgr_white_min ||
+      next_cfg.x_min != params_.x_min ||
+      next_cfg.x_max != params_.x_max ||
+      next_cfg.y_min != params_.y_min ||
+      next_cfg.y_max != params_.y_max;
+
+    if (!changed) {
+      return;
+    }
+
+    params_ = next_cfg;
+    geometry_.set_params(params_);
     mask_extractor_.set_params(params_);
+    sampler_.set_params(params_);
+    sync_trackbars_from_params();
   }
 
   // ROS 파라미터를 선언하고 현재 값으로 초기화한다.
@@ -1024,6 +1124,10 @@ private:
   int trackbar_hsv_s_max_ = 60;
   int trackbar_hsv_v_min_ = 200;
   int trackbar_bgr_white_min_ = 150;
+  int trackbar_x_min_ = 20;
+  int trackbar_x_max_ = 150;
+  int trackbar_y_min_ = 90;
+  int trackbar_y_max_ = 210;
 };
 
 int main(int argc, char ** argv)
