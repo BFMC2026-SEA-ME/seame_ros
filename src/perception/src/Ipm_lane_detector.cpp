@@ -70,6 +70,7 @@ struct IpmLaneParams
   int target_points = 200;
   int morph_kernel_size = 3;
   bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
+  bool trackbar_debug = false;  // OpenCV 트랙바로 threshold를 실시간 조정할지 여부
 
   // 차선 중심 기반 노이즈 제거 변수
   bool centerline_filter = true;
@@ -119,8 +120,9 @@ constexpr std::array<ParamDesc<int>, 6> kIntParams{{
   {"morph_kernel_size", &IpmLaneParams::morph_kernel_size},
 }};
 
-constexpr std::array<ParamDesc<bool>, 5> kBoolParams{{
+constexpr std::array<ParamDesc<bool>, 6> kBoolParams{{
   {"img_debug", &IpmLaneParams::img_debug},
+  {"trackbar_debug", &IpmLaneParams::trackbar_debug},
   {"centerline_filter", &IpmLaneParams::centerline_filter},
   {"centerline_require_both", &IpmLaneParams::centerline_require_both},
   {"centerline_track", &IpmLaneParams::centerline_track},
@@ -693,6 +695,7 @@ public:
     geometry_.set_params(params_);
     mask_extractor_.set_params(params_);
     sampler_.set_params(params_);
+    update_trackbar_window();
 
     param_cb_handle_ = this->add_on_set_parameters_callback(
       std::bind(&IpmLaneDetectionNode::on_param_change, this, _1));
@@ -736,6 +739,8 @@ public:
   }
 
 private:
+  static constexpr const char * kTrackbarWindowName = "ipm_lane_threshold_debug";
+
   template<typename T, std::size_t N>
   void declare_param_group(const std::array<ParamDesc<T>, N> & descriptors)
   {
@@ -768,6 +773,62 @@ private:
       }
     }
     return false;
+  }
+
+  // trackbar_debug가 켜지면 threshold 조정용 OpenCV 창과 트랙바를 준비한다.
+  void update_trackbar_window()
+  {
+    if (!params_.trackbar_debug) {
+      if (trackbar_window_initialized_) {
+        cv::destroyWindow(kTrackbarWindowName);
+        trackbar_window_initialized_ = false;
+      }
+      return;
+    }
+
+    if (!trackbar_window_initialized_) {
+      cv::namedWindow(kTrackbarWindowName, cv::WINDOW_NORMAL);
+      trackbar_window_initialized_ = true;
+
+      trackbar_hsv_s_max_ = std::clamp(static_cast<int>(std::lround(params_.hsv_s_max)), 0, 255);
+      trackbar_hsv_v_min_ = std::clamp(static_cast<int>(std::lround(params_.hsv_v_min)), 0, 255);
+      trackbar_bgr_white_min_ = std::clamp(params_.bgr_white_min, 0, 255);
+
+      cv::createTrackbar("hsv_s_max", kTrackbarWindowName, &trackbar_hsv_s_max_, 255);
+      cv::createTrackbar("hsv_v_min", kTrackbarWindowName, &trackbar_hsv_v_min_, 255);
+      cv::createTrackbar("bgr_white_min", kTrackbarWindowName, &trackbar_bgr_white_min_, 255);
+    }
+
+    sync_trackbars_from_params();
+  }
+
+  // 파라미터 값이 바뀌면 트랙바 위치도 같이 맞춘다.
+  void sync_trackbars_from_params()
+  {
+    if (!trackbar_window_initialized_) {
+      return;
+    }
+
+    trackbar_hsv_s_max_ = std::clamp(static_cast<int>(std::lround(params_.hsv_s_max)), 0, 255);
+    trackbar_hsv_v_min_ = std::clamp(static_cast<int>(std::lround(params_.hsv_v_min)), 0, 255);
+    trackbar_bgr_white_min_ = std::clamp(params_.bgr_white_min, 0, 255);
+
+    cv::setTrackbarPos("hsv_s_max", kTrackbarWindowName, trackbar_hsv_s_max_);
+    cv::setTrackbarPos("hsv_v_min", kTrackbarWindowName, trackbar_hsv_v_min_);
+    cv::setTrackbarPos("bgr_white_min", kTrackbarWindowName, trackbar_bgr_white_min_);
+  }
+
+  // 트랙바를 움직인 값을 현재 threshold 파라미터에 반영한다.
+  void sync_params_from_trackbars()
+  {
+    if (!params_.trackbar_debug || !trackbar_window_initialized_) {
+      return;
+    }
+
+    params_.hsv_s_max = static_cast<double>(trackbar_hsv_s_max_);
+    params_.hsv_v_min = static_cast<double>(trackbar_hsv_v_min_);
+    params_.bgr_white_min = trackbar_bgr_white_min_;
+    mask_extractor_.set_params(params_);
   }
 
   // ROS 파라미터를 선언하고 현재 값으로 초기화한다.
@@ -811,6 +872,7 @@ private:
     geometry_.set_params(params_);
     mask_extractor_.set_params(params_);
     sampler_.set_params(params_);
+    update_trackbar_window();
 
     result.successful = true;
     return result;
@@ -873,11 +935,12 @@ private:
     cv::INTER_NEAREST
   );
 
+  sync_params_from_trackbars();
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
   const auto centerline = sampler_.centerline_points(points);
 
-  if (params_.img_debug && !mask.empty() && pub_debug_bev_->get_subscription_count() > 0) {
+  if ((params_.img_debug || params_.trackbar_debug) && !mask.empty()) {
     cv::Mat masked_bev;
     cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
     for (const auto & p : centerline) {
@@ -887,8 +950,14 @@ private:
         cv::circle(masked_bev, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
       }
     }
-    auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
-    pub_debug_bev_->publish(*debug_msg);
+    if (params_.img_debug && pub_debug_bev_->get_subscription_count() > 0) {
+      auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
+      pub_debug_bev_->publish(*debug_msg);
+    }
+    if (params_.trackbar_debug && trackbar_window_initialized_) {
+      cv::imshow(kTrackbarWindowName, masked_bev);
+      cv::waitKey(1);
+    }
   }
 
   if (!centerline.empty()) {
@@ -951,6 +1020,10 @@ private:
 
   std::vector<sensor_msgs::msg::PointField> point_fields_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
+  bool trackbar_window_initialized_ = false;
+  int trackbar_hsv_s_max_ = 60;
+  int trackbar_hsv_v_min_ = 200;
+  int trackbar_bgr_white_min_ = 150;
 };
 
 int main(int argc, char ** argv)

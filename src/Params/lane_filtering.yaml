@@ -21,6 +21,7 @@
     target_points: 160
     morph_kernel_size: 1 # 3이 디폴트인데, 차선 상태가 1로도 괜찮으면 이거 유지 
     centerline_filter: true
+    trackbar_debug: false
     lane_center_margin: 0.05
     lane_edge_min: 0.13
     lane_edge_max: 0.20
@@ -28,6 +29,6 @@
     centerline_require_both: false
     centerline_track: true
     centerline_track_y_window: 0.12
-    centerline_use_lower_half: true
+    centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
 
     
