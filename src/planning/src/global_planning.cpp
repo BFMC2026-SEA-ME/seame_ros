@@ -5,6 +5,8 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
+#include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/int32_multi_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
 #include <tinyxml2.h>
@@ -12,6 +14,9 @@
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
 #include <cmath>
+#include <cctype>
+#include <cstdlib>
+#include <algorithm>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -21,6 +26,7 @@
 #include <optional>
 #include <filesystem>
 #include <functional>
+#include <sstream>
 
 // ============================
 // CONFIG (코드 상수)
@@ -46,6 +52,22 @@ struct NodeXY {
 struct Edge {
   std::string to;
   double w{0.0};
+};
+
+struct EdgeKey {
+  std::string src;
+  std::string dst;
+  bool operator==(const EdgeKey& o) const noexcept {
+    return src == o.src && dst == o.dst;
+  }
+};
+
+struct EdgeKeyHash {
+  std::size_t operator()(const EdgeKey& k) const noexcept {
+    const std::size_t h1 = std::hash<std::string>()(k.src);
+    const std::size_t h2 = std::hash<std::string>()(k.dst);
+    return h1 ^ (h2 << 1);
+  }
 };
 
 static double dist2d(double ax, double ay, double bx, double by) {
@@ -265,11 +287,18 @@ public:
   GlobalPlanningNode()
   : Node("global_planning")
   {
+    planning_mode_str_ = declare_parameter("planning_mode", planning_mode_str_);
+    default_path_file_ = declare_parameter("default_path_file", default_path_file_);
+    default_path_frame_ = declare_parameter("default_path_frame", default_path_frame_);
     graphml_path_ = declare_parameter("graphml_path", resolve_graphml_path_default());
     start_node_id_ = declare_parameter("start_node_id", start_node_id_);
     goal_node_id_ = declare_parameter("goal_node_id", goal_node_id_);
     start_pose_topic_ = declare_parameter("start_pose_topic", start_pose_topic_);
     goal_topic_ = declare_parameter("goal_topic", goal_topic_);
+    local_path_topic_ = declare_parameter("local_path_topic", local_path_topic_);
+    lane_change_started_topic_ = declare_parameter("lane_change_started_topic", lane_change_started_topic_);
+    lane_return_completed_topic_ = declare_parameter("lane_return_completed_topic", lane_return_completed_topic_);
+    enable_lane_change_switch_ = declare_parameter("enable_lane_change_switch", enable_lane_change_switch_);
     replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
     smoothing_iterations_ = declare_parameter("smoothing_iterations", smoothing_iterations_);
     smoothing_method_ = declare_parameter("smoothing_method", smoothing_method_);
@@ -295,6 +324,10 @@ public:
     }
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(TOPIC_NAME, rclcpp::QoS(1).transient_local().reliable());
+    edge_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
+      "track_path_edge_ids", rclcpp::QoS(1).transient_local().reliable());
+    node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
+      "track_path_node_ids", rclcpp::QoS(1).transient_local().reliable());
     global_pose_pub_ = create_publisher<geometry_msgs::msg::PoseStamped>(global_pose_topic_, rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
@@ -303,11 +336,20 @@ public:
         "/global_planning/start_goal_markers", rclcpp::QoS(1).transient_local().reliable());
     }
     start_pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
-      start_pose_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      start_pose_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_start_pose, this, std::placeholders::_1));
     goal_sub_ = create_subscription<std_msgs::msg::String>(
-      goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)),
+      goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_goal_msg, this, std::placeholders::_1));
+    local_path_sub_ = create_subscription<nav_msgs::msg::Path>(
+      local_path_topic_, rclcpp::QoS(rclcpp::KeepLast(1)).best_effort(),
+      std::bind(&GlobalPlanningNode::on_local_path, this, std::placeholders::_1));
+    lane_change_started_sub_ = create_subscription<std_msgs::msg::Bool>(
+      lane_change_started_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
+      std::bind(&GlobalPlanningNode::on_lane_change_started, this, std::placeholders::_1));
+    lane_return_completed_sub_ = create_subscription<std_msgs::msg::Bool>(
+      lane_return_completed_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
+      std::bind(&GlobalPlanningNode::on_lane_return_completed, this, std::placeholders::_1));
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
       std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
@@ -335,7 +377,28 @@ public:
       );
     }
 
+    planning_mode_ = parse_planning_mode(planning_mode_str_);
+    const bool initial_load_ok = (planning_mode_ == PlanningMode::ClickNode)
+      ? load_graphml_safe(graphml_path_)
+      : load_default_path_safe(default_path_file_);
+    if (initial_load_ok) {
+      set_active_path_from_global();
+    }
+
     RCLCPP_INFO(get_logger(), "global_planning node started.");
+    RCLCPP_INFO(get_logger(), "planning_mode=%s",
+                planning_mode_str_.c_str());
+    if (planning_mode_ == PlanningMode::Local) {
+      RCLCPP_INFO(get_logger(), "planning_mode=local: global/local path switching enabled by lane change topics.");
+    }
+    if (planning_mode_ != PlanningMode::ClickNode) {
+      RCLCPP_INFO(get_logger(), "default_path_file=%s frame=%s",
+                  default_path_file_.c_str(),
+                  default_path_frame_.empty() ? FRAME_ID.c_str() : default_path_frame_.c_str());
+    }
+    if (!initial_load_ok) {
+      RCLCPP_WARN(get_logger(), "Initial path load failed. Retry timer will keep trying.");
+    }
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
@@ -351,12 +414,41 @@ public:
     RCLCPP_INFO(get_logger(),
                 "global_pose: topic=%s odom_topic=%s",
                 global_pose_topic_.c_str(), odom_topic_.c_str());
+    RCLCPP_INFO(get_logger(), "local mode topics: local_path=%s lane_start=%s lane_return=%s",
+                local_path_topic_.c_str(),
+                lane_change_started_topic_.c_str(),
+                lane_return_completed_topic_.c_str());
+    RCLCPP_INFO(get_logger(), "lane-change path switch: %s",
+                enable_lane_change_switch_ ? "enabled" : "disabled");
     RCLCPP_INFO(get_logger(),
                 "Turn constraint: max_turn_deg=%.1f backtrack=%s penalty=%.2f",
                 max_turn_deg_, forbid_backtrack_ ? "true" : "false", turn_penalty_);
   }
 
 private:
+  enum class PlanningMode {
+    Default,
+    ClickNode,
+    Local
+  };
+
+  const char* planning_mode_to_cstr(PlanningMode m) const
+  {
+    switch (m) {
+      case PlanningMode::Default: return "default";
+      case PlanningMode::ClickNode: return "click_node";
+      case PlanningMode::Local: return "local";
+      default: return "default";
+    }
+  }
+
+  void set_runtime_planning_mode(PlanningMode m)
+  {
+    planning_mode_ = m;
+    planning_mode_str_ = planning_mode_to_cstr(m);
+    this->set_parameter(rclcpp::Parameter("planning_mode", planning_mode_str_));
+  }
+
   // ---------------------------
   // Robust GraphML load (never throw)
   // ---------------------------
@@ -437,6 +529,7 @@ private:
     // clear existing
     nodes_.clear();
     adj_.clear();
+    edge_id_map_.clear();
 
     // nodes parse
     size_t parsed_node_elems = 0;
@@ -507,6 +600,7 @@ private:
     size_t parsed_edge_elems = 0;
     size_t stored_edges = 0;
 
+    int edge_idx = 0;
     for (auto* edge : children_by_local(graph, "edge")) {
       parsed_edge_elems++;
 
@@ -546,7 +640,9 @@ private:
       }
 
       adj_[src].push_back(Edge{dst, length});
+      edge_id_map_[EdgeKey{src, dst}] = edge_idx;
       stored_edges++;
+      edge_idx++;
     }
 
     RCLCPP_INFO(get_logger(), "parsed edge elements=%zu, stored edges=%zu",
@@ -569,6 +665,173 @@ private:
   // ---------------------------
   // A* path on adjacency list
   // ---------------------------
+  bool load_graph_index_only_safe(const std::string& path)
+  {
+    if (!nodes_.empty() && !edge_id_map_.empty()) {
+      return true;
+    }
+
+    using namespace tinyxml2;
+
+    if (path.empty()) {
+      RCLCPP_WARN(get_logger(), "graphml_path is empty. cannot remap default path ids from graph.");
+      return false;
+    }
+
+    std::ifstream f(path);
+    if (!f.good()) {
+      RCLCPP_WARN(get_logger(), "graphml file not readable for id remap: %s", path.c_str());
+      return false;
+    }
+
+    XMLDocument doc;
+    XMLError ret = doc.LoadFile(path.c_str());
+    if (ret != XML_SUCCESS) {
+      RCLCPP_WARN(get_logger(), "graphml parse failed for id remap. ret=%d msg=%s",
+                  static_cast<int>(ret), doc.ErrorStr());
+      return false;
+    }
+
+    XMLElement* root = doc.RootElement();
+    if (!root) {
+      RCLCPP_WARN(get_logger(), "graphml root is null for id remap.");
+      return false;
+    }
+
+    std::unordered_map<std::string, std::string> key_attr;
+    auto keys = children_by_local(root, "key");
+    for (auto* key : keys) {
+      const char* id = key->Attribute("id");
+      const char* attr_name = key->Attribute("attr.name");
+      if (!attr_name) {
+        attr_name = key->Attribute("attr_name");
+      }
+      if (id && attr_name) {
+        key_attr[id] = attr_name;
+      }
+    }
+
+    XMLElement* graph = first_child_by_local(root, "graph");
+    if (!graph) {
+      RCLCPP_WARN(get_logger(), "graph element missing in graphml for id remap.");
+      return false;
+    }
+
+    nodes_.clear();
+    adj_.clear();
+    edge_id_map_.clear();
+
+    for (auto* node : children_by_local(graph, "node")) {
+      const char* nid = node->Attribute("id");
+      if (!nid) continue;
+
+      double x = std::numeric_limits<double>::quiet_NaN();
+      double y = std::numeric_limits<double>::quiet_NaN();
+      for (auto* data : children_by_local(node, "data")) {
+        const char* key = data->Attribute("key");
+        const char* txt = data->GetText();
+        if (!key || !txt) continue;
+
+        std::string k = key;
+        std::string name;
+        if (key_attr.count(k)) name = key_attr[k];
+        else if (k == "d0") name = "x";
+        else if (k == "d1") name = "y";
+        else name = k;
+
+        try {
+          if (name == "x") x = std::stod(txt);
+          if (name == "y") y = std::stod(txt);
+        } catch (...) {
+          continue;
+        }
+      }
+
+      if (!std::isfinite(x) || !std::isfinite(y)) {
+        continue;
+      }
+      nodes_[nid] = NodeXY{x, y};
+      adj_[nid];
+    }
+
+    int edge_idx = 0;
+    for (auto* edge : children_by_local(graph, "edge")) {
+      const char* src = edge->Attribute("source");
+      const char* dst = edge->Attribute("target");
+      if (!src || !dst) continue;
+      if (!nodes_.count(src) || !nodes_.count(dst)) continue;
+
+      const auto& A = nodes_.at(src);
+      const auto& B = nodes_.at(dst);
+      const double length = dist2d(A.x, A.y, B.x, B.y);
+      adj_[src].push_back(Edge{dst, length});
+      edge_id_map_[EdgeKey{src, dst}] = edge_idx++;
+    }
+
+    if (nodes_.empty() || edge_id_map_.empty()) {
+      RCLCPP_WARN(get_logger(), "graph index load failed for id remap. nodes=%zu edges=%zu",
+                  nodes_.size(), edge_id_map_.size());
+      return false;
+    }
+
+    RCLCPP_INFO(get_logger(), "graph index loaded for default id remap. nodes=%zu edges=%zu",
+                nodes_.size(), edge_id_map_.size());
+    return true;
+  }
+
+  bool infer_raw_ids_from_graph(const std::vector<NodeXY>& raw_pts,
+                                std::vector<int>& raw_edge_ids,
+                                std::vector<int>& raw_node_ids) const
+  {
+    raw_edge_ids.clear();
+    raw_node_ids.clear();
+    if (raw_pts.empty() || nodes_.empty() || edge_id_map_.empty()) {
+      return false;
+    }
+
+    struct SegInfo {
+      NodeXY a;
+      NodeXY b;
+      int edge_id;
+      int node_a;
+      int node_b;
+    };
+
+    std::vector<SegInfo> segs;
+    segs.reserve(edge_id_map_.size());
+    for (const auto& kv : edge_id_map_) {
+      const auto it_a = nodes_.find(kv.first.src);
+      const auto it_b = nodes_.find(kv.first.dst);
+      if (it_a == nodes_.end() || it_b == nodes_.end()) continue;
+      segs.push_back(SegInfo{
+        it_a->second, it_b->second, kv.second, to_int_id(kv.first.src), to_int_id(kv.first.dst)});
+    }
+
+    if (segs.empty()) return false;
+
+    raw_edge_ids.reserve(raw_pts.size());
+    raw_node_ids.reserve(raw_pts.size());
+    for (const auto& p : raw_pts) {
+      double best_d2 = std::numeric_limits<double>::infinity();
+      double best_t = 0.0;
+      size_t best_i = 0;
+
+      for (size_t i = 0; i < segs.size(); ++i) {
+        double t = 0.0;
+        const double d2 = point_seg_dist2(p, segs[i].a, segs[i].b, t);
+        if (d2 < best_d2) {
+          best_d2 = d2;
+          best_t = t;
+          best_i = i;
+        }
+      }
+
+      raw_edge_ids.push_back(segs[best_i].edge_id);
+      raw_node_ids.push_back(best_t <= 0.5 ? segs[best_i].node_a : segs[best_i].node_b);
+    }
+    return true;
+  }
+
   bool astar_safe(const std::string& start, const std::string& goal, std::vector<std::string>& out_path)
   {
     out_path.clear();
@@ -746,6 +1009,394 @@ private:
     return std::atan2(siny_cosp, cosy_cosp);
   }
 
+  static bool parse_double(const std::string& s, double& out)
+  {
+    char* end = nullptr;
+    const double v = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || *end != '\0') return false;
+    out = v;
+    return true;
+  }
+
+  static std::vector<std::string> split_tokens(std::string line)
+  {
+    for (auto& c : line) {
+      if (c == ',' || c == '\t') c = ' ';
+    }
+    std::istringstream iss(line);
+    std::vector<std::string> tokens;
+    std::string t;
+    while (iss >> t) {
+      tokens.push_back(t);
+    }
+    return tokens;
+  }
+
+  static std::string lower_copy(std::string s)
+  {
+    for (auto& c : s) {
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+  }
+
+  bool load_default_path_safe(const std::string& path)
+  {
+    if (path.empty()) {
+      RCLCPP_ERROR(get_logger(), "default_path_file is empty (planning_mode=default/local).");
+      return false;
+    }
+
+    std::ifstream f(path);
+    if (!f.good()) {
+      RCLCPP_ERROR(get_logger(), "default_path_file not readable: %s", path.c_str());
+      return false;
+    }
+
+    std::vector<NodeXY> pts;
+    std::vector<double> yaws;
+    std::vector<int> node_ids;
+    std::vector<int> edge_ids;
+
+    bool header_parsed = false;
+    int ix = -1, iy = -1, iyaw = -1, inode = -1, iedge = -1;
+
+    std::string line;
+    while (std::getline(f, line)) {
+      if (line.empty()) continue;
+      if (line.rfind("#", 0) == 0 || line.rfind("//", 0) == 0) continue;
+
+      auto tokens = split_tokens(line);
+      if (tokens.empty()) continue;
+
+      if (!header_parsed) {
+        double tx = 0.0, ty = 0.0;
+        const bool is_data = (tokens.size() >= 2 &&
+                              parse_double(tokens[0], tx) &&
+                              parse_double(tokens[1], ty));
+        if (!is_data) {
+          header_parsed = true;
+          for (size_t i = 0; i < tokens.size(); ++i) {
+            const std::string key = lower_copy(tokens[i]);
+            if (key == "x") ix = static_cast<int>(i);
+            else if (key == "y") iy = static_cast<int>(i);
+            else if (key == "yaw" || key == "theta") iyaw = static_cast<int>(i);
+            else if (key == "node_id" || key == "node") inode = static_cast<int>(i);
+            else if (key == "edge_id" || key == "edge") iedge = static_cast<int>(i);
+          }
+          if (ix < 0 || iy < 0) {
+            RCLCPP_ERROR(get_logger(), "default_path_file header missing x/y columns.");
+            return false;
+          }
+          continue;
+        } else {
+          header_parsed = true;
+          ix = 0; iy = 1;
+          if (tokens.size() >= 3) iyaw = 2;
+          if (tokens.size() >= 4) inode = 3;
+          if (tokens.size() >= 5) iedge = 4;
+          // fallthrough to parse this line as data
+        }
+      }
+
+      if (ix < 0 || iy < 0 || static_cast<int>(tokens.size()) <= std::max(ix, iy)) {
+        continue;
+      }
+
+      double x = 0.0, y = 0.0;
+      if (!parse_double(tokens[ix], x) || !parse_double(tokens[iy], y)) {
+        continue;
+      }
+
+      NodeXY p{ x, y };
+      pts.push_back(p);
+
+      if (iyaw >= 0 && iyaw < static_cast<int>(tokens.size())) {
+        double yaw = 0.0;
+        if (parse_double(tokens[iyaw], yaw)) {
+          yaws.push_back(yaw);
+        } else {
+          yaws.push_back(0.0);
+        }
+      }
+
+      if (inode >= 0 && inode < static_cast<int>(tokens.size())) {
+        int nid = -1;
+        try {
+          nid = std::stoi(tokens[inode]);
+        } catch (...) {
+          nid = -1;
+        }
+        node_ids.push_back(nid);
+      }
+
+      if (iedge >= 0 && iedge < static_cast<int>(tokens.size())) {
+        int eid = -1;
+        try {
+          eid = std::stoi(tokens[iedge]);
+        } catch (...) {
+          eid = -1;
+        }
+        edge_ids.push_back(eid);
+      }
+    }
+
+    if (pts.size() < 2) {
+      RCLCPP_ERROR(get_logger(), "default_path_file has too few points: %zu", pts.size());
+      return false;
+    }
+
+    // default mode path를 click_node와 동일 파이프라인으로 후처리
+    const std::vector<NodeXY> raw_pts = pts;
+    if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
+      pts = chaikin_smooth(pts, smoothing_iterations_);
+    } else if (smoothing_method_ == "catmull") {
+      pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
+    } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
+      pts = bspline_smooth(pts, spline_sample_ds_);
+    }
+    pts = resample(pts, RESAMPLE_DS);
+
+    if (pts.size() < 2) {
+      RCLCPP_ERROR(get_logger(), "default path became too short after smoothing/resample: %zu", pts.size());
+      return false;
+    }
+
+    nav_msgs::msg::Path msg;
+    msg.header.frame_id = default_path_frame_.empty() ? FRAME_ID : default_path_frame_;
+    msg.header.stamp = now();
+    msg.poses.reserve(pts.size());
+
+    for (size_t i = 0; i < pts.size(); ++i) {
+      const auto& p = pts[i];
+      geometry_msgs::msg::PoseStamped ps;
+      ps.header.frame_id = msg.header.frame_id;
+      ps.header.stamp = msg.header.stamp;
+      ps.pose.position.x = p.x;
+      ps.pose.position.y = p.y;
+      ps.pose.position.z = 0.0;
+      // click_node 모드와 동일하게 orientation은 사용하지 않음
+      ps.pose.orientation.w = 1.0;
+      msg.poses.push_back(ps);
+    }
+
+    cached_path_ = msg;
+    cached_edge_ids_.clear();
+    cached_node_ids_.clear();
+
+    auto remap_dense_ids = [&](const std::vector<int>& raw_ids, std::vector<int>& out_ids) -> bool {
+      out_ids.clear();
+      if (raw_ids.size() != raw_pts.size() || raw_pts.empty() || pts.empty()) {
+        return false;
+      }
+
+      std::vector<double> s_raw(raw_pts.size(), 0.0);
+      for (size_t i = 1; i < raw_pts.size(); ++i) {
+        s_raw[i] = s_raw[i - 1] + dist2d(raw_pts[i - 1].x, raw_pts[i - 1].y, raw_pts[i].x, raw_pts[i].y);
+      }
+      std::vector<double> s_new(pts.size(), 0.0);
+      for (size_t i = 1; i < pts.size(); ++i) {
+        s_new[i] = s_new[i - 1] + dist2d(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
+      }
+
+      out_ids.resize(pts.size(), -1);
+      size_t j = 0;
+      for (size_t i = 0; i < pts.size(); ++i) {
+        const double s = s_new[i];
+        while (j + 1 < s_raw.size() && s_raw[j + 1] < s) {
+          ++j;
+        }
+        size_t best = j;
+        if (j + 1 < s_raw.size() &&
+            std::abs(s_raw[j + 1] - s) < std::abs(s_raw[j] - s)) {
+          best = j + 1;
+        }
+        out_ids[i] = raw_ids[best];
+      }
+      return true;
+    };
+
+    if (!remap_dense_ids(edge_ids, cached_edge_ids_) && !edge_ids.empty()) {
+      RCLCPP_WARN(get_logger(), "default path edge_ids could not be remapped to dense path.");
+    }
+    if (!remap_dense_ids(node_ids, cached_node_ids_) && !node_ids.empty()) {
+      RCLCPP_WARN(get_logger(), "default path node_ids could not be remapped to dense path.");
+    }
+
+    auto has_any_valid_id = [](const std::vector<int>& ids) {
+      return std::any_of(ids.begin(), ids.end(), [](int v) { return v >= 0; });
+    };
+
+    const bool need_edge_from_graph = !has_any_valid_id(cached_edge_ids_);
+    const bool need_node_from_graph = !has_any_valid_id(cached_node_ids_);
+    if (need_edge_from_graph || need_node_from_graph) {
+      if (load_graph_index_only_safe(graphml_path_)) {
+        std::vector<int> raw_edge_ids_graph;
+        std::vector<int> raw_node_ids_graph;
+        if (infer_raw_ids_from_graph(raw_pts, raw_edge_ids_graph, raw_node_ids_graph)) {
+          if (need_edge_from_graph && remap_dense_ids(raw_edge_ids_graph, cached_edge_ids_)) {
+            RCLCPP_INFO(get_logger(), "default path edge_ids remapped from graphml (csv ids missing/invalid).");
+          }
+          if (need_node_from_graph && remap_dense_ids(raw_node_ids_graph, cached_node_ids_)) {
+            RCLCPP_INFO(get_logger(), "default path node_ids remapped from graphml (csv ids missing/invalid).");
+          }
+        } else {
+          RCLCPP_WARN(get_logger(), "failed to infer graph-based node/edge ids for default path.");
+        }
+      } else {
+        RCLCPP_WARN(get_logger(), "graph index unavailable. default path node/edge ids may stay empty.");
+      }
+    }
+
+    // TF 앵커는 원본 첫 점 사용 (click_node의 raw start anchor와 동일 의도)
+    path_start_ = raw_pts.front();
+    path_start_valid_ = true;
+    path_start_yaw_valid_ = compute_start_yaw(pts, path_start_yaw_);
+
+    map_tf_initialized_ = false;
+    map_odom_published_ = false;
+    graph_loaded_ = true;
+    if (!local_active_) {
+      set_active_path_from_global();
+    }
+
+    RCLCPP_INFO(get_logger(), "Loaded default path file: %s (raw=%zu -> poses=%zu, smooth=%s)",
+                path.c_str(), raw_pts.size(), cached_path_.poses.size(), smoothing_method_.c_str());
+    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() != cached_path_.poses.size()) {
+      RCLCPP_WARN(get_logger(), "edge_ids size(%zu) != path poses(%zu)",
+                  cached_edge_ids_.size(), cached_path_.poses.size());
+    }
+    if (!cached_node_ids_.empty() && cached_node_ids_.size() != cached_path_.poses.size()) {
+      RCLCPP_WARN(get_logger(), "node_ids size(%zu) != path poses(%zu)",
+                  cached_node_ids_.size(), cached_path_.poses.size());
+    }
+    return true;
+  }
+
+  PlanningMode parse_planning_mode(const std::string& s) const
+  {
+    std::string m = lower_copy(trim_copy(s));
+    if (m == "default" || m == "fixed" || m == "static") {
+      return PlanningMode::Default;
+    }
+    if (m == "click_node" || m == "clicknode" || m == "click") {
+      return PlanningMode::ClickNode;
+    }
+    if (m == "local") {
+      return PlanningMode::Local;
+    }
+    RCLCPP_WARN(get_logger(), "Unknown planning_mode='%s' -> fallback to default", s.c_str());
+    return PlanningMode::Default;
+  }
+
+  static int to_int_id(const std::string& s)
+  {
+    try {
+      return std::stoi(s);
+    } catch (...) {
+      return -1;
+    }
+  }
+
+  static double point_seg_dist2(const NodeXY& p, const NodeXY& a, const NodeXY& b, double& t_out)
+  {
+    const double vx = b.x - a.x;
+    const double vy = b.y - a.y;
+    const double wx = p.x - a.x;
+    const double wy = p.y - a.y;
+    const double vv = vx * vx + vy * vy;
+    if (vv < 1e-12) {
+      t_out = 0.0;
+      const double dx = p.x - a.x;
+      const double dy = p.y - a.y;
+      return dx * dx + dy * dy;
+    }
+    double t = (wx * vx + wy * vy) / vv;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    t_out = t;
+    const double projx = a.x + t * vx;
+    const double projy = a.y + t * vy;
+    const double dx = p.x - projx;
+    const double dy = p.y - projy;
+    return dx * dx + dy * dy;
+  }
+
+  int find_edge_id(const std::string& src, const std::string& dst) const
+  {
+    const EdgeKey key{src, dst};
+    const auto it = edge_id_map_.find(key);
+    if (it == edge_id_map_.end()) return -1;
+    return it->second;
+  }
+
+  bool build_dense_ids_from_path(const std::vector<std::string>& node_ids,
+                                 const std::vector<NodeXY>& pts,
+                                 std::vector<int>& out_edge_ids,
+                                 std::vector<int>& out_node_ids) const
+  {
+    out_edge_ids.clear();
+    out_node_ids.clear();
+    if (pts.empty() || node_ids.empty()) return false;
+
+    if (node_ids.size() == 1) {
+      const int nid = to_int_id(node_ids.front());
+      out_edge_ids.assign(pts.size(), -1);
+      out_node_ids.assign(pts.size(), nid);
+      return true;
+    }
+
+    struct SegInfo {
+      NodeXY a;
+      NodeXY b;
+      int edge_id;
+      int node_a;
+      int node_b;
+    };
+
+    std::vector<SegInfo> segs;
+    segs.reserve(node_ids.size() - 1);
+    for (size_t i = 0; i + 1 < node_ids.size(); ++i) {
+      const auto& n0 = nodes_.at(node_ids[i]);
+      const auto& n1 = nodes_.at(node_ids[i + 1]);
+      const int edge_id = find_edge_id(node_ids[i], node_ids[i + 1]);
+      segs.push_back(SegInfo{n0, n1, edge_id, to_int_id(node_ids[i]), to_int_id(node_ids[i + 1])});
+    }
+
+    const size_t seg_count = segs.size();
+    if (seg_count == 0) return false;
+
+    size_t seg_idx = 0;
+    constexpr size_t kWindow = 30;
+
+    out_edge_ids.reserve(pts.size());
+    out_node_ids.reserve(pts.size());
+
+    for (const auto& p : pts) {
+      size_t begin = seg_idx;
+      size_t end = std::min(seg_idx + kWindow, seg_count - 1);
+      double best_d2 = std::numeric_limits<double>::infinity();
+      double best_t = 0.0;
+      size_t best_i = begin;
+
+      for (size_t i = begin; i <= end; ++i) {
+        double t = 0.0;
+        const double d2 = point_seg_dist2(p, segs[i].a, segs[i].b, t);
+        if (d2 < best_d2) {
+          best_d2 = d2;
+          best_t = t;
+          best_i = i;
+        }
+      }
+
+      seg_idx = best_i;
+      out_edge_ids.push_back(segs[best_i].edge_id);
+      out_node_ids.push_back(best_t <= 0.5 ? segs[best_i].node_a : segs[best_i].node_b);
+    }
+
+    return true;
+  }
+
   void init_map_tf_if_needed(const nav_msgs::msg::Odometry & odom)
   {
     if (map_tf_initialized_) return;
@@ -819,6 +1470,12 @@ private:
     // Always resample once at the end for uniform spacing
     pts = resample(pts, RESAMPLE_DS);
 
+    std::vector<int> edge_ids;
+    std::vector<int> node_ids_dense;
+    if (!build_dense_ids_from_path(node_ids, pts, edge_ids, node_ids_dense)) {
+      RCLCPP_WARN(get_logger(), "Failed to build dense edge/node id arrays (sizes may be empty).");
+    }
+
     nav_msgs::msg::Path msg;
     msg.header.frame_id = FRAME_ID;
     msg.header.stamp = now();
@@ -836,7 +1493,12 @@ private:
     }
 
     cached_path_ = msg;
+    cached_edge_ids_ = std::move(edge_ids);
+    cached_node_ids_ = std::move(node_ids_dense);
     graph_loaded_ = true;
+    if (!local_active_) {
+      set_active_path_from_global();
+    }
 
     path_start_ = start_raw;
     path_start_valid_ = true;
@@ -844,6 +1506,14 @@ private:
 
     RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu (raw nodes=%zu)",
                 cached_path_.poses.size(), node_ids.size());
+    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() != cached_path_.poses.size()) {
+      RCLCPP_WARN(get_logger(), "edge_ids size(%zu) != path poses(%zu)",
+                  cached_edge_ids_.size(), cached_path_.poses.size());
+    }
+    if (!cached_node_ids_.empty() && cached_node_ids_.size() != cached_path_.poses.size()) {
+      RCLCPP_WARN(get_logger(), "node_ids size(%zu) != path poses(%zu)",
+                  cached_node_ids_.size(), cached_path_.poses.size());
+    }
     publish_start_goal_info();
     return true;
   }
@@ -876,6 +1546,13 @@ private:
   bool replan_from_current_pose(bool force)
   {
     if (!graph_loaded_ || !latest_start_pose_) {
+      if (!graph_loaded_) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000 /*ms*/,
+                             "Cannot replan: graph/path not loaded yet.");
+      } else {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000 /*ms*/,
+                             "Cannot replan: start_pose_topic has no message yet.");
+      }
       return false;
     }
     const auto& p = latest_start_pose_.value();
@@ -888,6 +1565,8 @@ private:
     }
     start_node_id_ = start_id;
     if (!build_path_cached_safe(start_node_id_, goal_node_id_)) {
+      RCLCPP_WARN(get_logger(), "Replan failed: start=%s goal=%s",
+                  start_node_id_.c_str(), goal_node_id_.c_str());
       return false;
     }
     last_planned_start_ = start_node_id_;
@@ -895,19 +1574,209 @@ private:
     return true;
   }
 
+  void set_active_path_from_global()
+  {
+    selected_path_ = cached_path_;
+    selected_edge_ids_ = cached_edge_ids_;
+    selected_node_ids_ = cached_node_ids_;
+    local_active_ = false;
+  }
+
+  bool nearest_path_index_from_pose(const nav_msgs::msg::Path& path,
+                                    const geometry_msgs::msg::PoseStamped& pose,
+                                    size_t min_index,
+                                    size_t& out_idx) const
+  {
+    if (path.poses.empty()) return false;
+    const size_t begin = std::min(min_index, path.poses.size() - 1);
+    const double px = pose.pose.position.x;
+    const double py = pose.pose.position.y;
+
+    size_t best = begin;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (size_t i = begin; i < path.poses.size(); ++i) {
+      const double dx = path.poses[i].pose.position.x - px;
+      const double dy = path.poses[i].pose.position.y - py;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best_d2 = d2;
+        best = i;
+      }
+    }
+    out_idx = best;
+    return std::isfinite(best_d2);
+  }
+
+  void set_active_path_global_trimmed_from_pose()
+  {
+    if (!latest_start_pose_.has_value() || cached_path_.poses.size() < 2) {
+      set_active_path_from_global();
+      return;
+    }
+
+    size_t idx = 0;
+    if (!nearest_path_index_from_pose(cached_path_, latest_start_pose_.value(), global_resume_min_index_, idx)) {
+      set_active_path_from_global();
+      return;
+    }
+    if (idx + 2 >= cached_path_.poses.size()) {
+      idx = (cached_path_.poses.size() > 2) ? (cached_path_.poses.size() - 2) : 0;
+    }
+
+    global_resume_min_index_ = idx;
+    selected_path_ = cached_path_;
+    selected_path_.poses.erase(selected_path_.poses.begin(),
+                               selected_path_.poses.begin() + idx);
+
+    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
+      selected_edge_ids_.assign(cached_edge_ids_.begin() + idx, cached_edge_ids_.end());
+    } else {
+      selected_edge_ids_.clear();
+    }
+    if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
+      selected_node_ids_.assign(cached_node_ids_.begin() + idx, cached_node_ids_.end());
+    } else {
+      selected_node_ids_.clear();
+    }
+    local_active_ = false;
+    RCLCPP_INFO(get_logger(), "Switched to global path from nearest index=%zu/%zu",
+                idx, cached_path_.poses.size());
+  }
+
+  void set_active_path_from_local()
+  {
+    if (!local_path_valid_ || local_path_cache_.poses.size() < 2) {
+      RCLCPP_WARN(get_logger(), "Local path is not ready. keep global path.");
+      return;
+    }
+    selected_path_ = local_path_cache_;
+    selected_edge_ids_ = local_edge_ids_;
+    selected_node_ids_ = local_node_ids_;
+    local_active_ = true;
+    RCLCPP_INFO(get_logger(), "Switched to local path. poses=%zu", selected_path_.poses.size());
+  }
+
+  void on_local_path(const nav_msgs::msg::Path::SharedPtr msg)
+  {
+    if (!msg || msg->poses.size() < 2) {
+      return;
+    }
+    local_path_cache_ = *msg;
+    local_path_valid_ = true;
+
+    local_edge_ids_.clear();
+    local_node_ids_.clear();
+    std::vector<NodeXY> pts;
+    pts.reserve(local_path_cache_.poses.size());
+    for (const auto& ps : local_path_cache_.poses) {
+      pts.push_back(NodeXY{ps.pose.position.x, ps.pose.position.y});
+    }
+    if (load_graph_index_only_safe(graphml_path_)) {
+      std::vector<int> raw_edge_ids;
+      std::vector<int> raw_node_ids;
+      if (infer_raw_ids_from_graph(pts, raw_edge_ids, raw_node_ids)) {
+        local_edge_ids_ = std::move(raw_edge_ids);
+        local_node_ids_ = std::move(raw_node_ids);
+      }
+    }
+
+    if (enable_lane_change_switch_ && lane_change_active_) {
+      set_active_path_from_local();
+    }
+  }
+
+  void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
+  {
+    if (!msg || !msg->data) return;
+    if (!enable_lane_change_switch_) return;
+    if (planning_mode_ == PlanningMode::ClickNode) return;
+    if (planning_mode_ != PlanningMode::Local) {
+      pre_lane_change_mode_ = planning_mode_;
+      set_runtime_planning_mode(PlanningMode::Local);
+      RCLCPP_INFO(get_logger(), "lane_change_started=true -> runtime planning_mode switched to local");
+    }
+    lane_change_active_ = true;
+    set_active_path_from_local();
+  }
+
+  void on_lane_return_completed(const std_msgs::msg::Bool::SharedPtr msg)
+  {
+    if (!msg || !msg->data) return;
+    if (!enable_lane_change_switch_) return;
+    if (planning_mode_ == PlanningMode::ClickNode) return;
+    lane_change_active_ = false;
+    set_active_path_global_trimmed_from_pose();
+    if (pre_lane_change_mode_.has_value()) {
+      set_runtime_planning_mode(pre_lane_change_mode_.value());
+      RCLCPP_INFO(get_logger(),
+                  "lane_return_completed=true -> runtime planning_mode restored to %s",
+                  planning_mode_str_.c_str());
+      pre_lane_change_mode_.reset();
+    }
+  }
+
   void on_start_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
   {
     if (!msg) return;
     latest_start_pose_ = *msg;
+    has_external_start_pose_ = true;
   }
 
   void on_goal_msg(const std_msgs::msg::String::SharedPtr msg)
   {
     if (!msg) return;
-    const std::string goal = trim_copy(msg->data);
-    if (goal.empty()) return;
+    if (planning_mode_ != PlanningMode::ClickNode) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000 /*ms*/,
+                           "Ignoring goal update (planning_mode is not click_node).");
+      return;
+    }
+    const std::string raw_goal = trim_copy(msg->data);
+    RCLCPP_INFO(get_logger(), "Goal message received: '%s'", raw_goal.c_str());
+    if (raw_goal.empty()) return;
+
+    std::string goal = raw_goal;
+    if (!nodes_.count(goal)) {
+      // Accept payloads like "47", "'47'", "\"47\"", "node:47", etc.
+      std::string digits;
+      bool collecting = false;
+      for (char c : raw_goal) {
+        if (std::isdigit(static_cast<unsigned char>(c))) {
+          digits.push_back(c);
+          collecting = true;
+        } else if (collecting) {
+          break;
+        }
+      }
+      if (!digits.empty() && nodes_.count(digits)) {
+        goal = digits;
+      }
+    }
+
+    if (!nodes_.count(goal)) {
+      RCLCPP_WARN(get_logger(),
+                  "Ignoring goal update: unknown node id payload='%s'",
+                  raw_goal.c_str());
+      return;
+    }
+
     goal_node_id_ = goal;
-    replan_from_current_pose(true);
+    const bool ok = replan_from_current_pose(true);
+    if (!ok) {
+      // Fallback: if current pose is not ready yet, keep last planned start.
+      if (!nodes_.count(start_node_id_)) {
+        start_node_id_ = DEFAULT_START_NODE_ID;
+      }
+      if (!build_path_cached_safe(start_node_id_, goal_node_id_)) {
+        RCLCPP_WARN(get_logger(),
+                    "Goal received but path build failed (fallback): start=%s goal=%s",
+                    start_node_id_.c_str(), goal_node_id_.c_str());
+      } else {
+        last_planned_start_ = start_node_id_;
+        last_planned_goal_ = goal_node_id_;
+      }
+    } else {
+      RCLCPP_INFO(get_logger(), "Goal updated: %s", goal_node_id_.c_str());
+    }
   }
 
   void publish_start_goal_info()
@@ -969,17 +1838,25 @@ private:
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
                          "Graph not loaded yet. Retrying load...");
 
-    const bool ok = load_graphml_safe(graphml_path_);
+    const bool ok = (planning_mode_ == PlanningMode::ClickNode)
+      ? load_graphml_safe(graphml_path_)
+      : load_default_path_safe(default_path_file_);
     if (!ok) {
       // 실패해도 그냥 살아있기
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
-                            "Failed to load graphml (will retry): %s", graphml_path_.c_str());
+                            "Failed to load path (will retry): %s",
+                            (planning_mode_ == PlanningMode::ClickNode)
+                              ? graphml_path_.c_str()
+                              : default_path_file_.c_str());
     }
   }
 
   void on_replan_timer()
   {
     if (replan_rate_hz_ <= 0.0) {
+      return;
+    }
+    if (planning_mode_ != PlanningMode::ClickNode) {
       return;
     }
     replan_from_current_pose(false);
@@ -992,15 +1869,30 @@ private:
       return;
     }
 
+    if (selected_path_.poses.empty()) {
+      set_active_path_from_global();
+    }
+
     // stamp refresh & publish
     const rclcpp::Time t = now();
-    cached_path_.header.stamp = t;
+    selected_path_.header.stamp = t;
 
-    for (auto& ps : cached_path_.poses) {
+    for (auto& ps : selected_path_.poses) {
       ps.header.stamp = t;
     }
 
-    path_pub_->publish(cached_path_);
+    path_pub_->publish(selected_path_);
+
+    if (!selected_edge_ids_.empty() && selected_edge_ids_.size() == selected_path_.poses.size()) {
+      std_msgs::msg::Int32MultiArray edge_ids_msg;
+      edge_ids_msg.data = selected_edge_ids_;
+      edge_ids_pub_->publish(edge_ids_msg);
+    }
+    if (!selected_node_ids_.empty() && selected_node_ids_.size() == selected_path_.poses.size()) {
+      std_msgs::msg::Int32MultiArray node_ids_msg;
+      node_ids_msg.data = selected_node_ids_;
+      node_ids_pub_->publish(node_ids_msg);
+    }
   }
 
   void on_odom(const nav_msgs::msg::Odometry::SharedPtr msg)
@@ -1032,16 +1924,36 @@ private:
     out.pose.orientation.w = std::cos(map_yaw * 0.5);
 
     global_pose_pub_->publish(out);
+
+    // Fallback source for click-node replanning if external start pose is absent.
+    if (!has_external_start_pose_) {
+      latest_start_pose_ = out;
+    }
   }
 
 private:
   // graph
   std::unordered_map<std::string, NodeXY> nodes_;
   std::unordered_map<std::string, std::vector<Edge>> adj_;
+  std::unordered_map<EdgeKey, int, EdgeKeyHash> edge_id_map_;
 
   // state
   bool graph_loaded_{false};
   nav_msgs::msg::Path cached_path_;
+  std::vector<int> cached_edge_ids_;
+  std::vector<int> cached_node_ids_;
+  nav_msgs::msg::Path selected_path_;
+  std::vector<int> selected_edge_ids_;
+  std::vector<int> selected_node_ids_;
+  nav_msgs::msg::Path local_path_cache_;
+  std::vector<int> local_edge_ids_;
+  std::vector<int> local_node_ids_;
+  bool local_path_valid_{false};
+  bool lane_change_active_{false};
+  bool local_active_{false};
+  size_t global_resume_min_index_{0};
+  std::optional<PlanningMode> pre_lane_change_mode_;
+  bool enable_lane_change_switch_{false};
   bool map_tf_initialized_{false};
   double map_tf_x_{0.0};
   double map_tf_y_{0.0};
@@ -1065,6 +1977,9 @@ private:
   bool publish_start_goal_markers_{true};
   std::string start_pose_topic_{"/global_pose"};
   std::string goal_topic_{"/global_planning/goal_node_id"};
+  std::string local_path_topic_{"/local_path"};
+  std::string lane_change_started_topic_{"/lane_change_started"};
+  std::string lane_return_completed_topic_{"/lane_return_completed"};
   double replan_rate_hz_{0.0};
   int smoothing_iterations_{1};
   std::string smoothing_method_{"cubic"};
@@ -1075,19 +1990,29 @@ private:
   double turn_penalty_{0.0};
   std::string start_node_id_{DEFAULT_START_NODE_ID};
   std::string goal_node_id_{DEFAULT_GOAL_NODE_ID};
+  std::string planning_mode_str_{"default"};
+  PlanningMode planning_mode_{PlanningMode::Default};
+  std::string default_path_file_{};
+  std::string default_path_frame_{FRAME_ID};
   std::string graphml_path_{};
   bool map_odom_published_{false};
   std::string last_planned_start_;
   std::string last_planned_goal_;
   std::optional<geometry_msgs::msg::PoseStamped> latest_start_pose_;
+  bool has_external_start_pose_{false};
 
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr edge_ids_pub_;
+  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr node_ids_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr goal_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr local_path_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_change_started_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_return_completed_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;

@@ -51,6 +51,14 @@ def generate_launch_description() -> LaunchDescription:
         default_value="false",
         description="Use simulation time (true for rosbag --clock)",
     )
+    planning_mode_arg = DeclareLaunchArgument(
+        "planning_mode", # planning 모드 선택 
+        default_value="default",
+        description="Planning mode: default | click_node | local",
+        # default : follow global path with lane keep
+        # click_node : replan to clicked node
+        # local : local A* without global path
+    )
     use_sim_time = LaunchConfiguration("use_sim_time")
 
     # perception 파라미터 경로 (perception -> src/Params fallback)
@@ -82,6 +90,29 @@ def generate_launch_description() -> LaunchDescription:
         if candidate.exists():
             graphml_path = candidate
             break
+
+    # path 파일 경로 
+    # precomputed csv 경로 (repo 우선, 없으면 빈 값)
+    default_path_file = ""
+    for candidate in (
+        repo_root / "src" / "map" / "lab" / "precomputed_path.csv",
+    ):
+        if candidate.exists():
+            default_path_file = str(candidate)
+            break
+
+    # 미리 계산한 global path 파일 : 시작점 고정
+    default_path_file_arg = DeclareLaunchArgument(
+        "default_path_file",
+        default_value=default_path_file,  # 경로 예시 : /path/to/path.csv
+        description="Precomputed path file for default/local mode (csv/txt with x,y[,yaw,node_id,edge_id])",
+    )
+    # 기본 frame_id : map
+    default_path_frame_arg = DeclareLaunchArgument(
+        "default_path_frame",
+        default_value="map",
+        description="Frame id for precomputed path (default/local mode)",
+    )
 
     lane_detection_params = []
     if lane_filtering_param and os.path.exists(lane_filtering_param):
@@ -182,6 +213,10 @@ def generate_launch_description() -> LaunchDescription:
             "spline_sample_ds": 0.01,
             "spline_alpha": 0.5,
             "graphml_path": str(graphml_path) if graphml_path is not None else "",
+            "planning_mode": LaunchConfiguration("planning_mode"),
+            "enable_lane_change_switch": False,
+            "default_path_file": LaunchConfiguration("default_path_file"),
+            "default_path_frame": LaunchConfiguration("default_path_frame"),
             "publish_start_goal_markers": LaunchConfiguration("use_rviz"),
         }],
     )
@@ -232,6 +267,9 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_yaw_arg,
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
+        planning_mode_arg,
+        default_path_file_arg,
+        default_path_frame_arg,
         # map_making,
         lane_detection_ipm,
         pf_localizer,

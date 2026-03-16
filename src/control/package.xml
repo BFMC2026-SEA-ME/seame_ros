@@ -8,6 +8,7 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <build_depend>rclcpp</build_depend>
+  <build_depend>seame_msgs</build_depend>
   <build_depend>geometry_msgs</build_depend>
   <build_depend>ackermann_msgs</build_depend>
   <build_depend>nav_msgs</build_depend>
@@ -15,6 +16,7 @@
 
 
   <exec_depend>rclcpp</exec_depend>
+  <exec_depend>seame_msgs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>ackermann_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
