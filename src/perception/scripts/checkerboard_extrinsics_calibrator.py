@@ -22,6 +22,7 @@ class PoseEstimate:
     plane_normal_cam: np.ndarray
     rvec: np.ndarray
     tvec: np.ndarray
+    reprojection_rmse_px: float
 
 
 @dataclass
@@ -59,10 +60,16 @@ class CheckerboardExtrinsicsCalibrator(Node):
             1, int(self.declare_parameter("heavy_search_every_n", 10).value)
         )
         self.display_debug = bool(self.declare_parameter("display_debug", True).value)
+        self.draw_pose_axes = bool(self.declare_parameter("draw_pose_axes", False).value)
+        self.axis_length_m = float(self.declare_parameter("axis_length_m", 0.05).value)
+        self.axis_thickness = max(1, int(self.declare_parameter("axis_thickness", 1).value))
+        self.auto_scale_camera_matrix_to_image = bool(
+            self.declare_parameter("auto_scale_camera_matrix_to_image", True).value)
         self.use_find_chessboard_sb = bool(
             self.declare_parameter("use_find_chessboard_sb", True).value)
         self.allow_transposed_pattern = bool(
             self.declare_parameter("allow_transposed_pattern", False).value)
+        self.known_cam_height_m = float(self.declare_parameter("known_cam_height_m", 0.0).value)
 
         self.pattern_size = (self.board_cols, self.board_rows)
         self.object_points_by_pattern: Dict[Tuple[int, int], np.ndarray] = {
@@ -78,6 +85,9 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.window_name = "checkerboard_extrinsics_calibrator"
         self.camera_matrix: Optional[np.ndarray] = None
         self.dist_coeffs: Optional[np.ndarray] = None
+        self.camera_info_width = 0
+        self.camera_info_height = 0
+        self.logged_camera_info_mismatch = False
         self.samples: Deque[PoseEstimate] = deque(maxlen=self.frames_to_average)
         self.detection_count = 0
         self.image_count = 0
@@ -111,7 +121,9 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 f"process_every_n_frames={self.process_every_n_frames}, "
                 f"detection_scale={self.detection_scale:.2f}, "
                 f"roi_y_min_ratio={self.roi_y_min_ratio:.2f}, "
-                f"full_frame_fallback={self.enable_full_frame_fallback}")
+                f"full_frame_fallback={self.enable_full_frame_fallback}, "
+                f"draw_pose_axes={self.draw_pose_axes}, "
+                f"auto_scale_camera_matrix={self.auto_scale_camera_matrix_to_image}")
 
         if self.display_debug and not os.environ.get("DISPLAY"):
             self.gui_available = False
@@ -144,6 +156,10 @@ class CheckerboardExtrinsicsCalibrator(Node):
             "Height/translation scale is proportional to square_size_m. "
             "If the measured camera height is higher than the estimate, increase square_size_m "
             "by the same ratio.")
+        if self.known_cam_height_m > 0.0:
+            self.get_logger().info(
+                f"known_cam_height_m={self.known_cam_height_m:.4f} m. "
+                "The node will print a corrected square_size_m suggestion from the observed height.")
         if self.allow_transposed_pattern:
             self.get_logger().warn(
                 "allow_transposed_pattern is enabled. "
@@ -156,11 +172,14 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
         self.camera_matrix = np.array(msg.k, dtype=np.float64).reshape(3, 3)
         self.dist_coeffs = np.array(msg.d, dtype=np.float64)
+        self.camera_info_width = int(msg.width)
+        self.camera_info_height = int(msg.height)
 
         self.get_logger().info(
             "Received camera_info. "
             f"fx={self.camera_matrix[0, 0]:.3f}, fy={self.camera_matrix[1, 1]:.3f}, "
             f"cx={self.camera_matrix[0, 2]:.3f}, cy={self.camera_matrix[1, 2]:.3f}, "
+            f"size={self.camera_info_width}x{self.camera_info_height}, "
             f"dist_coeffs={self.dist_coeffs.tolist()}")
         if self.sub_info is not None:
             self.destroy_subscription(self.sub_info)
@@ -181,6 +200,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
         self.processed_frame_count += 1
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        solve_camera_matrix = self._camera_matrix_for_image(gray.shape[1], gray.shape[0])
         found, corners, pattern_size, method = self._find_checkerboard(gray)
         debug = bgr.copy() if self.gui_available else None
 
@@ -198,21 +218,35 @@ class CheckerboardExtrinsicsCalibrator(Node):
             success, rvec, tvec = cv2.solvePnP(
                 self.object_points_by_pattern[pattern_size],
                 corners,
-                self.camera_matrix,
+                solve_camera_matrix,
                 self.dist_coeffs,
                 flags=cv2.SOLVEPNP_ITERATIVE,
             )
 
             if success:
-                estimate = self._estimate_pose(rvec, tvec)
+                estimate = self._estimate_pose(
+                    rvec,
+                    tvec,
+                    self.object_points_by_pattern[pattern_size],
+                    corners,
+                    solve_camera_matrix,
+                )
                 self.samples.append(estimate)
                 self.detection_count += 1
 
                 if debug is not None:
                     cv2.drawChessboardCorners(debug, pattern_size, corners, found)
-                    axis_len = max(self.square_size_m * 3.0, 0.05)
-                    cv2.drawFrameAxes(
-                        debug, self.camera_matrix, self.dist_coeffs, rvec, tvec, axis_len, 2)
+                    if self.draw_pose_axes:
+                        axis_len = max(self.axis_length_m, self.square_size_m * 2.0)
+                        cv2.drawFrameAxes(
+                            debug,
+                            solve_camera_matrix,
+                            self.dist_coeffs,
+                            rvec,
+                            tvec,
+                            axis_len,
+                            self.axis_thickness,
+                        )
                     self._annotate_debug(debug, estimate)
 
                 if self.detection_count == 1 or self.detection_count % self.log_every_n == 0:
@@ -433,7 +467,47 @@ class CheckerboardExtrinsicsCalibrator(Node):
         aspect_penalty = abs(math.log(max(image_aspect, 1e-6) / max(pattern_aspect, 1e-6)))
         return orientation_penalty + aspect_penalty
 
-    def _estimate_pose(self, rvec: np.ndarray, tvec: np.ndarray) -> PoseEstimate:
+    def _camera_matrix_for_image(self, image_width: int, image_height: int) -> np.ndarray:
+        if self.camera_matrix is None:
+            raise RuntimeError("camera_matrix is not initialized")
+
+        if self.camera_info_width <= 0 or self.camera_info_height <= 0:
+            return self.camera_matrix
+
+        if image_width == self.camera_info_width and image_height == self.camera_info_height:
+            return self.camera_matrix
+
+        if not self.logged_camera_info_mismatch:
+            self.logged_camera_info_mismatch = True
+            self.get_logger().warn(
+                "Image size does not match camera_info size. "
+                f"image={image_width}x{image_height}, "
+                f"camera_info={self.camera_info_width}x{self.camera_info_height}.")
+            if self.auto_scale_camera_matrix_to_image:
+                self.get_logger().warn(
+                    "Scaling camera matrix to image size for solvePnP. "
+                    "If the stream is cropped rather than resized, use matching camera_info instead.")
+
+        if not self.auto_scale_camera_matrix_to_image:
+            return self.camera_matrix
+
+        scale_x = float(image_width) / float(self.camera_info_width)
+        scale_y = float(image_height) / float(self.camera_info_height)
+        scaled_camera_matrix = self.camera_matrix.copy()
+        scaled_camera_matrix[0, 0] *= scale_x
+        scaled_camera_matrix[1, 1] *= scale_y
+        scaled_camera_matrix[0, 2] *= scale_x
+        scaled_camera_matrix[1, 2] *= scale_y
+        return scaled_camera_matrix
+
+    def _estimate_pose(
+        self,
+        rvec: np.ndarray,
+        tvec: np.ndarray,
+        object_points: np.ndarray,
+        image_points: np.ndarray,
+        camera_matrix: np.ndarray,
+    ) -> PoseEstimate:
         rotation_matrix, _ = cv2.Rodrigues(rvec)
         normal_cam = rotation_matrix[:, 2].astype(np.float64)
         normal_norm = np.linalg.norm(normal_cam)
@@ -448,6 +522,15 @@ class CheckerboardExtrinsicsCalibrator(Node):
         cam_height_m = abs(float(np.dot(normal_cam, tvec_flat)))
         cam_pitch_rad = math.atan2(-normal_cam[2], math.hypot(normal_cam[0], normal_cam[1]))
         cam_pitch_deg = math.degrees(cam_pitch_rad)
+        projected_points, _ = cv2.projectPoints(
+            object_points,
+            rvec,
+            tvec,
+            camera_matrix,
+            self.dist_coeffs,
+        )
+        reprojection_error = projected_points.reshape(-1, 2) - image_points.reshape(-1, 2)
+        reprojection_rmse_px = float(np.sqrt(np.mean(np.sum(reprojection_error ** 2, axis=1))))
 
         return PoseEstimate(
             cam_height_m=cam_height_m,
@@ -456,6 +539,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             plane_normal_cam=normal_cam,
             rvec=rvec.reshape(3).astype(np.float64),
             tvec=tvec_flat,
+            reprojection_rmse_px=reprojection_rmse_px,
         )
 
     def _annotate_debug(self, image: np.ndarray, estimate: PoseEstimate) -> None:
@@ -463,11 +547,16 @@ class CheckerboardExtrinsicsCalibrator(Node):
         lines = [
             f"cam_height: {estimate.cam_height_m:.4f} m",
             f"cam_pitch: {estimate.cam_pitch_rad:.6f} rad ({estimate.cam_pitch_deg:.2f} deg)",
+            f"reproj_rmse: {estimate.reprojection_rmse_px:.2f} px",
             f"avg_height: {mean_height:.4f} +- {std_height:.4f} m",
             f"avg_pitch: {mean_pitch_rad:.6f} +- {std_pitch_rad:.6f} rad",
+            f"square_size: {self.square_size_m * 1000.0:.2f} mm",
             f"detections: {self.detection_count}",
             f"pattern: {self.detected_pattern_size[0]}x{self.detected_pattern_size[1]} ({self.detected_method})",
         ]
+        suggested_square_size_m = self._suggest_square_size_m(mean_height)
+        if suggested_square_size_m is not None:
+            lines.append(f"suggested_square: {suggested_square_size_m * 1000.0:.2f} mm")
 
         y = 28
         for line in lines:
@@ -496,6 +585,11 @@ class CheckerboardExtrinsicsCalibrator(Node):
             float(np.std(pitches)),
         )
 
+    def _suggest_square_size_m(self, estimated_height_m: float) -> Optional[float]:
+        if self.known_cam_height_m <= 0.0 or estimated_height_m <= 1e-9:
+            return None
+        return self.square_size_m * self.known_cam_height_m / estimated_height_m
+
     def _log_summary(self, latest: PoseEstimate) -> None:
         mean_height, std_height, mean_pitch_rad, std_pitch_rad = self._stats()
         mean_pitch_deg = math.degrees(mean_pitch_rad)
@@ -503,12 +597,19 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
         self.get_logger().info(
             f"[{self.detection_count}] latest: cam_height={latest.cam_height_m:.4f} m, "
-            f"cam_pitch={latest.cam_pitch_rad:.6f} rad ({latest.cam_pitch_deg:.2f} deg)")
+            f"cam_pitch={latest.cam_pitch_rad:.6f} rad ({latest.cam_pitch_deg:.2f} deg), "
+            f"reproj_rmse={latest.reprojection_rmse_px:.2f} px")
         self.get_logger().info(
             f"[{self.detection_count}] average({len(self.samples)} frames): "
             f"cam_height={mean_height:.4f} +- {std_height:.4f} m, "
             f"cam_pitch={mean_pitch_rad:.6f} +- {std_pitch_rad:.6f} rad "
             f"({mean_pitch_deg:.2f} +- {std_pitch_deg:.2f} deg)")
+        suggested_square_size_m = self._suggest_square_size_m(mean_height)
+        if suggested_square_size_m is not None:
+            self.get_logger().info(
+                f"[{self.detection_count}] known_cam_height={self.known_cam_height_m:.4f} m -> "
+                f"suggested square_size_m={suggested_square_size_m:.6f} "
+                f"({suggested_square_size_m * 1000.0:.2f} mm)")
         self.get_logger().info(
             "Recommended YAML snippet: "
             f"cam_height: {mean_height:.6f}, cam_pitch: {mean_pitch_rad:.6f}")
