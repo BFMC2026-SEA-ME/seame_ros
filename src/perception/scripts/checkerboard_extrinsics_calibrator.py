@@ -24,6 +24,7 @@ class PoseEstimate:
     tvec: np.ndarray
     reprojection_rmse_px: float
     solver_name: str
+    camera_model_name: str
 
 
 @dataclass
@@ -66,6 +67,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.axis_thickness = max(1, int(self.declare_parameter("axis_thickness", 1).value))
         self.auto_scale_camera_matrix_to_image = bool(
             self.declare_parameter("auto_scale_camera_matrix_to_image", True).value)
+        self.try_projection_matrix_model = bool(
+            self.declare_parameter("try_projection_matrix_model", True).value)
         self.use_find_chessboard_sb = bool(
             self.declare_parameter("use_find_chessboard_sb", True).value)
         self.allow_transposed_pattern = bool(
@@ -85,6 +88,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.bridge = CvBridge()
         self.window_name = "checkerboard_extrinsics_calibrator"
         self.camera_matrix: Optional[np.ndarray] = None
+        self.projection_matrix: Optional[np.ndarray] = None
         self.dist_coeffs: Optional[np.ndarray] = None
         self.camera_info_width = 0
         self.camera_info_height = 0
@@ -124,7 +128,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 f"roi_y_min_ratio={self.roi_y_min_ratio:.2f}, "
                 f"full_frame_fallback={self.enable_full_frame_fallback}, "
                 f"draw_pose_axes={self.draw_pose_axes}, "
-                f"auto_scale_camera_matrix={self.auto_scale_camera_matrix_to_image}")
+                f"auto_scale_camera_matrix={self.auto_scale_camera_matrix_to_image}, "
+                f"try_projection_matrix_model={self.try_projection_matrix_model}")
 
         if self.display_debug and not os.environ.get("DISPLAY"):
             self.gui_available = False
@@ -172,6 +177,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             return
 
         self.camera_matrix = np.array(msg.k, dtype=np.float64).reshape(3, 3)
+        self.projection_matrix = np.array(msg.p, dtype=np.float64).reshape(3, 4)
         self.dist_coeffs = np.array(msg.d, dtype=np.float64)
         self.camera_info_width = int(msg.width)
         self.camera_info_height = int(msg.height)
@@ -180,6 +186,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
             "Received camera_info. "
             f"fx={self.camera_matrix[0, 0]:.3f}, fy={self.camera_matrix[1, 1]:.3f}, "
             f"cx={self.camera_matrix[0, 2]:.3f}, cy={self.camera_matrix[1, 2]:.3f}, "
+            f"Pfx={self.projection_matrix[0, 0]:.3f}, Pfy={self.projection_matrix[1, 1]:.3f}, "
+            f"Pcx={self.projection_matrix[0, 2]:.3f}, Pcy={self.projection_matrix[1, 2]:.3f}, "
             f"size={self.camera_info_width}x{self.camera_info_height}, "
             f"dist_coeffs={self.dist_coeffs.tolist()}")
         if self.sub_info is not None:
@@ -201,7 +209,6 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
         self.processed_frame_count += 1
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-        solve_camera_matrix = self._camera_matrix_for_image(gray.shape[1], gray.shape[0])
         found, corners, pattern_size, method = self._find_checkerboard(gray)
         debug = bgr.copy() if self.gui_available else None
 
@@ -219,7 +226,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
             estimate = self._solve_pose(
                 self.object_points_by_pattern[pattern_size],
                 corners,
-                solve_camera_matrix,
+                gray.shape[1],
+                gray.shape[0],
             )
             if estimate is not None:
                 self.samples.append(estimate)
@@ -231,8 +239,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
                         axis_len = max(self.axis_length_m, self.square_size_m * 2.0)
                         cv2.drawFrameAxes(
                             debug,
-                            solve_camera_matrix,
-                            self.dist_coeffs,
+                            self._camera_model_for_estimate(estimate, gray.shape[1], gray.shape[0])[0],
+                            self._camera_model_for_estimate(estimate, gray.shape[1], gray.shape[0])[1],
                             estimate.rvec,
                             estimate.tvec.reshape(3, 1),
                             axis_len,
@@ -458,15 +466,20 @@ class CheckerboardExtrinsicsCalibrator(Node):
         aspect_penalty = abs(math.log(max(image_aspect, 1e-6) / max(pattern_aspect, 1e-6)))
         return orientation_penalty + aspect_penalty
 
-    def _camera_matrix_for_image(self, image_width: int, image_height: int) -> np.ndarray:
+    def _scaled_camera_matrix(
+        self,
+        base_camera_matrix: np.ndarray,
+        image_width: int,
+        image_height: int,
+    ) -> np.ndarray:
         if self.camera_matrix is None:
             raise RuntimeError("camera_matrix is not initialized")
 
         if self.camera_info_width <= 0 or self.camera_info_height <= 0:
-            return self.camera_matrix
+            return base_camera_matrix
 
         if image_width == self.camera_info_width and image_height == self.camera_info_height:
-            return self.camera_matrix
+            return base_camera_matrix
 
         if not self.logged_camera_info_mismatch:
             self.logged_camera_info_mismatch = True
@@ -480,51 +493,97 @@ class CheckerboardExtrinsicsCalibrator(Node):
                     "If the stream is cropped rather than resized, use matching camera_info instead.")
 
         if not self.auto_scale_camera_matrix_to_image:
-            return self.camera_matrix
+            return base_camera_matrix
 
         scale_x = float(image_width) / float(self.camera_info_width)
         scale_y = float(image_height) / float(self.camera_info_height)
-        scaled_camera_matrix = self.camera_matrix.copy()
+        scaled_camera_matrix = base_camera_matrix.copy()
         scaled_camera_matrix[0, 0] *= scale_x
         scaled_camera_matrix[1, 1] *= scale_y
         scaled_camera_matrix[0, 2] *= scale_x
         scaled_camera_matrix[1, 2] *= scale_y
         return scaled_camera_matrix
 
+    def _camera_model_candidates(
+        self,
+        image_width: int,
+        image_height: int,
+    ) -> List[Tuple[str, np.ndarray, np.ndarray]]:
+        if self.camera_matrix is None or self.dist_coeffs is None:
+            raise RuntimeError("camera model is not initialized")
+
+        candidates: List[Tuple[str, np.ndarray, np.ndarray]] = [
+            (
+                "K+dist",
+                self._scaled_camera_matrix(self.camera_matrix, image_width, image_height),
+                self.dist_coeffs,
+            )
+        ]
+
+        if self.try_projection_matrix_model and self.projection_matrix is not None:
+            projection_intrinsics = self.projection_matrix[:, :3].copy()
+            candidates.append(
+                (
+                    "P+zero-dist",
+                    self._scaled_camera_matrix(projection_intrinsics, image_width, image_height),
+                    np.zeros((5,), dtype=np.float64),
+                )
+            )
+
+        return candidates
+
+    def _camera_model_for_estimate(
+        self,
+        estimate: PoseEstimate,
+        image_width: int,
+        image_height: int,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        for name, camera_matrix, dist_coeffs in self._camera_model_candidates(image_width, image_height):
+            if name == estimate.camera_model_name:
+                return camera_matrix, dist_coeffs
+        return self._camera_model_candidates(image_width, image_height)[0][1:]
+
     def _solve_pose(
         self,
         object_points: np.ndarray,
         image_points: np.ndarray,
-        camera_matrix: np.ndarray,
+        image_width: int,
+        image_height: int,
     ) -> Optional[PoseEstimate]:
         candidates: List[PoseEstimate] = []
-
-        iterative_result = cv2.solvePnP(
-            object_points,
-            image_points,
-            camera_matrix,
-            self.dist_coeffs,
-            flags=cv2.SOLVEPNP_ITERATIVE,
-        )
-        if iterative_result[0]:
-            candidates.append(
-                self._estimate_pose(
-                    iterative_result[1],
-                    iterative_result[2],
-                    object_points,
-                    image_points,
-                    camera_matrix,
-                    "iterative",
-                )
+        for camera_model_name, camera_matrix, dist_coeffs in self._camera_model_candidates(
+            image_width, image_height
+        ):
+            iterative_result = cv2.solvePnP(
+                object_points,
+                image_points,
+                camera_matrix,
+                dist_coeffs,
+                flags=cv2.SOLVEPNP_ITERATIVE,
             )
+            if iterative_result[0]:
+                candidates.append(
+                    self._estimate_pose(
+                        iterative_result[1],
+                        iterative_result[2],
+                        object_points,
+                        image_points,
+                        camera_matrix,
+                        dist_coeffs,
+                        "iterative",
+                        camera_model_name,
+                    )
+                )
 
-        if hasattr(cv2, "solvePnPGeneric") and hasattr(cv2, "SOLVEPNP_IPPE"):
+            if not (hasattr(cv2, "solvePnPGeneric") and hasattr(cv2, "SOLVEPNP_IPPE")):
+                continue
+
             try:
                 generic_result = cv2.solvePnPGeneric(
                     object_points,
                     image_points,
                     camera_matrix,
-                    self.dist_coeffs,
+                    dist_coeffs,
                     flags=cv2.SOLVEPNP_IPPE,
                 )
                 if generic_result[0]:
@@ -538,7 +597,9 @@ class CheckerboardExtrinsicsCalibrator(Node):
                                 object_points,
                                 image_points,
                                 camera_matrix,
+                                dist_coeffs,
                                 f"ippe#{idx}",
+                                camera_model_name,
                             )
                         )
             except cv2.error as exc:
@@ -564,7 +625,9 @@ class CheckerboardExtrinsicsCalibrator(Node):
         object_points: np.ndarray,
         image_points: np.ndarray,
         camera_matrix: np.ndarray,
+        dist_coeffs: np.ndarray,
         solver_name: str,
+        camera_model_name: str,
     ) -> PoseEstimate:
         rotation_matrix, _ = cv2.Rodrigues(rvec)
         normal_cam = rotation_matrix[:, 2].astype(np.float64)
@@ -585,7 +648,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             rvec,
             tvec,
             camera_matrix,
-            self.dist_coeffs,
+            dist_coeffs,
         )
         reprojection_error = projected_points.reshape(-1, 2) - image_points.reshape(-1, 2)
         reprojection_rmse_px = float(np.sqrt(np.mean(np.sum(reprojection_error ** 2, axis=1))))
@@ -599,6 +662,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             tvec=tvec_flat,
             reprojection_rmse_px=reprojection_rmse_px,
             solver_name=solver_name,
+            camera_model_name=camera_model_name,
         )
 
     def _annotate_debug(self, image: np.ndarray, estimate: PoseEstimate) -> None:
@@ -611,6 +675,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             f"avg_pitch: {mean_pitch_rad:.6f} +- {std_pitch_rad:.6f} rad",
             f"square_size: {self.square_size_m * 1000.0:.2f} mm",
             f"pose_solver: {estimate.solver_name}",
+            f"camera_model: {estimate.camera_model_name}",
             f"detections: {self.detection_count}",
             f"pattern: {self.detected_pattern_size[0]}x{self.detected_pattern_size[1]} ({self.detected_method})",
         ]
@@ -659,7 +724,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
             f"[{self.detection_count}] latest: cam_height={latest.cam_height_m:.4f} m, "
             f"cam_pitch={latest.cam_pitch_rad:.6f} rad ({latest.cam_pitch_deg:.2f} deg), "
             f"reproj_rmse={latest.reprojection_rmse_px:.2f} px, "
-            f"solver={latest.solver_name}")
+            f"solver={latest.solver_name}, "
+            f"camera_model={latest.camera_model_name}")
         self.get_logger().info(
             f"[{self.detection_count}] average({len(self.samples)} frames): "
             f"cam_height={mean_height:.4f} +- {std_height:.4f} m, "
