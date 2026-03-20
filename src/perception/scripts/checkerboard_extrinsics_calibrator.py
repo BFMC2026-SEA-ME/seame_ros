@@ -24,6 +24,14 @@ class PoseEstimate:
     tvec: np.ndarray
 
 
+@dataclass
+class DetectionCandidate:
+    corners: np.ndarray
+    pattern_size: Tuple[int, int]
+    method: str
+    aspect_score: float
+
+
 class CheckerboardExtrinsicsCalibrator(Node):
     def __init__(self) -> None:
         super().__init__("checkerboard_extrinsics_calibrator")
@@ -42,6 +50,11 @@ class CheckerboardExtrinsicsCalibrator(Node):
         )
         self.detection_scale = float(self.declare_parameter("detection_scale", 0.5).value)
         self.roi_y_min_ratio = float(self.declare_parameter("roi_y_min_ratio", 0.45).value)
+        self.enable_full_frame_fallback = bool(
+            self.declare_parameter("enable_full_frame_fallback", True).value)
+        self.full_frame_search_every_n = max(
+            1, int(self.declare_parameter("full_frame_search_every_n", 2).value)
+        )
         self.heavy_search_every_n = max(
             1, int(self.declare_parameter("heavy_search_every_n", 10).value)
         )
@@ -49,7 +62,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.use_find_chessboard_sb = bool(
             self.declare_parameter("use_find_chessboard_sb", True).value)
         self.allow_transposed_pattern = bool(
-            self.declare_parameter("allow_transposed_pattern", True).value)
+            self.declare_parameter("allow_transposed_pattern", False).value)
 
         self.pattern_size = (self.board_cols, self.board_rows)
         self.object_points_by_pattern: Dict[Tuple[int, int], np.ndarray] = {
@@ -97,7 +110,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 f"square_size_m={self.square_size_m:.4f}, "
                 f"process_every_n_frames={self.process_every_n_frames}, "
                 f"detection_scale={self.detection_scale:.2f}, "
-                f"roi_y_min_ratio={self.roi_y_min_ratio:.2f}")
+                f"roi_y_min_ratio={self.roi_y_min_ratio:.2f}, "
+                f"full_frame_fallback={self.enable_full_frame_fallback}")
 
         if self.display_debug and not os.environ.get("DISPLAY"):
             self.gui_available = False
@@ -107,6 +121,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.get_logger().info(
             "Lay the checkerboard flat on the ground. "
             "The script estimates camera height and downward pitch from the board plane.")
+        self._log_board_geometry()
 
     @staticmethod
     def _build_object_points(cols: int, rows: int, square_size_m: float) -> np.ndarray:
@@ -114,6 +129,23 @@ class CheckerboardExtrinsicsCalibrator(Node):
         grid = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2)
         obj[:, :2] = grid.astype(np.float32) * square_size_m
         return obj
+
+    def _log_board_geometry(self) -> None:
+        inner_span_x_m = max(0, self.board_cols - 1) * self.square_size_m
+        inner_span_y_m = max(0, self.board_rows - 1) * self.square_size_m
+        self.get_logger().info(
+            "Configured checkerboard inner-corner span: "
+            f"width={(inner_span_x_m * 100.0):.1f} cm, "
+            f"height={(inner_span_y_m * 100.0):.1f} cm.")
+        self.get_logger().info(
+            "Height/translation scale is proportional to square_size_m. "
+            "If the measured camera height is higher than the estimate, increase square_size_m "
+            "by the same ratio.")
+        if self.allow_transposed_pattern:
+            self.get_logger().warn(
+                "allow_transposed_pattern is enabled. "
+                "For accurate calibration, set board_cols/board_rows to the real inner-corner order "
+                "and disable this fallback once the layout is confirmed.")
 
     def cb_camera_info(self, msg: CameraInfo) -> None:
         if self.camera_matrix is not None:
@@ -238,32 +270,55 @@ class CheckerboardExtrinsicsCalibrator(Node):
     def _find_checkerboard(
         self, gray: np.ndarray
     ) -> Tuple[bool, Optional[np.ndarray], Tuple[int, int], str]:
-        roi_gray, roi_offset = self._build_detection_roi(gray)
-        search_variants = self._gray_variants(roi_gray)
         run_heavy_search = self._should_run_heavy_search()
+        candidates: List[DetectionCandidate] = []
 
-        for pattern_size in self._pattern_sizes_to_try():
-            for scale, gray_variant, variant_name, heavy_variant in search_variants:
-                if heavy_variant and not run_heavy_search:
-                    continue
+        for region_gray, roi_offset, region_name in self._search_regions(gray):
+            search_variants = self._gray_variants(region_gray)
+            region_candidates_before = len(candidates)
+            for pattern_size in self._pattern_sizes_to_try():
+                for scale, gray_variant, variant_name, heavy_variant in search_variants:
+                    if heavy_variant and not run_heavy_search:
+                        continue
 
-                found, corners, method = self._run_chessboard_detector(
-                    gray_variant, pattern_size, heavy_search=heavy_variant
-                )
-                if not found or corners is None:
-                    continue
+                    found, corners, method = self._run_chessboard_detector(
+                        gray_variant, pattern_size, heavy_search=heavy_variant
+                    )
+                    if not found or corners is None:
+                        continue
 
-                corners = corners.astype(np.float32)
-                if not math.isclose(scale, 1.0):
-                    corners /= float(scale)
-                corners[:, 0, 0] += float(roi_offset[0])
-                corners[:, 0, 1] += float(roi_offset[1])
+                    corners = corners.astype(np.float32)
+                    if not math.isclose(scale, 1.0):
+                        corners /= float(scale)
+                    corners[:, 0, 0] += float(roi_offset[0])
+                    corners[:, 0, 1] += float(roi_offset[1])
 
-                term = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
-                cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), term)
-                return True, corners, pattern_size, f"{method}/{variant_name}"
+                    term = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
+                    cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), term)
+                    candidates.append(
+                        DetectionCandidate(
+                            corners=corners,
+                            pattern_size=pattern_size,
+                            method=f"{method}/{variant_name}/{region_name}",
+                            aspect_score=self._pattern_aspect_score(corners, pattern_size),
+                        )
+                    )
+                    break
 
-        return False, None, self.pattern_size, "none"
+            if len(candidates) > region_candidates_before:
+                break
+
+        if not candidates:
+            return False, None, self.pattern_size, "none"
+
+        best_candidate = min(
+            candidates,
+            key=lambda candidate: (
+                candidate.aspect_score,
+                candidate.pattern_size != self.pattern_size,
+            ),
+        )
+        return True, best_candidate.corners, best_candidate.pattern_size, best_candidate.method
 
     def _pattern_sizes_to_try(self) -> List[Tuple[int, int]]:
         pattern_sizes = [self.pattern_size]
@@ -272,35 +327,60 @@ class CheckerboardExtrinsicsCalibrator(Node):
         return pattern_sizes
 
     def _build_detection_roi(self, gray: np.ndarray) -> Tuple[np.ndarray, Tuple[int, int]]:
+        if self.roi_y_min_ratio <= 0.0:
+            return gray, (0, 0)
         height = gray.shape[0]
         y_min = int(round(height * self.roi_y_min_ratio))
         y_min = max(0, min(height - 1, y_min))
         return gray[y_min:, :], (0, y_min)
 
+    def _search_regions(self, gray: np.ndarray) -> List[Tuple[np.ndarray, Tuple[int, int], str]]:
+        regions: List[Tuple[np.ndarray, Tuple[int, int], str]] = []
+
+        roi_gray, roi_offset = self._build_detection_roi(gray)
+        regions.append((roi_gray, roi_offset, "roi"))
+
+        should_try_full_frame = (
+            self.enable_full_frame_fallback
+            and roi_offset != (0, 0)
+            and (
+                self.no_detection_count > 0
+                or self.processed_frame_count % self.full_frame_search_every_n == 0
+            )
+        )
+        if should_try_full_frame:
+            regions.append((gray, (0, 0), "full"))
+
+        return regions
+
     def _gray_variants(self, gray: np.ndarray) -> List[Tuple[float, np.ndarray, str, bool]]:
         base_scale = self.detection_scale if 0.05 <= self.detection_scale <= 1.0 else 1.0
-        base_gray = gray
+        scales_to_try: List[float] = [base_scale]
         if not math.isclose(base_scale, 1.0):
-            base_gray = cv2.resize(
-                gray,
-                None,
-                fx=base_scale,
-                fy=base_scale,
-                interpolation=self._resize_interp(base_scale),
-            )
+            scales_to_try.append(1.0)
 
-        variants: List[Tuple[float, np.ndarray, str, bool]] = [
-            (base_scale, base_gray, f"gray@{base_scale:.2f}", False),
-        ]
+        variants: List[Tuple[float, np.ndarray, str, bool]] = []
+        for scale in scales_to_try:
+            scaled_gray = gray
+            if not math.isclose(scale, 1.0):
+                scaled_gray = cv2.resize(
+                    gray,
+                    None,
+                    fx=scale,
+                    fy=scale,
+                    interpolation=self._resize_interp(scale),
+                )
 
-        blurred = cv2.GaussianBlur(base_gray, (5, 5), 0)
-        variants.append((base_scale, blurred, f"blur@{base_scale:.2f}", False))
+            variants.append((scale, scaled_gray, f"gray@{scale:.2f}", False))
 
-        equalized = cv2.equalizeHist(base_gray)
-        variants.append((base_scale, equalized, f"equalized@{base_scale:.2f}", True))
+            blurred = cv2.GaussianBlur(scaled_gray, (5, 5), 0)
+            variants.append((scale, blurred, f"blur@{scale:.2f}", False))
 
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(base_gray)
-        variants.append((base_scale, clahe, f"clahe@{base_scale:.2f}", True))
+            equalized = cv2.equalizeHist(scaled_gray)
+            variants.append((scale, equalized, f"equalized@{scale:.2f}", True))
+
+            clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(scaled_gray)
+            variants.append((scale, clahe, f"clahe@{scale:.2f}", True))
         return variants
 
     @staticmethod
@@ -330,6 +410,25 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 return True, corners, "sb"
 
         return False, None, "none"
+
+    @staticmethod
+    def _pattern_aspect_score(corners: np.ndarray, pattern_size: Tuple[int, int]) -> float:
+        coords = corners.reshape(-1, 2)
+        span_x = float(np.max(coords[:, 0]) - np.min(coords[:, 0]))
+        span_y = float(np.max(coords[:, 1]) - np.min(coords[:, 1]))
+        if span_x < 1e-6 or span_y < 1e-6:
+            return float("inf")
+
+        image_is_wider = span_x >= span_y
+        pattern_is_wider = pattern_size[0] >= pattern_size[1]
+        orientation_penalty = 0.0 if image_is_wider == pattern_is_wider else 1.0
+
+        pattern_span_x = max(pattern_size[0] - 1, 1)
+        pattern_span_y = max(pattern_size[1] - 1, 1)
+        image_aspect = span_x / span_y
+        pattern_aspect = float(pattern_span_x) / float(pattern_span_y)
+        aspect_penalty = abs(math.log(max(image_aspect, 1e-6) / max(pattern_aspect, 1e-6)))
+        return orientation_penalty + aspect_penalty
 
     def _estimate_pose(self, rvec: np.ndarray, tvec: np.ndarray) -> PoseEstimate:
         rotation_matrix, _ = cv2.Rodrigues(rvec)
