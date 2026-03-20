@@ -23,6 +23,7 @@ class PoseEstimate:
     rvec: np.ndarray
     tvec: np.ndarray
     reprojection_rmse_px: float
+    solver_name: str
 
 
 @dataclass
@@ -215,22 +216,12 @@ class CheckerboardExtrinsicsCalibrator(Node):
                     f"configured={self.pattern_size[0]}x{self.pattern_size[1]}, "
                     f"detected={pattern_size[0]}x{pattern_size[1]}. "
                     "Update the parameters if the swapped order is the real board layout.")
-            success, rvec, tvec = cv2.solvePnP(
+            estimate = self._solve_pose(
                 self.object_points_by_pattern[pattern_size],
                 corners,
                 solve_camera_matrix,
-                self.dist_coeffs,
-                flags=cv2.SOLVEPNP_ITERATIVE,
             )
-
-            if success:
-                estimate = self._estimate_pose(
-                    rvec,
-                    tvec,
-                    self.object_points_by_pattern[pattern_size],
-                    corners,
-                    solve_camera_matrix,
-                )
+            if estimate is not None:
                 self.samples.append(estimate)
                 self.detection_count += 1
 
@@ -242,8 +233,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
                             debug,
                             solve_camera_matrix,
                             self.dist_coeffs,
-                            rvec,
-                            tvec,
+                            estimate.rvec,
+                            estimate.tvec.reshape(3, 1),
                             axis_len,
                             self.axis_thickness,
                         )
@@ -500,6 +491,72 @@ class CheckerboardExtrinsicsCalibrator(Node):
         scaled_camera_matrix[1, 2] *= scale_y
         return scaled_camera_matrix
 
+    def _solve_pose(
+        self,
+        object_points: np.ndarray,
+        image_points: np.ndarray,
+        camera_matrix: np.ndarray,
+    ) -> Optional[PoseEstimate]:
+        candidates: List[PoseEstimate] = []
+
+        iterative_result = cv2.solvePnP(
+            object_points,
+            image_points,
+            camera_matrix,
+            self.dist_coeffs,
+            flags=cv2.SOLVEPNP_ITERATIVE,
+        )
+        if iterative_result[0]:
+            candidates.append(
+                self._estimate_pose(
+                    iterative_result[1],
+                    iterative_result[2],
+                    object_points,
+                    image_points,
+                    camera_matrix,
+                    "iterative",
+                )
+            )
+
+        if hasattr(cv2, "solvePnPGeneric") and hasattr(cv2, "SOLVEPNP_IPPE"):
+            try:
+                generic_result = cv2.solvePnPGeneric(
+                    object_points,
+                    image_points,
+                    camera_matrix,
+                    self.dist_coeffs,
+                    flags=cv2.SOLVEPNP_IPPE,
+                )
+                if generic_result[0]:
+                    rvecs = generic_result[1]
+                    tvecs = generic_result[2]
+                    for idx, (rvec, tvec) in enumerate(zip(rvecs, tvecs), start=1):
+                        candidates.append(
+                            self._estimate_pose(
+                                rvec,
+                                tvec,
+                                object_points,
+                                image_points,
+                                camera_matrix,
+                                f"ippe#{idx}",
+                            )
+                        )
+            except cv2.error as exc:
+                if self.detection_count == 0:
+                    self.get_logger().warn(f"SOLVEPNP_IPPE failed, falling back to iterative only: {exc}")
+
+        if not candidates:
+            return None
+
+        # Prefer low reprojection error; use the more front-facing pose as a tiebreaker.
+        return min(
+            candidates,
+            key=lambda estimate: (
+                estimate.reprojection_rmse_px,
+                -estimate.tvec[2],
+            ),
+        )
+
     def _estimate_pose(
         self,
         rvec: np.ndarray,
@@ -507,6 +564,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
         object_points: np.ndarray,
         image_points: np.ndarray,
         camera_matrix: np.ndarray,
+        solver_name: str,
     ) -> PoseEstimate:
         rotation_matrix, _ = cv2.Rodrigues(rvec)
         normal_cam = rotation_matrix[:, 2].astype(np.float64)
@@ -540,6 +598,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             rvec=rvec.reshape(3).astype(np.float64),
             tvec=tvec_flat,
             reprojection_rmse_px=reprojection_rmse_px,
+            solver_name=solver_name,
         )
 
     def _annotate_debug(self, image: np.ndarray, estimate: PoseEstimate) -> None:
@@ -551,6 +610,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             f"avg_height: {mean_height:.4f} +- {std_height:.4f} m",
             f"avg_pitch: {mean_pitch_rad:.6f} +- {std_pitch_rad:.6f} rad",
             f"square_size: {self.square_size_m * 1000.0:.2f} mm",
+            f"pose_solver: {estimate.solver_name}",
             f"detections: {self.detection_count}",
             f"pattern: {self.detected_pattern_size[0]}x{self.detected_pattern_size[1]} ({self.detected_method})",
         ]
@@ -598,7 +658,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.get_logger().info(
             f"[{self.detection_count}] latest: cam_height={latest.cam_height_m:.4f} m, "
             f"cam_pitch={latest.cam_pitch_rad:.6f} rad ({latest.cam_pitch_deg:.2f} deg), "
-            f"reproj_rmse={latest.reprojection_rmse_px:.2f} px")
+            f"reproj_rmse={latest.reprojection_rmse_px:.2f} px, "
+            f"solver={latest.solver_name}")
         self.get_logger().info(
             f"[{self.detection_count}] average({len(self.samples)} frames): "
             f"cam_height={mean_height:.4f} +- {std_height:.4f} m, "
