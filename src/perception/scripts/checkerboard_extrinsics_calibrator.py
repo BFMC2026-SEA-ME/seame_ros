@@ -24,7 +24,8 @@ class PoseEstimate:
     tvec: np.ndarray
     reprojection_rmse_px: float
     solver_name: str
-    camera_model_name: str
+    cam_pos_board: np.ndarray
+    optical_axis_board: np.ndarray
 
 
 @dataclass
@@ -43,61 +44,77 @@ class CheckerboardExtrinsicsCalibrator(Node):
             "image_topic", "/d455f/d455f/color/image_raw").value
         self.camera_info_topic = self.declare_parameter(
             "camera_info_topic", "/d455f/d455f/color/camera_info").value
+
         self.board_cols = int(self.declare_parameter("board_cols", 8).value)
         self.board_rows = int(self.declare_parameter("board_rows", 6).value)
         self.square_size_m = float(self.declare_parameter("square_size_m", 0.02445).value)
+
         self.frames_to_average = max(1, int(self.declare_parameter("frames_to_average", 20).value))
         self.log_every_n = max(1, int(self.declare_parameter("log_every_n", 10).value))
         self.process_every_n_frames = max(
             1, int(self.declare_parameter("process_every_n_frames", 3).value)
         )
+
         self.detection_scale = float(self.declare_parameter("detection_scale", 0.5).value)
         self.roi_y_min_ratio = float(self.declare_parameter("roi_y_min_ratio", 0.45).value)
         self.enable_full_frame_fallback = bool(
-            self.declare_parameter("enable_full_frame_fallback", True).value)
+            self.declare_parameter("enable_full_frame_fallback", True).value
+        )
         self.full_frame_search_every_n = max(
             1, int(self.declare_parameter("full_frame_search_every_n", 2).value)
         )
         self.heavy_search_every_n = max(
             1, int(self.declare_parameter("heavy_search_every_n", 10).value)
         )
+
         self.display_debug = bool(self.declare_parameter("display_debug", True).value)
-        self.draw_pose_axes = bool(self.declare_parameter("draw_pose_axes", False).value)
-        self.axis_length_m = float(self.declare_parameter("axis_length_m", 0.05).value)
-        self.axis_thickness = max(1, int(self.declare_parameter("axis_thickness", 1).value))
-        self.auto_scale_camera_matrix_to_image = bool(
-            self.declare_parameter("auto_scale_camera_matrix_to_image", True).value)
-        self.try_projection_matrix_model = bool(
-            self.declare_parameter("try_projection_matrix_model", True).value)
+        self.draw_pose_axes = bool(self.declare_parameter("draw_pose_axes", True).value)
+        self.axis_length_m = float(self.declare_parameter("axis_length_m", 0.08).value)
+        self.axis_thickness = max(1, int(self.declare_parameter("axis_thickness", 2).value))
+
         self.use_find_chessboard_sb = bool(
-            self.declare_parameter("use_find_chessboard_sb", True).value)
+            self.declare_parameter("use_find_chessboard_sb", True).value
+        )
         self.allow_transposed_pattern = bool(
-            self.declare_parameter("allow_transposed_pattern", False).value)
-        self.known_cam_height_m = float(self.declare_parameter("known_cam_height_m", 0.0).value)
+            self.declare_parameter("allow_transposed_pattern", False).value
+        )
+
+        # optional: sanity check only
+        self.expected_cam_height_m = float(
+            self.declare_parameter("expected_cam_height_m", 0.0).value
+        )
+        self.expected_cam_pitch_deg = float(
+            self.declare_parameter("expected_cam_pitch_deg", 0.0).value
+        )
 
         self.pattern_size = (self.board_cols, self.board_rows)
         self.object_points_by_pattern: Dict[Tuple[int, int], np.ndarray] = {
             self.pattern_size: self._build_object_points(
-                self.board_cols, self.board_rows, self.square_size_m)
+                self.board_cols, self.board_rows, self.square_size_m
+            )
         }
+
         self.transposed_pattern_size = (self.board_rows, self.board_cols)
         if self.transposed_pattern_size != self.pattern_size:
             self.object_points_by_pattern[self.transposed_pattern_size] = self._build_object_points(
-                self.board_rows, self.board_cols, self.square_size_m)
+                self.board_rows, self.board_cols, self.square_size_m
+            )
 
         self.bridge = CvBridge()
         self.window_name = "checkerboard_extrinsics_calibrator"
+
         self.camera_matrix: Optional[np.ndarray] = None
-        self.projection_matrix: Optional[np.ndarray] = None
         self.dist_coeffs: Optional[np.ndarray] = None
         self.camera_info_width = 0
         self.camera_info_height = 0
-        self.logged_camera_info_mismatch = False
+
         self.samples: Deque[PoseEstimate] = deque(maxlen=self.frames_to_average)
+
         self.detection_count = 0
         self.image_count = 0
         self.no_detection_count = 0
         self.processed_frame_count = 0
+
         self.gui_available = self.display_debug
         self.detected_pattern_size = self.pattern_size
         self.detected_method = "none"
@@ -110,38 +127,38 @@ class CheckerboardExtrinsicsCalibrator(Node):
         )
 
         self.sub_info = self.create_subscription(
-            CameraInfo, self.camera_info_topic, self.cb_camera_info, qos_sensor)
+            CameraInfo, self.camera_info_topic, self.cb_camera_info, qos_sensor
+        )
         self.sub_image = self.create_subscription(
-            Image, self.image_topic, self.cb_image, qos_sensor)
+            Image, self.image_topic, self.cb_image, qos_sensor
+        )
 
         if self.square_size_m <= 0.0:
             self.get_logger().error(
-                "square_size_m must be > 0 and must match the real checkerboard spacing in meters.")
+                "square_size_m must be > 0 and match the real checkerboard spacing in meters."
+            )
         else:
             self.get_logger().info(
                 f"Checkerboard calibrator started: topic={self.image_topic}, "
-                f"camera_info={self.camera_info_topic}, pattern(inner_corners)="
-                f"{self.board_cols}x{self.board_rows}, "
-                f"square_size_m={self.square_size_m:.4f}, "
+                f"camera_info={self.camera_info_topic}, "
+                f"pattern(inner_corners)={self.board_cols}x{self.board_rows}, "
+                f"square_size_m={self.square_size_m:.6f}, "
                 f"process_every_n_frames={self.process_every_n_frames}, "
                 f"detection_scale={self.detection_scale:.2f}, "
                 f"roi_y_min_ratio={self.roi_y_min_ratio:.2f}, "
-                f"full_frame_fallback={self.enable_full_frame_fallback}, "
-                f"draw_pose_axes={self.draw_pose_axes}, "
-                f"auto_scale_camera_matrix={self.auto_scale_camera_matrix_to_image}, "
-                f"try_projection_matrix_model={self.try_projection_matrix_model}")
+                f"draw_pose_axes={self.draw_pose_axes}"
+            )
 
         if self.display_debug and not os.environ.get("DISPLAY"):
             self.gui_available = False
             self.get_logger().warn(
-                "DISPLAY is not set. Debug window is disabled; calibration will continue in headless mode.")
+                "DISPLAY is not set. Debug window is disabled; running headless."
+            )
 
         self.get_logger().info(
-            "Lay the checkerboard flat on the ground. "
-            "The script estimates camera height and downward pitch from the board plane.")
-        self.get_logger().info(
-            "board_cols means horizontal inner corners across the image. "
-            "board_rows means vertical inner corners down the image.")
+            "Place the checkerboard flat on the ground. "
+            "This node estimates camera height and downward pitch from the board plane."
+        )
         self._log_board_geometry()
 
     @staticmethod
@@ -156,46 +173,39 @@ class CheckerboardExtrinsicsCalibrator(Node):
         inner_span_y_m = max(0, self.board_rows - 1) * self.square_size_m
         self.get_logger().info(
             "Configured checkerboard inner-corner span: "
-            f"width={(inner_span_x_m * 100.0):.1f} cm, "
-            f"height={(inner_span_y_m * 100.0):.1f} cm.")
-        self.get_logger().info(
-            "Height/translation scale is proportional to square_size_m. "
-            "If the measured camera height is higher than the estimate, increase square_size_m "
-            "by the same ratio.")
-        if self.known_cam_height_m > 0.0:
-            self.get_logger().info(
-                f"known_cam_height_m={self.known_cam_height_m:.4f} m. "
-                "The node will print a corrected square_size_m suggestion from the observed height.")
+            f"width={(inner_span_x_m * 100.0):.2f} cm, "
+            f"height={(inner_span_y_m * 100.0):.2f} cm."
+        )
         if self.allow_transposed_pattern:
             self.get_logger().warn(
-                "allow_transposed_pattern is enabled. "
-                "For accurate calibration, set board_cols/board_rows to the real inner-corner order "
-                "and disable this fallback once the layout is confirmed.")
+                "allow_transposed_pattern=True. "
+                "Disable it once board_cols/board_rows are confirmed."
+            )
 
     def cb_camera_info(self, msg: CameraInfo) -> None:
         if self.camera_matrix is not None:
             return
 
         self.camera_matrix = np.array(msg.k, dtype=np.float64).reshape(3, 3)
-        self.projection_matrix = np.array(msg.p, dtype=np.float64).reshape(3, 4)
-        self.dist_coeffs = np.array(msg.d, dtype=np.float64)
+        self.dist_coeffs = np.array(msg.d, dtype=np.float64).reshape(-1, 1)
         self.camera_info_width = int(msg.width)
         self.camera_info_height = int(msg.height)
 
         self.get_logger().info(
-            "Received camera_info. "
-            f"fx={self.camera_matrix[0, 0]:.3f}, fy={self.camera_matrix[1, 1]:.3f}, "
-            f"cx={self.camera_matrix[0, 2]:.3f}, cy={self.camera_matrix[1, 2]:.3f}, "
-            f"Pfx={self.projection_matrix[0, 0]:.3f}, Pfy={self.projection_matrix[1, 1]:.3f}, "
-            f"Pcx={self.projection_matrix[0, 2]:.3f}, Pcy={self.projection_matrix[1, 2]:.3f}, "
+            "Received camera_info: "
+            f"fx={self.camera_matrix[0,0]:.3f}, fy={self.camera_matrix[1,1]:.3f}, "
+            f"cx={self.camera_matrix[0,2]:.3f}, cy={self.camera_matrix[1,2]:.3f}, "
             f"size={self.camera_info_width}x{self.camera_info_height}, "
-            f"dist_coeffs={self.dist_coeffs.tolist()}")
+            f"dist={self.dist_coeffs.flatten().tolist()}"
+        )
+
         if self.sub_info is not None:
             self.destroy_subscription(self.sub_info)
             self.sub_info = None
 
     def cb_image(self, msg: Image) -> None:
         self.image_count += 1
+
         if self.camera_matrix is None or self.dist_coeffs is None:
             return
         if self.square_size_m <= 0.0:
@@ -207,8 +217,18 @@ class CheckerboardExtrinsicsCalibrator(Node):
         if bgr is None or bgr.size == 0:
             return
 
+        h, w = bgr.shape[:2]
+        if self.camera_info_width != w or self.camera_info_height != h:
+            self.get_logger().error(
+                f"Image size ({w}x{h}) does not match camera_info "
+                f"({self.camera_info_width}x{self.camera_info_height}). "
+                "Use matching image/camera_info topics."
+            )
+            return
+
         self.processed_frame_count += 1
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+
         found, corners, pattern_size, method = self._find_checkerboard(gray)
         debug = bgr.copy() if self.gui_available else None
 
@@ -216,19 +236,22 @@ class CheckerboardExtrinsicsCalibrator(Node):
             self.no_detection_count = 0
             self.detected_pattern_size = pattern_size
             self.detected_method = method
+
             if pattern_size != self.pattern_size and not self.logged_transposed_pattern:
                 self.logged_transposed_pattern = True
                 self.get_logger().warn(
-                    "Checkerboard was detected after swapping board_cols and board_rows. "
+                    "Checkerboard detected only after transposed pattern fallback. "
                     f"configured={self.pattern_size[0]}x{self.pattern_size[1]}, "
-                    f"detected={pattern_size[0]}x{pattern_size[1]}. "
-                    "Update the parameters if the swapped order is the real board layout.")
+                    f"detected={pattern_size[0]}x{pattern_size[1]}"
+                )
+
             estimate = self._solve_pose(
                 self.object_points_by_pattern[pattern_size],
                 corners,
-                gray.shape[1],
-                gray.shape[0],
+                self.camera_matrix,
+                self.dist_coeffs,
             )
+
             if estimate is not None:
                 self.samples.append(estimate)
                 self.detection_count += 1
@@ -236,20 +259,20 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 if debug is not None:
                     cv2.drawChessboardCorners(debug, pattern_size, corners, found)
                     if self.draw_pose_axes:
-                        axis_len = max(self.axis_length_m, self.square_size_m * 2.0)
                         cv2.drawFrameAxes(
                             debug,
-                            self._camera_model_for_estimate(estimate, gray.shape[1], gray.shape[0])[0],
-                            self._camera_model_for_estimate(estimate, gray.shape[1], gray.shape[0])[1],
+                            self.camera_matrix,
+                            self.dist_coeffs,
                             estimate.rvec,
                             estimate.tvec.reshape(3, 1),
-                            axis_len,
+                            max(self.axis_length_m, self.square_size_m * 2.0),
                             self.axis_thickness,
                         )
                     self._annotate_debug(debug, estimate)
 
                 if self.detection_count == 1 or self.detection_count % self.log_every_n == 0:
                     self._log_summary(estimate)
+
         else:
             self.no_detection_count += 1
 
@@ -268,8 +291,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
         if self.no_detection_count > 0 and self.no_detection_count % self.log_every_n == 0:
             self.get_logger().warn(
                 "Checkerboard detection failed repeatedly. "
-                f"Current pattern(inner corners)={self.pattern_size[0]}x{self.pattern_size[1]}. "
-                "board_cols/board_rows must be the number of inner corners, not the number of squares.")
+                f"pattern(inner corners)={self.pattern_size[0]}x{self.pattern_size[1]}"
+            )
 
         if debug is not None:
             try:
@@ -281,14 +304,13 @@ class CheckerboardExtrinsicsCalibrator(Node):
             except cv2.error as exc:
                 self.gui_available = False
                 self.get_logger().warn(
-                    f"OpenCV GUI is unavailable ({exc}). "
-                    "Continuing without the debug window. "
-                    "You can also set display_debug:=false.")
+                    f"OpenCV GUI unavailable ({exc}). Continuing headless."
+                )
 
     def _msg_to_bgr(self, msg: Image) -> Optional[np.ndarray]:
         try:
             cv_ptr = self.bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
-        except Exception as exc:  # pragma: no cover - runtime ROS bridge path
+        except Exception as exc:
             self.get_logger().error(f"cv_bridge conversion failed: {exc}")
             return None
 
@@ -299,7 +321,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
         try:
             return self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
-        except Exception as exc:  # pragma: no cover - runtime ROS bridge path
+        except Exception as exc:
             self.get_logger().error(f"Fallback BGR conversion failed: {exc}")
             return None
 
@@ -312,6 +334,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
         for region_gray, roi_offset, region_name in self._search_regions(gray):
             search_variants = self._gray_variants(region_gray)
             region_candidates_before = len(candidates)
+
             for pattern_size in self._pattern_sizes_to_try():
                 for scale, gray_variant, variant_name, heavy_variant in search_variants:
                     if heavy_variant and not run_heavy_search:
@@ -331,6 +354,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
                     term = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
                     cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), term)
+
                     candidates.append(
                         DetectionCandidate(
                             corners=corners,
@@ -357,14 +381,15 @@ class CheckerboardExtrinsicsCalibrator(Node):
         return True, best_candidate.corners, best_candidate.pattern_size, best_candidate.method
 
     def _pattern_sizes_to_try(self) -> List[Tuple[int, int]]:
-        pattern_sizes = [self.pattern_size]
+        sizes = [self.pattern_size]
         if self.allow_transposed_pattern and self.transposed_pattern_size != self.pattern_size:
-            pattern_sizes.append(self.transposed_pattern_size)
-        return pattern_sizes
+            sizes.append(self.transposed_pattern_size)
+        return sizes
 
     def _build_detection_roi(self, gray: np.ndarray) -> Tuple[np.ndarray, Tuple[int, int]]:
         if self.roi_y_min_ratio <= 0.0:
             return gray, (0, 0)
+
         height = gray.shape[0]
         y_min = int(round(height * self.roi_y_min_ratio))
         y_min = max(0, min(height - 1, y_min))
@@ -400,11 +425,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             scaled_gray = gray
             if not math.isclose(scale, 1.0):
                 scaled_gray = cv2.resize(
-                    gray,
-                    None,
-                    fx=scale,
-                    fy=scale,
-                    interpolation=self._resize_interp(scale),
+                    gray, None, fx=scale, fy=scale, interpolation=self._resize_interp(scale)
                 )
 
             variants.append((scale, scaled_gray, f"gray@{scale:.2f}", False))
@@ -417,6 +438,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
             clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(scaled_gray)
             variants.append((scale, clahe, f"clahe@{scale:.2f}", True))
+
         return variants
 
     @staticmethod
@@ -466,157 +488,101 @@ class CheckerboardExtrinsicsCalibrator(Node):
         aspect_penalty = abs(math.log(max(image_aspect, 1e-6) / max(pattern_aspect, 1e-6)))
         return orientation_penalty + aspect_penalty
 
-    def _scaled_camera_matrix(
-        self,
-        base_camera_matrix: np.ndarray,
-        image_width: int,
-        image_height: int,
-    ) -> np.ndarray:
-        if self.camera_matrix is None:
-            raise RuntimeError("camera_matrix is not initialized")
-
-        if self.camera_info_width <= 0 or self.camera_info_height <= 0:
-            return base_camera_matrix
-
-        if image_width == self.camera_info_width and image_height == self.camera_info_height:
-            return base_camera_matrix
-
-        if not self.logged_camera_info_mismatch:
-            self.logged_camera_info_mismatch = True
-            self.get_logger().warn(
-                "Image size does not match camera_info size. "
-                f"image={image_width}x{image_height}, "
-                f"camera_info={self.camera_info_width}x{self.camera_info_height}.")
-            if self.auto_scale_camera_matrix_to_image:
-                self.get_logger().warn(
-                    "Scaling camera matrix to image size for solvePnP. "
-                    "If the stream is cropped rather than resized, use matching camera_info instead.")
-
-        if not self.auto_scale_camera_matrix_to_image:
-            return base_camera_matrix
-
-        scale_x = float(image_width) / float(self.camera_info_width)
-        scale_y = float(image_height) / float(self.camera_info_height)
-        scaled_camera_matrix = base_camera_matrix.copy()
-        scaled_camera_matrix[0, 0] *= scale_x
-        scaled_camera_matrix[1, 1] *= scale_y
-        scaled_camera_matrix[0, 2] *= scale_x
-        scaled_camera_matrix[1, 2] *= scale_y
-        return scaled_camera_matrix
-
-    def _camera_model_candidates(
-        self,
-        image_width: int,
-        image_height: int,
-    ) -> List[Tuple[str, np.ndarray, np.ndarray]]:
-        if self.camera_matrix is None or self.dist_coeffs is None:
-            raise RuntimeError("camera model is not initialized")
-
-        candidates: List[Tuple[str, np.ndarray, np.ndarray]] = [
-            (
-                "K+dist",
-                self._scaled_camera_matrix(self.camera_matrix, image_width, image_height),
-                self.dist_coeffs,
-            )
-        ]
-
-        if self.try_projection_matrix_model and self.projection_matrix is not None:
-            projection_intrinsics = self.projection_matrix[:, :3].copy()
-            candidates.append(
-                (
-                    "P+zero-dist",
-                    self._scaled_camera_matrix(projection_intrinsics, image_width, image_height),
-                    np.zeros((5,), dtype=np.float64),
-                )
-            )
-
-        return candidates
-
-    def _camera_model_for_estimate(
-        self,
-        estimate: PoseEstimate,
-        image_width: int,
-        image_height: int,
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        for name, camera_matrix, dist_coeffs in self._camera_model_candidates(image_width, image_height):
-            if name == estimate.camera_model_name:
-                return camera_matrix, dist_coeffs
-        return self._camera_model_candidates(image_width, image_height)[0][1:]
-
     def _solve_pose(
         self,
         object_points: np.ndarray,
         image_points: np.ndarray,
-        image_width: int,
-        image_height: int,
+        camera_matrix: np.ndarray,
+        dist_coeffs: np.ndarray,
     ) -> Optional[PoseEstimate]:
         candidates: List[PoseEstimate] = []
-        for camera_model_name, camera_matrix, dist_coeffs in self._camera_model_candidates(
-            image_width, image_height
-        ):
-            iterative_result = cv2.solvePnP(
-                object_points,
-                image_points,
-                camera_matrix,
-                dist_coeffs,
-                flags=cv2.SOLVEPNP_ITERATIVE,
-            )
-            if iterative_result[0]:
-                candidates.append(
-                    self._estimate_pose(
-                        iterative_result[1],
-                        iterative_result[2],
-                        object_points,
-                        image_points,
-                        camera_matrix,
-                        dist_coeffs,
-                        "iterative",
-                        camera_model_name,
-                    )
-                )
 
-            if not (hasattr(cv2, "solvePnPGeneric") and hasattr(cv2, "SOLVEPNP_IPPE")):
-                continue
-
+        # 1) IPPE candidates for planar board
+        if hasattr(cv2, "solvePnPGeneric") and hasattr(cv2, "SOLVEPNP_IPPE"):
             try:
-                generic_result = cv2.solvePnPGeneric(
+                ok, rvecs, tvecs, _ = cv2.solvePnPGeneric(
                     object_points,
                     image_points,
                     camera_matrix,
                     dist_coeffs,
                     flags=cv2.SOLVEPNP_IPPE,
                 )
-                if generic_result[0]:
-                    rvecs = generic_result[1]
-                    tvecs = generic_result[2]
+                if ok:
                     for idx, (rvec, tvec) in enumerate(zip(rvecs, tvecs), start=1):
-                        candidates.append(
-                            self._estimate_pose(
-                                rvec,
-                                tvec,
-                                object_points,
-                                image_points,
-                                camera_matrix,
-                                dist_coeffs,
-                                f"ippe#{idx}",
-                                camera_model_name,
-                            )
+                        refined = self._refine_pose_iterative(
+                            object_points,
+                            image_points,
+                            camera_matrix,
+                            dist_coeffs,
+                            rvec,
+                            tvec,
                         )
+                        estimate = self._estimate_pose(
+                            refined[0], refined[1],
+                            object_points, image_points,
+                            camera_matrix, dist_coeffs,
+                            f"ippe_refined#{idx}",
+                        )
+                        if self._is_physically_valid_estimate(estimate):
+                            candidates.append(estimate)
             except cv2.error as exc:
-                if self.detection_count == 0:
-                    self.get_logger().warn(f"SOLVEPNP_IPPE failed, falling back to iterative only: {exc}")
+                self.get_logger().warn(f"IPPE pose generation failed: {exc}")
+
+        # 2) plain iterative fallback
+        try:
+            ok, rvec, tvec = cv2.solvePnP(
+                object_points,
+                image_points,
+                camera_matrix,
+                dist_coeffs,
+                flags=cv2.SOLVEPNP_ITERATIVE,
+            )
+            if ok:
+                estimate = self._estimate_pose(
+                    rvec, tvec,
+                    object_points, image_points,
+                    camera_matrix, dist_coeffs,
+                    "iterative",
+                )
+                if self._is_physically_valid_estimate(estimate):
+                    candidates.append(estimate)
+        except cv2.error as exc:
+            self.get_logger().warn(f"ITERATIVE solvePnP failed: {exc}")
 
         if not candidates:
             return None
 
-        # Prefer low reprojection error; use the more front-facing pose as a tiebreaker.
+        # reprojection 우선, 그 다음 물리적으로 더 자연스러운 해 선택
         return min(
             candidates,
-            key=lambda estimate: (
-                estimate.reprojection_rmse_px,
-                -estimate.tvec[2],
+            key=lambda e: (
+                e.reprojection_rmse_px,
+                abs(e.optical_axis_board[2] + 0.3),  # gentle preference: optical axis points down
             ),
         )
+
+    @staticmethod
+    def _refine_pose_iterative(
+        object_points: np.ndarray,
+        image_points: np.ndarray,
+        camera_matrix: np.ndarray,
+        dist_coeffs: np.ndarray,
+        rvec_init: np.ndarray,
+        tvec_init: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        ok, rvec, tvec = cv2.solvePnP(
+            object_points,
+            image_points,
+            camera_matrix,
+            dist_coeffs,
+            rvec=rvec_init,
+            tvec=tvec_init,
+            useExtrinsicGuess=True,
+            flags=cv2.SOLVEPNP_ITERATIVE,
+        )
+        if ok:
+            return rvec, tvec
+        return rvec_init, tvec_init
 
     def _estimate_pose(
         self,
@@ -627,22 +593,40 @@ class CheckerboardExtrinsicsCalibrator(Node):
         camera_matrix: np.ndarray,
         dist_coeffs: np.ndarray,
         solver_name: str,
-        camera_model_name: str,
     ) -> PoseEstimate:
-        rotation_matrix, _ = cv2.Rodrigues(rvec)
-        normal_cam = rotation_matrix[:, 2].astype(np.float64)
-        normal_norm = np.linalg.norm(normal_cam)
-        if normal_norm < 1e-9:
-            raise RuntimeError("Invalid checkerboard normal from solvePnP.")
-        normal_cam /= normal_norm
+        # board -> camera
+        R_cb, _ = cv2.Rodrigues(rvec)
+        t_cb = tvec.reshape(3).astype(np.float64)
 
-        if normal_cam[1] > 0.0:
-            normal_cam = -normal_cam
+        # board normal in camera frame
+        plane_normal_cam = R_cb[:, 2].astype(np.float64)
+        plane_normal_cam /= np.linalg.norm(plane_normal_cam)
 
-        tvec_flat = tvec.reshape(3).astype(np.float64)
-        cam_height_m = abs(float(np.dot(normal_cam, tvec_flat)))
-        cam_pitch_rad = math.atan2(-normal_cam[2], math.hypot(normal_cam[0], normal_cam[1]))
+        # camera pose in board frame
+        R_bc = R_cb.T
+        cam_pos_board = (-R_bc @ t_cb).astype(np.float64)
+
+        # camera optical axis (+Z in camera frame) expressed in board frame
+        optical_axis_board = (R_bc @ np.array([0.0, 0.0, 1.0], dtype=np.float64)).astype(np.float64)
+        optical_axis_board /= np.linalg.norm(optical_axis_board)
+
+        # enforce consistent board orientation:
+        # choose board +Z so that camera lies above board plane
+        if cam_pos_board[2] < 0.0:
+            plane_normal_cam = -plane_normal_cam
+            cam_pos_board = -cam_pos_board
+            optical_axis_board = -optical_axis_board
+
+        cam_height_m = float(cam_pos_board[2])
+
+        # downward pitch from ground plane:
+        # 0 deg = optical axis parallel to ground
+        # 90 deg = optical axis straight down to ground
+        down_component = max(0.0, -float(optical_axis_board[2]))
+        horiz_component = float(math.hypot(optical_axis_board[0], optical_axis_board[1]))
+        cam_pitch_rad = math.atan2(down_component, horiz_component)
         cam_pitch_deg = math.degrees(cam_pitch_rad)
+
         projected_points, _ = cv2.projectPoints(
             object_points,
             rvec,
@@ -657,31 +641,53 @@ class CheckerboardExtrinsicsCalibrator(Node):
             cam_height_m=cam_height_m,
             cam_pitch_rad=cam_pitch_rad,
             cam_pitch_deg=cam_pitch_deg,
-            plane_normal_cam=normal_cam,
+            plane_normal_cam=plane_normal_cam,
             rvec=rvec.reshape(3).astype(np.float64),
-            tvec=tvec_flat,
+            tvec=t_cb,
             reprojection_rmse_px=reprojection_rmse_px,
             solver_name=solver_name,
-            camera_model_name=camera_model_name,
+            cam_pos_board=cam_pos_board,
+            optical_axis_board=optical_axis_board,
         )
+
+    @staticmethod
+    def _is_physically_valid_estimate(estimate: PoseEstimate) -> bool:
+        # Camera must be above board
+        if estimate.cam_height_m <= 0.0:
+            return False
+
+        # Board must be in front of camera
+        if estimate.tvec[2] <= 0.0:
+            return False
+
+        # Camera optical axis should point toward the board plane, not away from it
+        if estimate.optical_axis_board[2] >= 0.0:
+            return False
+
+        return True
 
     def _annotate_debug(self, image: np.ndarray, estimate: PoseEstimate) -> None:
         mean_height, std_height, mean_pitch_rad, std_pitch_rad = self._stats()
         lines = [
             f"cam_height: {estimate.cam_height_m:.4f} m",
             f"cam_pitch: {estimate.cam_pitch_rad:.6f} rad ({estimate.cam_pitch_deg:.2f} deg)",
-            f"reproj_rmse: {estimate.reprojection_rmse_px:.2f} px",
+            f"reproj_rmse: {estimate.reprojection_rmse_px:.3f} px",
             f"avg_height: {mean_height:.4f} +- {std_height:.4f} m",
             f"avg_pitch: {mean_pitch_rad:.6f} +- {std_pitch_rad:.6f} rad",
-            f"square_size: {self.square_size_m * 1000.0:.2f} mm",
-            f"pose_solver: {estimate.solver_name}",
-            f"camera_model: {estimate.camera_model_name}",
-            f"detections: {self.detection_count}",
+            f"solver: {estimate.solver_name}",
             f"pattern: {self.detected_pattern_size[0]}x{self.detected_pattern_size[1]} ({self.detected_method})",
+            f"cam_pos_board: [{estimate.cam_pos_board[0]:.3f}, {estimate.cam_pos_board[1]:.3f}, {estimate.cam_pos_board[2]:.3f}]",
+            f"opt_axis_board: [{estimate.optical_axis_board[0]:.3f}, {estimate.optical_axis_board[1]:.3f}, {estimate.optical_axis_board[2]:.3f}]",
         ]
-        suggested_square_size_m = self._suggest_square_size_m(mean_height)
-        if suggested_square_size_m is not None:
-            lines.append(f"suggested_square: {suggested_square_size_m * 1000.0:.2f} mm")
+
+        if self.expected_cam_height_m > 0.0:
+            lines.append(
+                f"height_err: {estimate.cam_height_m - self.expected_cam_height_m:+.4f} m"
+            )
+        if self.expected_cam_pitch_deg > 0.0:
+            lines.append(
+                f"pitch_err: {estimate.cam_pitch_deg - self.expected_cam_pitch_deg:+.2f} deg"
+            )
 
         y = 28
         for line in lines:
@@ -690,12 +696,12 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 line,
                 (16, y),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.65,
+                0.58,
                 (0, 255, 0),
                 2,
                 cv2.LINE_AA,
             )
-            y += 28
+            y += 24
 
     def _stats(self) -> Tuple[float, float, float, float]:
         if not self.samples:
@@ -710,36 +716,46 @@ class CheckerboardExtrinsicsCalibrator(Node):
             float(np.std(pitches)),
         )
 
-    def _suggest_square_size_m(self, estimated_height_m: float) -> Optional[float]:
-        if self.known_cam_height_m <= 0.0 or estimated_height_m <= 1e-9:
-            return None
-        return self.square_size_m * self.known_cam_height_m / estimated_height_m
-
     def _log_summary(self, latest: PoseEstimate) -> None:
         mean_height, std_height, mean_pitch_rad, std_pitch_rad = self._stats()
         mean_pitch_deg = math.degrees(mean_pitch_rad)
         std_pitch_deg = math.degrees(std_pitch_rad)
 
         self.get_logger().info(
-            f"[{self.detection_count}] latest: cam_height={latest.cam_height_m:.4f} m, "
+            f"[{self.detection_count}] latest: "
+            f"cam_height={latest.cam_height_m:.4f} m, "
             f"cam_pitch={latest.cam_pitch_rad:.6f} rad ({latest.cam_pitch_deg:.2f} deg), "
-            f"reproj_rmse={latest.reprojection_rmse_px:.2f} px, "
-            f"solver={latest.solver_name}, "
-            f"camera_model={latest.camera_model_name}")
+            f"reproj_rmse={latest.reprojection_rmse_px:.3f} px, "
+            f"solver={latest.solver_name}"
+        )
         self.get_logger().info(
-            f"[{self.detection_count}] average({len(self.samples)} frames): "
+            f"[{self.detection_count}] avg({len(self.samples)}): "
             f"cam_height={mean_height:.4f} +- {std_height:.4f} m, "
             f"cam_pitch={mean_pitch_rad:.6f} +- {std_pitch_rad:.6f} rad "
-            f"({mean_pitch_deg:.2f} +- {std_pitch_deg:.2f} deg)")
-        suggested_square_size_m = self._suggest_square_size_m(mean_height)
-        if suggested_square_size_m is not None:
-            self.get_logger().info(
-                f"[{self.detection_count}] known_cam_height={self.known_cam_height_m:.4f} m -> "
-                f"suggested square_size_m={suggested_square_size_m:.6f} "
-                f"({suggested_square_size_m * 1000.0:.2f} mm)")
+            f"({mean_pitch_deg:.2f} +- {std_pitch_deg:.2f} deg)"
+        )
         self.get_logger().info(
-            "Recommended YAML snippet: "
-            f"cam_height: {mean_height:.6f}, cam_pitch: {mean_pitch_rad:.6f}")
+            f"[{self.detection_count}] cam_pos_board={latest.cam_pos_board.tolist()}, "
+            f"opt_axis_board={latest.optical_axis_board.tolist()}, "
+            f"plane_normal_cam={latest.plane_normal_cam.tolist()}"
+        )
+        if self.expected_cam_height_m > 0.0 or self.expected_cam_pitch_deg > 0.0:
+            height_err = (
+                latest.cam_height_m - self.expected_cam_height_m
+                if self.expected_cam_height_m > 0.0 else float("nan")
+            )
+            pitch_err = (
+                latest.cam_pitch_deg - self.expected_cam_pitch_deg
+                if self.expected_cam_pitch_deg > 0.0 else float("nan")
+            )
+            self.get_logger().info(
+                f"[{self.detection_count}] sanity error: "
+                f"height_err={height_err:+.4f} m, pitch_err={pitch_err:+.2f} deg"
+            )
+
+        self.get_logger().info(
+            f"Recommended YAML snippet: cam_height: {mean_height:.6f}, cam_pitch: {mean_pitch_rad:.6f}"
+        )
 
     def destroy_node(self) -> bool:
         if self.gui_available:
