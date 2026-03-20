@@ -3,7 +3,7 @@ import math
 import os
 from collections import deque
 from dataclasses import dataclass
-from typing import Deque, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -32,18 +32,26 @@ class CheckerboardExtrinsicsCalibrator(Node):
             "image_topic", "/d455f/d455f/color/image_raw").value
         self.camera_info_topic = self.declare_parameter(
             "camera_info_topic", "/d455f/d455f/color/camera_info").value
-        self.board_cols = int(self.declare_parameter("board_cols", 9).value)
-        self.board_rows = int(self.declare_parameter("board_rows", 7).value)
+        self.board_cols = int(self.declare_parameter("board_cols", 7).value)
+        self.board_rows = int(self.declare_parameter("board_rows", 9).value)
         self.square_size_m = float(self.declare_parameter("square_size_m", 0.02445).value)
         self.frames_to_average = max(1, int(self.declare_parameter("frames_to_average", 20).value))
         self.log_every_n = max(1, int(self.declare_parameter("log_every_n", 10).value))
         self.display_debug = bool(self.declare_parameter("display_debug", True).value)
         self.use_find_chessboard_sb = bool(
             self.declare_parameter("use_find_chessboard_sb", True).value)
+        self.allow_transposed_pattern = bool(
+            self.declare_parameter("allow_transposed_pattern", True).value)
 
         self.pattern_size = (self.board_cols, self.board_rows)
-        self.object_points = self._build_object_points(
-            self.board_cols, self.board_rows, self.square_size_m)
+        self.object_points_by_pattern: Dict[Tuple[int, int], np.ndarray] = {
+            self.pattern_size: self._build_object_points(
+                self.board_cols, self.board_rows, self.square_size_m)
+        }
+        self.transposed_pattern_size = (self.board_rows, self.board_cols)
+        if self.transposed_pattern_size != self.pattern_size:
+            self.object_points_by_pattern[self.transposed_pattern_size] = self._build_object_points(
+                self.board_rows, self.board_cols, self.square_size_m)
 
         self.bridge = CvBridge()
         self.window_name = "checkerboard_extrinsics_calibrator"
@@ -52,7 +60,11 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.samples: Deque[PoseEstimate] = deque(maxlen=self.frames_to_average)
         self.detection_count = 0
         self.image_count = 0
+        self.no_detection_count = 0
         self.gui_available = self.display_debug
+        self.detected_pattern_size = self.pattern_size
+        self.detected_method = "none"
+        self.logged_transposed_pattern = False
 
         qos_sensor = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -71,7 +83,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
         else:
             self.get_logger().info(
                 f"Checkerboard calibrator started: topic={self.image_topic}, "
-                f"camera_info={self.camera_info_topic}, pattern={self.board_cols}x{self.board_rows}, "
+                f"camera_info={self.camera_info_topic}, pattern(inner_corners)="
+                f"{self.board_cols}x{self.board_rows}, "
                 f"square_size_m={self.square_size_m:.4f}")
 
         if self.display_debug and not os.environ.get("DISPLAY"):
@@ -118,12 +131,22 @@ class CheckerboardExtrinsicsCalibrator(Node):
             return
 
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-        found, corners = self._find_checkerboard(gray)
+        found, corners, pattern_size, method = self._find_checkerboard(gray)
         debug = bgr.copy() if self.gui_available else None
 
         if found and corners is not None:
+            self.no_detection_count = 0
+            self.detected_pattern_size = pattern_size
+            self.detected_method = method
+            if pattern_size != self.pattern_size and not self.logged_transposed_pattern:
+                self.logged_transposed_pattern = True
+                self.get_logger().warn(
+                    "Checkerboard was detected after swapping board_cols and board_rows. "
+                    f"configured={self.pattern_size[0]}x{self.pattern_size[1]}, "
+                    f"detected={pattern_size[0]}x{pattern_size[1]}. "
+                    "Update the parameters if the swapped order is the real board layout.")
             success, rvec, tvec = cv2.solvePnP(
-                self.object_points,
+                self.object_points_by_pattern[pattern_size],
                 corners,
                 self.camera_matrix,
                 self.dist_coeffs,
@@ -136,7 +159,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 self.detection_count += 1
 
                 if debug is not None:
-                    cv2.drawChessboardCorners(debug, self.pattern_size, corners, found)
+                    cv2.drawChessboardCorners(debug, pattern_size, corners, found)
                     axis_len = max(self.square_size_m * 3.0, 0.05)
                     cv2.drawFrameAxes(
                         debug, self.camera_matrix, self.dist_coeffs, rvec, tvec, axis_len, 2)
@@ -144,7 +167,10 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
                 if self.detection_count == 1 or self.detection_count % self.log_every_n == 0:
                     self._log_summary(estimate)
-        elif debug is not None:
+        else:
+            self.no_detection_count += 1
+
+        if debug is not None and not found:
             cv2.putText(
                 debug,
                 "Checkerboard not found",
@@ -155,6 +181,12 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 2,
                 cv2.LINE_AA,
             )
+
+        if self.no_detection_count > 0 and self.no_detection_count % self.log_every_n == 0:
+            self.get_logger().warn(
+                "Checkerboard detection failed repeatedly. "
+                f"Current pattern(inner corners)={self.pattern_size[0]}x{self.pattern_size[1]}. "
+                "board_cols/board_rows must be the number of inner corners, not the number of squares.")
 
         if debug is not None:
             try:
@@ -188,21 +220,90 @@ class CheckerboardExtrinsicsCalibrator(Node):
             self.get_logger().error(f"Fallback BGR conversion failed: {exc}")
             return None
 
-    def _find_checkerboard(self, gray: np.ndarray) -> Tuple[bool, Optional[np.ndarray]]:
+    def _find_checkerboard(
+        self, gray: np.ndarray
+    ) -> Tuple[bool, Optional[np.ndarray], Tuple[int, int], str]:
+        for pattern_size in self._pattern_sizes_to_try():
+            for scale, gray_variant, variant_name in self._gray_variants(gray):
+                found, corners, method = self._run_chessboard_detector(gray_variant, pattern_size)
+                if not found or corners is None:
+                    continue
+
+                corners = corners.astype(np.float32)
+                if not math.isclose(scale, 1.0):
+                    corners /= float(scale)
+
+                term = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
+                cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), term)
+                return True, corners, pattern_size, f"{method}/{variant_name}"
+
+        return False, None, self.pattern_size, "none"
+
+    def _pattern_sizes_to_try(self) -> List[Tuple[int, int]]:
+        pattern_sizes = [self.pattern_size]
+        if self.allow_transposed_pattern and self.transposed_pattern_size != self.pattern_size:
+            pattern_sizes.append(self.transposed_pattern_size)
+        return pattern_sizes
+
+    def _gray_variants(self, gray: np.ndarray) -> List[Tuple[float, np.ndarray, str]]:
+        variants: List[Tuple[float, np.ndarray, str]] = [(1.0, gray, "gray")]
+        equalized = cv2.equalizeHist(gray)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+        enhanced_variants = [
+            (1.0, equalized, "equalized"),
+            (1.0, clahe, "clahe"),
+        ]
+
+        for scale in (0.75, 1.25):
+            variants.append(
+                (
+                    scale,
+                    cv2.resize(
+                        gray,
+                        None,
+                        fx=scale,
+                        fy=scale,
+                        interpolation=self._resize_interp(scale),
+                    ),
+                    f"gray@{scale:.2f}",
+                )
+            )
+            enhanced_variants.append(
+                (
+                    scale,
+                    cv2.resize(
+                        clahe,
+                        None,
+                        fx=scale,
+                        fy=scale,
+                        interpolation=self._resize_interp(scale),
+                    ),
+                    f"clahe@{scale:.2f}",
+                )
+            )
+
+        variants.extend(enhanced_variants)
+        return variants
+
+    @staticmethod
+    def _resize_interp(scale: float) -> int:
+        return cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+
+    def _run_chessboard_detector(
+        self, gray: np.ndarray, pattern_size: Tuple[int, int]
+    ) -> Tuple[bool, Optional[np.ndarray], str]:
         if self.use_find_chessboard_sb and hasattr(cv2, "findChessboardCornersSB"):
-            flags = cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY
-            found, corners = cv2.findChessboardCornersSB(gray, self.pattern_size, flags)
+            sb_flags = cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY
+            found, corners = cv2.findChessboardCornersSB(gray, pattern_size, sb_flags)
             if found:
-                return True, corners.astype(np.float32)
+                return True, corners, "sb"
 
-        flags = cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE
-        found, corners = cv2.findChessboardCorners(gray, self.pattern_size, flags)
-        if not found:
-            return False, None
+        flags = cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_FILTER_QUADS
+        found, corners = cv2.findChessboardCorners(gray, pattern_size, flags)
+        if found:
+            return True, corners, "classic"
 
-        term = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
-        cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), term)
-        return True, corners
+        return False, None, "none"
 
     def _estimate_pose(self, rvec: np.ndarray, tvec: np.ndarray) -> PoseEstimate:
         rotation_matrix, _ = cv2.Rodrigues(rvec)
@@ -237,6 +338,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             f"avg_height: {mean_height:.4f} +- {std_height:.4f} m",
             f"avg_pitch: {mean_pitch_rad:.6f} +- {std_pitch_rad:.6f} rad",
             f"detections: {self.detection_count}",
+            f"pattern: {self.detected_pattern_size[0]}x{self.detected_pattern_size[1]} ({self.detected_method})",
         ]
 
         y = 28
