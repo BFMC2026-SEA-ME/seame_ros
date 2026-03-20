@@ -1,10 +1,9 @@
 #  ipm_lane_detection_cpp 노드 파라미터 
-/**:
-  ros__parameters:
+/perception:
+  ipm_lane_detector:
     lane_width: 0.35
-    cam_height: 0.2742
-    # cam_pitch: 0.421149
-    cam_pitch: 0.35482648842062802785
+    cam_height: 0.27
+    cam_pitch: 0.3735005
     cam_x: -0.032
     x_min: 0.2
     x_max: 0.95
@@ -28,11 +27,7 @@
     target_points: 160
     morph_kernel_size: 1 # 3이 디폴트인데, 차선 상태가 1로도 괜찮으면 이거 유지 
     centerline_filter: true
-    # true면 OpenCV 트랙바 창을 열어서 hsv_s_max / hsv_v_min / bgr_white_min과
-    # IPM 영역(x_min / x_max / y_min / y_max)을 실시간으로 조정하면서
-    # 디버그 이미지를 바로 확인할 수 있다.
-    # false면 YAML에 적힌 고정 threshold만 사용한다.
-    trackbar_debug: false
+    # img_debug / trackbar_debug 는 config가 아니라 ROS parameter로만 관리한다.
     lane_center_margin: 0.05
     lane_edge_min: 0.13
     lane_edge_max: 0.20

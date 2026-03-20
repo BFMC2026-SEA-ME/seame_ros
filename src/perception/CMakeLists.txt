@@ -6,6 +6,7 @@ if(NOT CMAKE_CXX_STANDARD)
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 find_package(seame_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
@@ -97,15 +98,18 @@ target_include_directories(ipm_lane_detection_cpp
 )
 
 ament_target_dependencies(ipm_lane_detection_cpp
+  ament_index_cpp
   seame_msgs
   rclcpp
   rcl_interfaces
   sensor_msgs
   cv_bridge
   OpenCV
+  yaml-cpp
 )
 
 target_link_libraries(ipm_lane_detection_cpp
+  yaml-cpp
   ${OpenCV_LIBRARIES}
 )
 
@@ -126,6 +130,11 @@ install(PROGRAMS
 )
 
 install(FILES
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Params/lane_filtering.yaml
+  DESTINATION share/${PROJECT_NAME}/config
+)
+
+install(FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track_v1.graphml
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.png
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.pgm
@@ -133,6 +142,7 @@ install(FILES
 )
 
 ament_export_dependencies(
+  ament_index_cpp
   rclcpp
   geometry_msgs
   nav_msgs

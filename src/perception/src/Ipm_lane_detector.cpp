@@ -5,8 +5,11 @@
 #include <cmath>
 #include <algorithm>
 #include <cstring>
+#include <fstream>
+#include <stdexcept>
 #include <unordered_map>
 
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rcl_interfaces/msg/set_parameters_result.hpp>
 
@@ -18,6 +21,7 @@
 #include <cv_bridge/cv_bridge.h>
 #include <opencv2/opencv.hpp>
 #include <builtin_interfaces/msg/time.hpp>
+#include <yaml-cpp/yaml.h>
 
 using std::placeholders::_1;
 
@@ -42,8 +46,8 @@ using std::placeholders::_1;
 struct IpmLaneParams
 {
   double lane_width = 0.35;
-  double cam_height = 0.2742;
-  double cam_pitch = 0.421149;
+  double cam_height = 0.27;
+  double cam_pitch = 0.3735005;
   double cam_x = -0.032;  // 좌표 오프셋 값 (카메라 중심에서 base_link 까지의 거리)
 
   // IPM 변환과 샘플링 범위 설정
@@ -104,7 +108,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 17> kDoubleParams{{
+constexpr std::array<ParamDesc<double>, 17> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -124,7 +128,7 @@ constexpr std::array<ParamDesc<double>, 17> kDoubleParams{{
   {"centerline_track_y_window", &IpmLaneParams::centerline_track_y_window},
 }};
 
-constexpr std::array<ParamDesc<int>, 6> kIntParams{{
+constexpr std::array<ParamDesc<int>, 6> kConfigIntParams{{
   {"bev_width", &IpmLaneParams::bev_width},
   {"bev_height", &IpmLaneParams::bev_height},
   {"bgr_white_min", &IpmLaneParams::bgr_white_min},
@@ -133,29 +137,12 @@ constexpr std::array<ParamDesc<int>, 6> kIntParams{{
   {"morph_kernel_size", &IpmLaneParams::morph_kernel_size},
 }};
 
-constexpr std::array<ParamDesc<bool>, 6> kBoolParams{{
-  {"img_debug", &IpmLaneParams::img_debug},
-  {"trackbar_debug", &IpmLaneParams::trackbar_debug},
+constexpr std::array<ParamDesc<bool>, 4> kConfigBoolParams{{
   {"centerline_filter", &IpmLaneParams::centerline_filter},
   {"centerline_require_both", &IpmLaneParams::centerline_require_both},
   {"centerline_track", &IpmLaneParams::centerline_track},
   {"centerline_use_lower_half", &IpmLaneParams::centerline_use_lower_half},
 }};
-
-double param_value_as(const rclcpp::Parameter & param, double)
-{
-  return param.as_double();
-}
-
-int param_value_as(const rclcpp::Parameter & param, int)
-{
-  return param.as_int();
-}
-
-bool param_value_as(const rclcpp::Parameter & param, bool)
-{
-  return param.as_bool();
-}
 
 // 파라미터 조합이 계산 가능한 범위인지 검사 & load 할때 검사해서 이상하면 반영 x 
 static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
@@ -218,6 +205,51 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
     return false;
   }
   return true;
+}
+
+static bool looks_like_lane_config_node(const YAML::Node & node)
+{
+  return node && node.IsMap() && (
+    node["lane_width"] || node["cam_height"] || node["cam_pitch"] ||
+    node["x_min"] || node["y_min"] || node["bev_width"] ||
+    node["centerline_filter"]);
+}
+
+static YAML::Node find_lane_config_node(const YAML::Node & node)
+{
+  if (!node || !node.IsMap()) {
+    return YAML::Node();
+  }
+  if (looks_like_lane_config_node(node)) {
+    return node;
+  }
+
+  constexpr std::array<const char *, 4> preferred_keys{{
+    "ros__parameters",
+    "ipm_lane_detector",
+    "ipm_lane_detection_cpp",
+    "/perception",
+  }};
+
+  for (const auto * key : preferred_keys) {
+    const YAML::Node child = node[key];
+    if (!child) {
+      continue;
+    }
+    const YAML::Node found = find_lane_config_node(child);
+    if (found) {
+      return found;
+    }
+  }
+
+  for (const auto & entry : node) {
+    const YAML::Node found = find_lane_config_node(entry.second);
+    if (found) {
+      return found;
+    }
+  }
+
+  return YAML::Node();
 }
 
 class IpmGeometry
@@ -703,7 +735,8 @@ public:
   IpmLaneDetectionNode()
   : Node("ipm_lane_detection_cpp")
   {
-    declare_and_load_params();
+    declare_ros_params();
+    load_config_or_throw(config_file_);
 
     geometry_.set_params(params_);
     mask_extractor_.set_params(params_);
@@ -788,37 +821,85 @@ private:
   }
 
   template<typename T, std::size_t N>
-  void declare_param_group(const std::array<ParamDesc<T>, N> & descriptors)
-  {
-    for (const auto & desc : descriptors) {
-      this->declare_parameter(desc.name, params_.*(desc.member));
-    }
-  }
-
-  template<typename T, std::size_t N>
-  void load_param_group(
+  void load_config_group(
     IpmLaneParams & cfg,
+    const YAML::Node & node,
     const std::array<ParamDesc<T>, N> & descriptors) const
   {
     for (const auto & desc : descriptors) {
-      cfg.*(desc.member) = param_value_as(this->get_parameter(desc.name), T{});
-    }
-  }
-
-  template<typename T, std::size_t N>
-  bool assign_param_if_present(
-    IpmLaneParams & cfg,
-    const rclcpp::Parameter & param,
-    const std::array<ParamDesc<T>, N> & descriptors) const
-  {
-    const auto & name = param.get_name();
-    for (const auto & desc : descriptors) {
-      if (name == desc.name) {
-        cfg.*(desc.member) = param_value_as(param, T{});
-        return true;
+      const auto value = node[desc.name];
+      if (value) {
+        cfg.*(desc.member) = value.template as<T>();
       }
     }
-    return false;
+  }
+
+  static std::string default_config_file_path()
+  {
+    const std::string repo_config = "src/Params/lane_filtering.yaml";
+    std::ifstream repo_config_stream(repo_config);
+    if (repo_config_stream.good()) {
+      return repo_config;
+    }
+
+    try {
+      return ament_index_cpp::get_package_share_directory("perception") +
+        "/config/lane_filtering.yaml";
+    } catch (const std::exception &) {
+      return repo_config;
+    }
+  }
+
+  void declare_ros_params()
+  {
+    config_file_ = this->declare_parameter<std::string>("config_file", default_config_file_path());
+    params_.img_debug = this->declare_parameter("img_debug", params_.img_debug);
+    params_.trackbar_debug = this->declare_parameter("trackbar_debug", params_.trackbar_debug);
+  }
+
+  bool load_config_file(
+    const std::string & path,
+    IpmLaneParams & cfg,
+    std::string & reason) const
+  {
+    try {
+      const YAML::Node root = YAML::LoadFile(path);
+      const YAML::Node node = find_lane_config_node(root);
+      if (!node) {
+        reason = "no lane config block found in yaml";
+        return false;
+      }
+
+      cfg = IpmLaneParams{};
+      load_config_group(cfg, node, kConfigDoubleParams);
+      load_config_group(cfg, node, kConfigIntParams);
+      load_config_group(cfg, node, kConfigBoolParams);
+
+      if (!validate_params(cfg, reason)) {
+        return false;
+      }
+      return true;
+    } catch (const YAML::Exception & e) {
+      reason = e.what();
+      return false;
+    } catch (const std::exception & e) {
+      reason = e.what();
+      return false;
+    }
+  }
+
+  void load_config_or_throw(const std::string & path)
+  {
+    IpmLaneParams next_cfg;
+    std::string reason;
+    if (!load_config_file(path, next_cfg, reason)) {
+      throw std::runtime_error("failed to load lane config '" + path + "': " + reason);
+    }
+
+    next_cfg.img_debug = params_.img_debug;
+    next_cfg.trackbar_debug = params_.trackbar_debug;
+    params_ = next_cfg;
+    RCLCPP_INFO(this->get_logger(), "Loaded lane filtering config: %s", path.c_str());
   }
 
   // trackbar_debug가 켜지면 threshold와 IPM 영역 조정용 OpenCV 창과 트랙바를 준비한다.
@@ -931,43 +1012,36 @@ private:
     sync_trackbars_from_params();
   }
 
-  // ROS 파라미터를 선언하고 현재 값으로 초기화한다.
-  void declare_and_load_params()
-  {
-    declare_param_group(kDoubleParams);
-    declare_param_group(kIntParams);
-    declare_param_group(kBoolParams);
-    load_params();
-  }
-
-  // 선언된 ROS 파라미터를 내부 설정 구조체로 복사한다.
-  void load_params()
-  {
-    load_param_group(params_, kDoubleParams);
-    load_param_group(params_, kIntParams);
-    load_param_group(params_, kBoolParams);
-  }
-
   // 런타임 파라미터 변경 요청을 검증하고 처리한다.
   rcl_interfaces::msg::SetParametersResult on_param_change(
     const std::vector<rclcpp::Parameter> & parameters)
   {
-    auto next_cfg = params_;
+    auto next_debug_cfg = params_;
+    std::string next_config_file = config_file_;
 
     for (const auto & p : parameters) {
-      assign_param_if_present(next_cfg, p, kDoubleParams);
-      assign_param_if_present(next_cfg, p, kIntParams);
-      assign_param_if_present(next_cfg, p, kBoolParams);
+      if (p.get_name() == "config_file") {
+        next_config_file = p.as_string();
+      } else if (p.get_name() == "img_debug") {
+        next_debug_cfg.img_debug = p.as_bool();
+      } else if (p.get_name() == "trackbar_debug") {
+        next_debug_cfg.trackbar_debug = p.as_bool();
+      }
     }
 
+    IpmLaneParams next_cfg;
     std::string reason;
     rcl_interfaces::msg::SetParametersResult result;
-    if (!validate_params(next_cfg, reason)) {
+    if (!load_config_file(next_config_file, next_cfg, reason)) {
       result.successful = false;
       result.reason = reason;
       return result;
     }
 
+    next_cfg.img_debug = next_debug_cfg.img_debug;
+    next_cfg.trackbar_debug = next_debug_cfg.trackbar_debug;
+
+    config_file_ = next_config_file;
     params_ = next_cfg;
     geometry_.set_params(params_);
     mask_extractor_.set_params(params_);
@@ -1106,6 +1180,7 @@ private:
 
 private:
   IpmLaneParams params_;
+  std::string config_file_;
   IpmGeometry geometry_;
   LaneMaskExtractor mask_extractor_;
   LanePointSampler sampler_;

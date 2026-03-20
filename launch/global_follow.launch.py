@@ -104,7 +104,10 @@ def generate_launch_description() -> LaunchDescription:
     lane_detection_params = []
     if lane_filtering_param and os.path.exists(lane_filtering_param):
         lane_detection_params.append(lane_filtering_param)
-    lane_detection_params.append({"use_sim_time": use_sim_time})
+    lane_detection_params.append({
+        "use_sim_time": use_sim_time,
+        "config_file": lane_filtering_param,
+    })
     lane_detection_ipm = Node(
         package="perception",
         executable="ipm_lane_detection_cpp",
