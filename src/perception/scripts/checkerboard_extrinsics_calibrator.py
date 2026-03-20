@@ -32,11 +32,19 @@ class CheckerboardExtrinsicsCalibrator(Node):
             "image_topic", "/d455f/d455f/color/image_raw").value
         self.camera_info_topic = self.declare_parameter(
             "camera_info_topic", "/d455f/d455f/color/camera_info").value
-        self.board_cols = int(self.declare_parameter("board_cols", 7).value)
-        self.board_rows = int(self.declare_parameter("board_rows", 9).value)
+        self.board_cols = int(self.declare_parameter("board_cols", 6).value)
+        self.board_rows = int(self.declare_parameter("board_rows", 8).value)
         self.square_size_m = float(self.declare_parameter("square_size_m", 0.02445).value)
         self.frames_to_average = max(1, int(self.declare_parameter("frames_to_average", 20).value))
         self.log_every_n = max(1, int(self.declare_parameter("log_every_n", 10).value))
+        self.process_every_n_frames = max(
+            1, int(self.declare_parameter("process_every_n_frames", 3).value)
+        )
+        self.detection_scale = float(self.declare_parameter("detection_scale", 0.5).value)
+        self.roi_y_min_ratio = float(self.declare_parameter("roi_y_min_ratio", 0.45).value)
+        self.heavy_search_every_n = max(
+            1, int(self.declare_parameter("heavy_search_every_n", 10).value)
+        )
         self.display_debug = bool(self.declare_parameter("display_debug", True).value)
         self.use_find_chessboard_sb = bool(
             self.declare_parameter("use_find_chessboard_sb", True).value)
@@ -61,6 +69,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.detection_count = 0
         self.image_count = 0
         self.no_detection_count = 0
+        self.processed_frame_count = 0
         self.gui_available = self.display_debug
         self.detected_pattern_size = self.pattern_size
         self.detected_method = "none"
@@ -85,7 +94,10 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 f"Checkerboard calibrator started: topic={self.image_topic}, "
                 f"camera_info={self.camera_info_topic}, pattern(inner_corners)="
                 f"{self.board_cols}x{self.board_rows}, "
-                f"square_size_m={self.square_size_m:.4f}")
+                f"square_size_m={self.square_size_m:.4f}, "
+                f"process_every_n_frames={self.process_every_n_frames}, "
+                f"detection_scale={self.detection_scale:.2f}, "
+                f"roi_y_min_ratio={self.roi_y_min_ratio:.2f}")
 
         if self.display_debug and not os.environ.get("DISPLAY"):
             self.gui_available = False
@@ -125,11 +137,14 @@ class CheckerboardExtrinsicsCalibrator(Node):
             return
         if self.square_size_m <= 0.0:
             return
+        if self.image_count % self.process_every_n_frames != 0:
+            return
 
         bgr = self._msg_to_bgr(msg)
         if bgr is None or bgr.size == 0:
             return
 
+        self.processed_frame_count += 1
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         found, corners, pattern_size, method = self._find_checkerboard(gray)
         debug = bgr.copy() if self.gui_available else None
@@ -223,15 +238,26 @@ class CheckerboardExtrinsicsCalibrator(Node):
     def _find_checkerboard(
         self, gray: np.ndarray
     ) -> Tuple[bool, Optional[np.ndarray], Tuple[int, int], str]:
+        roi_gray, roi_offset = self._build_detection_roi(gray)
+        search_variants = self._gray_variants(roi_gray)
+        run_heavy_search = self._should_run_heavy_search()
+
         for pattern_size in self._pattern_sizes_to_try():
-            for scale, gray_variant, variant_name in self._gray_variants(gray):
-                found, corners, method = self._run_chessboard_detector(gray_variant, pattern_size)
+            for scale, gray_variant, variant_name, heavy_variant in search_variants:
+                if heavy_variant and not run_heavy_search:
+                    continue
+
+                found, corners, method = self._run_chessboard_detector(
+                    gray_variant, pattern_size, heavy_search=heavy_variant
+                )
                 if not found or corners is None:
                     continue
 
                 corners = corners.astype(np.float32)
                 if not math.isclose(scale, 1.0):
                     corners /= float(scale)
+                corners[:, 0, 0] += float(roi_offset[0])
+                corners[:, 0, 1] += float(roi_offset[1])
 
                 term = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
                 cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), term)
@@ -245,63 +271,63 @@ class CheckerboardExtrinsicsCalibrator(Node):
             pattern_sizes.append(self.transposed_pattern_size)
         return pattern_sizes
 
-    def _gray_variants(self, gray: np.ndarray) -> List[Tuple[float, np.ndarray, str]]:
-        variants: List[Tuple[float, np.ndarray, str]] = [(1.0, gray, "gray")]
-        equalized = cv2.equalizeHist(gray)
-        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
-        enhanced_variants = [
-            (1.0, equalized, "equalized"),
-            (1.0, clahe, "clahe"),
+    def _build_detection_roi(self, gray: np.ndarray) -> Tuple[np.ndarray, Tuple[int, int]]:
+        height = gray.shape[0]
+        y_min = int(round(height * self.roi_y_min_ratio))
+        y_min = max(0, min(height - 1, y_min))
+        return gray[y_min:, :], (0, y_min)
+
+    def _gray_variants(self, gray: np.ndarray) -> List[Tuple[float, np.ndarray, str, bool]]:
+        base_scale = self.detection_scale if 0.05 <= self.detection_scale <= 1.0 else 1.0
+        base_gray = gray
+        if not math.isclose(base_scale, 1.0):
+            base_gray = cv2.resize(
+                gray,
+                None,
+                fx=base_scale,
+                fy=base_scale,
+                interpolation=self._resize_interp(base_scale),
+            )
+
+        variants: List[Tuple[float, np.ndarray, str, bool]] = [
+            (base_scale, base_gray, f"gray@{base_scale:.2f}", False),
         ]
 
-        for scale in (0.75, 1.25):
-            variants.append(
-                (
-                    scale,
-                    cv2.resize(
-                        gray,
-                        None,
-                        fx=scale,
-                        fy=scale,
-                        interpolation=self._resize_interp(scale),
-                    ),
-                    f"gray@{scale:.2f}",
-                )
-            )
-            enhanced_variants.append(
-                (
-                    scale,
-                    cv2.resize(
-                        clahe,
-                        None,
-                        fx=scale,
-                        fy=scale,
-                        interpolation=self._resize_interp(scale),
-                    ),
-                    f"clahe@{scale:.2f}",
-                )
-            )
+        blurred = cv2.GaussianBlur(base_gray, (5, 5), 0)
+        variants.append((base_scale, blurred, f"blur@{base_scale:.2f}", False))
 
-        variants.extend(enhanced_variants)
+        equalized = cv2.equalizeHist(base_gray)
+        variants.append((base_scale, equalized, f"equalized@{base_scale:.2f}", True))
+
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(base_gray)
+        variants.append((base_scale, clahe, f"clahe@{base_scale:.2f}", True))
         return variants
 
     @staticmethod
     def _resize_interp(scale: float) -> int:
         return cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
 
+    def _should_run_heavy_search(self) -> bool:
+        return self.no_detection_count == 0 or self.no_detection_count % self.heavy_search_every_n == 0
+
     def _run_chessboard_detector(
-        self, gray: np.ndarray, pattern_size: Tuple[int, int]
+        self, gray: np.ndarray, pattern_size: Tuple[int, int], heavy_search: bool
     ) -> Tuple[bool, Optional[np.ndarray], str]:
-        if self.use_find_chessboard_sb and hasattr(cv2, "findChessboardCornersSB"):
-            sb_flags = cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY
-            found, corners = cv2.findChessboardCornersSB(gray, pattern_size, sb_flags)
-            if found:
-                return True, corners, "sb"
+        fast_check_flags = cv2.CALIB_CB_FAST_CHECK | cv2.CALIB_CB_NORMALIZE_IMAGE
+        fast_found, _ = cv2.findChessboardCorners(gray, pattern_size, fast_check_flags)
+        if not fast_found and not heavy_search:
+            return False, None, "fast-reject"
 
         flags = cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_FILTER_QUADS
         found, corners = cv2.findChessboardCorners(gray, pattern_size, flags)
         if found:
             return True, corners, "classic"
+
+        if self.use_find_chessboard_sb and heavy_search and hasattr(cv2, "findChessboardCornersSB"):
+            sb_flags = cv2.CALIB_CB_NORMALIZE_IMAGE
+            found, corners = cv2.findChessboardCornersSB(gray, pattern_size, sb_flags)
+            if found:
+                return True, corners, "sb"
 
         return False, None, "none"
 
