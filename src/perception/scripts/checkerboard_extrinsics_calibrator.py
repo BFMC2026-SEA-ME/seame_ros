@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import os
 from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Optional, Tuple
@@ -51,6 +52,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.samples: Deque[PoseEstimate] = deque(maxlen=self.frames_to_average)
         self.detection_count = 0
         self.image_count = 0
+        self.gui_available = self.display_debug
 
         qos_sensor = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -71,6 +73,11 @@ class CheckerboardExtrinsicsCalibrator(Node):
                 f"Checkerboard calibrator started: topic={self.image_topic}, "
                 f"camera_info={self.camera_info_topic}, pattern={self.board_cols}x{self.board_rows}, "
                 f"square_size_m={self.square_size_m:.4f}")
+
+        if self.display_debug and not os.environ.get("DISPLAY"):
+            self.gui_available = False
+            self.get_logger().warn(
+                "DISPLAY is not set. Debug window is disabled; calibration will continue in headless mode.")
 
         self.get_logger().info(
             "Lay the checkerboard flat on the ground. "
@@ -112,7 +119,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
 
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         found, corners = self._find_checkerboard(gray)
-        debug = bgr.copy() if self.display_debug else None
+        debug = bgr.copy() if self.gui_available else None
 
         if found and corners is not None:
             success, rvec, tvec = cv2.solvePnP(
@@ -150,11 +157,18 @@ class CheckerboardExtrinsicsCalibrator(Node):
             )
 
         if debug is not None:
-            cv2.imshow(self.window_name, debug)
-            key = cv2.waitKey(1) & 0xFF
-            if key in (27, ord("q")):
-                self.get_logger().info("Exit requested from debug window.")
-                rclpy.shutdown()
+            try:
+                cv2.imshow(self.window_name, debug)
+                key = cv2.waitKey(1) & 0xFF
+                if key in (27, ord("q")):
+                    self.get_logger().info("Exit requested from debug window.")
+                    rclpy.shutdown()
+            except cv2.error as exc:
+                self.gui_available = False
+                self.get_logger().warn(
+                    f"OpenCV GUI is unavailable ({exc}). "
+                    "Continuing without the debug window. "
+                    "You can also set display_debug:=false.")
 
     def _msg_to_bgr(self, msg: Image) -> Optional[np.ndarray]:
         try:
@@ -270,7 +284,7 @@ class CheckerboardExtrinsicsCalibrator(Node):
             f"cam_height: {mean_height:.6f}, cam_pitch: {mean_pitch_rad:.6f}")
 
     def destroy_node(self) -> bool:
-        if self.display_debug:
+        if self.gui_available:
             cv2.destroyAllWindows()
         return super().destroy_node()
 
