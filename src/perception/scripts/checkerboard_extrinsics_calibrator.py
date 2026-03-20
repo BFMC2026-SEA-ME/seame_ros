@@ -40,8 +40,8 @@ class CheckerboardExtrinsicsCalibrator(Node):
             "image_topic", "/d455f/d455f/color/image_raw").value
         self.camera_info_topic = self.declare_parameter(
             "camera_info_topic", "/d455f/d455f/color/camera_info").value
-        self.board_cols = int(self.declare_parameter("board_cols", 6).value)
-        self.board_rows = int(self.declare_parameter("board_rows", 8).value)
+        self.board_cols = int(self.declare_parameter("board_cols", 8).value)
+        self.board_rows = int(self.declare_parameter("board_rows", 6).value)
         self.square_size_m = float(self.declare_parameter("square_size_m", 0.02445).value)
         self.frames_to_average = max(1, int(self.declare_parameter("frames_to_average", 20).value))
         self.log_every_n = max(1, int(self.declare_parameter("log_every_n", 10).value))
@@ -121,6 +121,9 @@ class CheckerboardExtrinsicsCalibrator(Node):
         self.get_logger().info(
             "Lay the checkerboard flat on the ground. "
             "The script estimates camera height and downward pitch from the board plane.")
+        self.get_logger().info(
+            "board_cols means horizontal inner corners across the image. "
+            "board_rows means vertical inner corners down the image.")
         self._log_board_geometry()
 
     @staticmethod
