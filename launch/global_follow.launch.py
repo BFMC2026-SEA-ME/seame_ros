@@ -56,13 +56,15 @@ def generate_launch_description() -> LaunchDescription:
     )
     use_sim_time = LaunchConfiguration("use_sim_time")
 
-    # perception 파라미터 경로 (perception -> src/Params fallback)
+    # perception lane filtering config 경로
+    # ipm_lane_detection_cpp는 이 파일을 ROS2 표준 params 파일이 아니라
+    # 자체 YAML config로 읽으므로, parameters 리스트에 직접 넣지 않는다.
     perception_share = get_package_share_directory("perception")
     repo_root = Path(__file__).resolve().parent.parent
     params_dir = repo_root / "src" / "Params"
-    lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
+    lane_filtering_param = str(params_dir / "lane_filtering.yaml")
     if not os.path.exists(lane_filtering_param):
-        lane_filtering_param = str(params_dir / "lane_filtering.yaml")
+        lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
 
 
     # 사용할 맵 이미지 파일명.
@@ -101,13 +103,10 @@ def generate_launch_description() -> LaunchDescription:
         description="Frame id for precomputed path (default/local mode)",
     )
 
-    lane_detection_params = []
-    if lane_filtering_param and os.path.exists(lane_filtering_param):
-        lane_detection_params.append(lane_filtering_param)
-    lane_detection_params.append({
+    lane_detection_params = [{
         "use_sim_time": use_sim_time,
         "config_file": lane_filtering_param,
-    })
+    }]
     lane_detection_ipm = Node(
         package="perception",
         executable="ipm_lane_detection_cpp",
