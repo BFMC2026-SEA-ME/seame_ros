@@ -82,11 +82,11 @@ struct IpmLaneParams
   int downsample_stride = 4;
   int target_points = 200;
   int morph_kernel_size = 3;
-  bool img_debug = false;  // 디버그 이미지 퍼블리시 여부
   // OpenCV 트랙바로 hsv_s_max / hsv_v_min / bgr_white_min과
   // IPM 영역(x_min / x_max / y_min / y_max)을 실시간 조정할지 여부.
   // false면 기존과 동일하게 YAML/ROS 파라미터 값만 사용하고,
-  // true면 디버그 창에서 threshold를 바꾸면서 마스크 결과를 바로 볼 수 있다.
+  // true면 디버그 창에서 threshold를 바꾸면서 마스크 결과를 바로 보고,
+  // 디버그 BEV 이미지를 함께 퍼블리시한다.
   bool trackbar_debug = false;
 
   // 차선 중심 기반 노이즈 제거 변수
@@ -273,7 +273,7 @@ public:
     }
   }
 
-  // camera_info에서 받은 intrinsic으로 homography를 준비한다.
+  // camera_info에서 받은 intrinsic으로 homography를 준비한다.(내부 파라미터)
   bool set_camera(double fx, double fy, double cx, double cy)
   {
     fx_ = fx;
@@ -285,13 +285,31 @@ public:
   }
 
   // BEV 좌표를 빠르게 쓰기 위한 lookup table과 homography를 노출한다.
-  bool ready() const { return !H_.empty(); }
+  // loockup table : bev 이미지 픽셀에 대응하는 월드 좌표 미리 계산한 테이블 
+  bool ready() const { return !H_.empty() && !remap_x_.empty() && !remap_y_.empty(); }
   const cv::Mat & homography() const { return H_; }
   // Lut : BEV 이미지의 각 row/col이 실제 차량 좌표의 어느 x,y에 대응하는지 미리 계산해둔 테이블
   const std::vector<float> & lut_x() const { return lut_x_; }
   const std::vector<float> & lut_y() const { return lut_y_; }
   int bev_width() const { return bev_width_; }
   int bev_height() const { return bev_height_; }
+  void remap_to_bev(const cv::Mat & src, cv::Mat & dst) const
+  {
+    if (!ready() || remap_x_.empty() || remap_y_.empty()) {
+      dst.release();
+      return;
+    }
+
+    cv::remap(
+      src,
+      dst,
+      remap_x_,
+      remap_y_,
+      cv::INTER_NEAREST,
+      cv::BORDER_CONSTANT,
+      cv::Scalar()
+    );
+  }
 
   // base_link 평면 좌표를 BEV 픽셀 좌표로 변환한다.
   bool base_to_bev(double x, double y, int & row, int & col) const
@@ -343,6 +361,8 @@ private:
   {
     if (!camera_ready_ || bev_width_ <= 0 || bev_height_ <= 0) {
       H_.release();
+      remap_x_.release();
+      remap_y_.release();
       return false;
     }
 
@@ -375,6 +395,8 @@ private:
 
       if (opt_z <= 0.01) {
         H_.release();
+        remap_x_.release();
+        remap_y_.release();
         return false;
       }
 
@@ -391,7 +413,59 @@ private:
     };
 
     H_ = cv::getPerspectiveTransform(src_pts, dst_pts);
-    return !H_.empty();
+    if (H_.empty()) {
+      remap_x_.release();
+      remap_y_.release();
+      return false;
+    }
+
+    build_remap_maps();
+    return !remap_x_.empty() && !remap_y_.empty();
+  }
+
+  void build_remap_maps()
+  {
+    remap_x_.release();
+    remap_y_.release();
+    if (H_.empty() || bev_width_ <= 0 || bev_height_ <= 0) {
+      return;
+    }
+
+    const cv::Mat H_inv = H_.inv();
+    if (H_inv.empty()) {
+      return;
+    }
+
+    remap_x_.create(bev_height_, bev_width_, CV_32FC1);
+    remap_y_.create(bev_height_, bev_width_, CV_32FC1);
+
+    for (int row = 0; row < bev_height_; ++row) {
+      float * map_x_row = remap_x_.ptr<float>(row);
+      float * map_y_row = remap_y_.ptr<float>(row);
+      for (int col = 0; col < bev_width_; ++col) {
+        const double dst_x = static_cast<double>(col);
+        const double dst_y = static_cast<double>(row);
+        const double w =
+          H_inv.at<double>(2, 0) * dst_x +
+          H_inv.at<double>(2, 1) * dst_y +
+          H_inv.at<double>(2, 2);
+
+        if (std::abs(w) <= 1e-9) {
+          map_x_row[col] = -1.0f;
+          map_y_row[col] = -1.0f;
+          continue;
+        }
+
+        map_x_row[col] = static_cast<float>(
+          (H_inv.at<double>(0, 0) * dst_x +
+          H_inv.at<double>(0, 1) * dst_y +
+          H_inv.at<double>(0, 2)) / w);
+        map_y_row[col] = static_cast<float>(
+          (H_inv.at<double>(1, 0) * dst_x +
+          H_inv.at<double>(1, 1) * dst_y +
+          H_inv.at<double>(1, 2)) / w);
+      }
+    }
   }
 
   double fx_ = 0.0, fy_ = 0.0, cx_ = 0.0, cy_ = 0.0;
@@ -405,6 +479,8 @@ private:
   std::vector<float> lut_x_;
   std::vector<float> lut_y_;
   cv::Mat H_;
+  cv::Mat remap_x_;
+  cv::Mat remap_y_;
 };
 
 class LaneMaskExtractor
@@ -728,6 +804,7 @@ private:
   double centerline_min_x_ = 0.0;
 };
 
+// 노드 클래스 정의 
 class IpmLaneDetectionNode : public rclcpp::Node
 {
 public:
@@ -850,13 +927,14 @@ private:
     }
   }
 
+  // ros 파라미터 정의 
   void declare_ros_params()
   {
     config_file_ = this->declare_parameter<std::string>("config_file", default_config_file_path());
-    params_.img_debug = this->declare_parameter("img_debug", params_.img_debug);
     params_.trackbar_debug = this->declare_parameter("trackbar_debug", params_.trackbar_debug);
   }
 
+  // yaml 파일 읽어오기
   bool load_config_file(
     const std::string & path,
     IpmLaneParams & cfg,
@@ -888,6 +966,7 @@ private:
     }
   }
 
+  
   void load_config_or_throw(const std::string & path)
   {
     IpmLaneParams next_cfg;
@@ -896,7 +975,6 @@ private:
       throw std::runtime_error("failed to load lane config '" + path + "': " + reason);
     }
 
-    next_cfg.img_debug = params_.img_debug;
     next_cfg.trackbar_debug = params_.trackbar_debug;
     params_ = next_cfg;
     RCLCPP_INFO(this->get_logger(), "Loaded lane filtering config: %s", path.c_str());
@@ -938,7 +1016,6 @@ private:
   }
 
   // 파라미터 값이 바뀌면 트랙바 위치도 같이 맞춘다.
-  // ROS 파라미터로 threshold를 바꿨을 때 화면상 트랙바도 같은 값을 가리키게 한다.
   void sync_trackbars_from_params()
   {
     if (!trackbar_window_initialized_) {
@@ -1022,8 +1099,6 @@ private:
     for (const auto & p : parameters) {
       if (p.get_name() == "config_file") {
         next_config_file = p.as_string();
-      } else if (p.get_name() == "img_debug") {
-        next_debug_cfg.img_debug = p.as_bool();
       } else if (p.get_name() == "trackbar_debug") {
         next_debug_cfg.trackbar_debug = p.as_bool();
       }
@@ -1038,7 +1113,6 @@ private:
       return result;
     }
 
-    next_cfg.img_debug = next_debug_cfg.img_debug;
     next_cfg.trackbar_debug = next_debug_cfg.trackbar_debug;
 
     config_file_ = next_config_file;
@@ -1074,10 +1148,11 @@ private:
 
   // 입력 영상을 BEV로 변환하고 차선 포인트/중심선을 퍼블리시한다.
   void cb_image(const sensor_msgs::msg::Image::SharedPtr msg)
-{
-  if (!geometry_.ready()) {
-    return;
-  }
+  {
+    if (!geometry_.ready()) 
+    {
+      return;
+    }
 
   cv::Mat bgr_img;
 
@@ -1101,20 +1176,17 @@ private:
   }
 
   cv::Mat bev_img;
-  cv::warpPerspective(
-    bgr_img,
-    bev_img,
-    geometry_.homography(),
-    cv::Size(geometry_.bev_width(), geometry_.bev_height()),
-    cv::INTER_NEAREST
-  );
+  geometry_.remap_to_bev(bgr_img, bev_img);
+  if (bev_img.empty()) {
+    return;
+  }
 
   sync_params_from_trackbars();
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
   const auto centerline = sampler_.centerline_points(points);
 
-  if ((params_.img_debug || params_.trackbar_debug) && !mask.empty()) {
+  if (params_.trackbar_debug && !mask.empty()) {
     cv::Mat masked_bev;
     cv::bitwise_and(bev_img, bev_img, masked_bev, mask);
     for (const auto & p : centerline) {
@@ -1124,11 +1196,11 @@ private:
         cv::circle(masked_bev, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
       }
     }
-    if (params_.img_debug && pub_debug_bev_->get_subscription_count() > 0) {
+    if (pub_debug_bev_->get_subscription_count() > 0) {
       auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", masked_bev).toImageMsg();
       pub_debug_bev_->publish(*debug_msg);
     }
-    if (params_.trackbar_debug && trackbar_window_initialized_) {
+    if (trackbar_window_initialized_) {
       cv::imshow(kTrackbarWindowName, masked_bev);
       cv::waitKey(1);
     }

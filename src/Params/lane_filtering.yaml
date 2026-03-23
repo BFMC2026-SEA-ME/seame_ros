@@ -27,7 +27,7 @@
     target_points: 160
     morph_kernel_size: 1 # 3이 디폴트인데, 차선 상태가 1로도 괜찮으면 이거 유지 
     centerline_filter: true
-    # img_debug / trackbar_debug 는 config가 아니라 ROS parameter로만 관리한다.
+    # trackbar_debug 는 config가 아니라 ROS parameter로만 관리한다.
     lane_center_margin: 0.05
     lane_edge_min: 0.13
     lane_edge_max: 0.20
