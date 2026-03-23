@@ -109,7 +109,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 17> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 18> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
