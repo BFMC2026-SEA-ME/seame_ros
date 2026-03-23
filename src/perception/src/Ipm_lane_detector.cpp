@@ -49,6 +49,7 @@ struct IpmLaneParams
   double cam_height = 0.27;
   double cam_pitch = 0.3735005;
   double cam_x = -0.032;  // 좌표 오프셋 값 (카메라 중심에서 base_link 까지의 거리)
+  double cam_y = 0.0;    // 좌표 오프셋 y (카메라가 차량 중심에서 좌/우 이동 시 조정)
 
   // IPM 변환과 샘플링 범위 설정
   double x_min = 0.2;
@@ -113,6 +114,7 @@ constexpr std::array<ParamDesc<double>, 17> kConfigDoubleParams{{
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
   {"cam_x", &IpmLaneParams::cam_x},
+  {"cam_y", &IpmLaneParams::cam_y},
   {"x_min", &IpmLaneParams::x_min},
   {"x_max", &IpmLaneParams::x_max},
   {"y_min", &IpmLaneParams::y_min},
@@ -551,6 +553,7 @@ public:
     x_filter_min_ = cfg.x_filter_min;
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
+    cam_y_ = cfg.cam_y;
     centerline_filter_ = cfg.centerline_filter;
     lane_half_width_ = cfg.lane_width * 0.5;
     double edge_min = cfg.lane_edge_min;
@@ -665,7 +668,7 @@ public:
           continue;
         }
 
-        points.emplace_back(base_x, lut_y[col], 0.0f);
+        points.emplace_back(base_x, lut_y[col] + static_cast<float>(cam_y_), 0.0f);
       }
     }
 
@@ -792,6 +795,7 @@ private:
   double x_filter_min_ = 0.15;
   double x_filter_max_ = 1.0;
   double cam_x_ = -0.032;
+  double cam_y_ = 0.0;
   bool centerline_filter_ = true;
   double lane_half_width_ = 0.175;
   double lane_edge_min_ = 0.13;
