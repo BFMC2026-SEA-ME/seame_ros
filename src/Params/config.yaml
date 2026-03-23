@@ -160,7 +160,7 @@ center_line_topic: "/center_line_points"
 # true면 steer_cmd = global_pp + lane_correction
 lane_enable: true
 
-# lane 보정 P 이득 (delta_lane = -lane_kp * y_far)
+# lane 보정 P 이득 (delta_lane = -lane_kp * y_center_base)
 # 값 ↑ : 차선 복귀 강함 / 과하면 좌우 흔들림 증가
 lane_kp: 2.5
 
@@ -176,15 +176,27 @@ lane_alpha: 0.3
 # 이 시간보다 오래된 centerline은 무효 처리
 lane_timeout_s: 0.1
 
-# far-point 후보 x 최소값 [m] (base_link 전방거리)
+# lane centerline 대표값으로 사용할 x 범위 최소값 [m]
 # 너무 작으면 근거리 노이즈를 따라 흔들릴 수 있음
 lane_min_x: 0.4
 
-# far-point 후보 x 최대값 [m]
+# lane centerline 대표값으로 사용할 x 범위 최대값 [m]
 # 너무 먼 점(오검출/왜곡) 제외. <=0이면 최대 필터 비활성
 lane_max_x: 0.6
 
-# far-point 후보 |y| 최대값 [m]
+# lane centerline 대표값을 뽑을 목표 전방거리 [m]
+# base_link 기준 이 거리 근처 포인트를 우선 사용
+lane_target_x: 0.5
+
+# lane_target_x 주변에서 평균낼 반폭 [m]
+# 값 ↑ : 더 부드럽지만 곡선에서 둔해질 수 있음
+lane_target_window: 0.08
+
+# lane correction에 사용하기 위한 최소 centerline 포인트 수
+# 값 ↑ : 더 안정적, 값 ↓ : 끊김 상황에서도 더 자주 사용
+lane_min_points: 3
+
+# 후보 |y| 최대값 [m]
 # 차선으로 보기 어려운 측방 외란 점 제거
 lane_max_abs_y: 0.38
 
@@ -192,9 +204,9 @@ lane_max_abs_y: 0.38
 # 1.0: 유지, 0.0: 즉시 0, 보통 0.85~0.95 사용
 lane_decay: 0.9
 
-# 차선 중심 오프셋 보정 [m] (이미지 중심이 차량 중심 x 의심중 )
+# 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias
-# 차량이 한쪽으로 붙는 상시 편차(카메라 중심/장착 오차)를 보정
+# 차량이 한쪽으로 붙는 상시 편차(카메라 장착/차량 기준축 오차)를 보정
 # 예) 차량이 -y(오른쪽)으로 붙으면 lane_y_bias를 음수로 더 주면 +y쪽으로 끌어올림
 lane_y_bias: -0.03
 
@@ -225,4 +237,3 @@ align_to_path_start: false
 # map->odom TF와 함께 쓰면 이중 보정이 될 수 있음
 # /global_pose를 사용하면 컨트롤러에서는 이 값들을 사용하지 않습니다.
 align_yaw_to_path: false
-

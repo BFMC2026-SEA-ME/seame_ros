@@ -6,8 +6,8 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
-#include <unordered_map>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -95,11 +95,13 @@ struct IpmLaneParams
   double lane_center_margin = 0.05;
   double lane_edge_min = 0.13;
   double lane_edge_max = 0.20;
-  double x_bin_size = 0.05;
   bool centerline_require_both = false;
   bool centerline_track = true;
   double centerline_track_y_window = 0.12;
   bool centerline_use_lower_half = true;
+  int centerline_spatial_window = 1;
+  double centerline_lane_width_tolerance = 0.10;
+  double centerline_temporal_alpha = 0.35;
 };
 
 template<typename T>
@@ -109,7 +111,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 18> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 19> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -126,17 +128,19 @@ constexpr std::array<ParamDesc<double>, 18> kConfigDoubleParams{{
   {"lane_center_margin", &IpmLaneParams::lane_center_margin},
   {"lane_edge_min", &IpmLaneParams::lane_edge_min},
   {"lane_edge_max", &IpmLaneParams::lane_edge_max},
-  {"x_bin_size", &IpmLaneParams::x_bin_size},
   {"centerline_track_y_window", &IpmLaneParams::centerline_track_y_window},
+  {"centerline_lane_width_tolerance", &IpmLaneParams::centerline_lane_width_tolerance},
+  {"centerline_temporal_alpha", &IpmLaneParams::centerline_temporal_alpha},
 }};
 
-constexpr std::array<ParamDesc<int>, 6> kConfigIntParams{{
+constexpr std::array<ParamDesc<int>, 7> kConfigIntParams{{
   {"bev_width", &IpmLaneParams::bev_width},
   {"bev_height", &IpmLaneParams::bev_height},
   {"bgr_white_min", &IpmLaneParams::bgr_white_min},
   {"downsample_stride", &IpmLaneParams::downsample_stride},
   {"target_points", &IpmLaneParams::target_points},
   {"morph_kernel_size", &IpmLaneParams::morph_kernel_size},
+  {"centerline_spatial_window", &IpmLaneParams::centerline_spatial_window},
 }};
 
 constexpr std::array<ParamDesc<bool>, 4> kConfigBoolParams{{
@@ -189,12 +193,20 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
     reason = "lane_edge_max must be >= lane_edge_min";
     return false;
   }
-  if (cfg.x_bin_size < 0.0) {
-    reason = "x_bin_size must be >= 0";
-    return false;
-  }
   if (cfg.centerline_track_y_window < 0.0) {
     reason = "centerline_track_y_window must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_spatial_window < 0) {
+    reason = "centerline_spatial_window must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_lane_width_tolerance < 0.0) {
+    reason = "centerline_lane_width_tolerance must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_temporal_alpha < 0.0 || cfg.centerline_temporal_alpha > 1.0) {
+    reason = "centerline_temporal_alpha must be in [0,1]";
     return false;
   }
   if (cfg.bgr_white_min < 0 || cfg.bgr_white_min > 255) {
@@ -569,12 +581,15 @@ public:
     }
     lane_edge_min_ = edge_min;
     lane_edge_max_ = edge_max;
-    x_bin_size_ = cfg.x_bin_size;
     centerline_require_both_ = cfg.centerline_require_both;
     centerline_track_ = cfg.centerline_track;
     centerline_track_y_window_ = cfg.centerline_track_y_window;
     centerline_use_lower_half_ = cfg.centerline_use_lower_half;
     centerline_min_x_ = 0.5 * (cfg.x_min + cfg.x_max);
+    centerline_spatial_window_ = std::max(0, cfg.centerline_spatial_window);
+    centerline_lane_width_tolerance_ = cfg.centerline_lane_width_tolerance;
+    centerline_temporal_alpha_ = std::clamp(cfg.centerline_temporal_alpha, 0.0, 1.0);
+    prev_centerline_.clear();
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
   // std::vector<cv::Point3f> sample(const cv::Mat & mask, const IpmGeometry & geom)
@@ -680,115 +695,258 @@ public:
     return points;
   }
 
-  // 좌우 차선 후보로부터 차선 중심선을 추정한다.
-  std::vector<cv::Point3f> centerline_points(const std::vector<cv::Point3f> & points) const
+  // BEV mask에서 직접 row 단위로 좌/우 차선을 추적해 중심선을 만든다.
+  std::vector<cv::Point3f> centerline_points(const cv::Mat & mask, const IpmGeometry & geom)
   {
     if (!centerline_filter_) {
+      prev_centerline_.clear();
       return {};
     }
 
-    std::vector<cv::Point3f> candidates;
-    candidates.reserve(points.size());
-    for (const auto & p : points) {
-      // 차량과 가까운 구간만 사용 (x가 작을수록 가까움)
-      if (centerline_use_lower_half_ && p.x > centerline_min_x_) {
-        continue;
-      }
-      const double ay = std::abs(p.y);
-      if (ay >= lane_edge_min_ && ay <= lane_edge_max_) {
-        candidates.push_back(p);
-      }
+    if (mask.empty()) {
+      prev_centerline_.clear();
+      return {};
     }
 
-    if (candidates.empty() || x_bin_size_ <= 1e-6) {
-      return candidates;
+    const auto & lut_x = geom.lut_x();
+    const auto & lut_y = geom.lut_y();
+    if (static_cast<int>(lut_x.size()) != mask.rows || static_cast<int>(lut_y.size()) != mask.cols) {
+      prev_centerline_.clear();
+      return {};
     }
 
-    struct BinBest {
-      bool has_left = false;
-      bool has_right = false;
-      cv::Point3f left;
-      cv::Point3f right;
+    struct RowSegment
+    {
+      int width = 0;
+      float y = 0.0f;
     };
 
-    std::unordered_map<int, BinBest> best;
-    best.reserve(candidates.size() / 4 + 4);
-    for (const auto & p : candidates) {
-      const int bin = static_cast<int>(std::floor(p.x / x_bin_size_));
-      auto & b = best[bin];
-      if (p.y >= 0.0f) {
-        if (!b.has_left || std::abs(p.y) < std::abs(b.left.y)) {
-          b.left = p;
-          b.has_left = true;
+    std::vector<cv::Point3f> centers_desc;
+    centers_desc.reserve(static_cast<std::size_t>(mask.rows));
+
+    bool has_prev_center = false;
+    bool has_prev_left = false;
+    bool has_prev_right = false;
+    float prev_center_y = 0.0f;
+    float prev_left_y = 0.0f;
+    float prev_right_y = 0.0f;
+
+    for (int row = mask.rows - 1; row >= 0; --row) {
+      const float base_x = lut_x[static_cast<std::size_t>(row)] + static_cast<float>(cam_x_);
+      if (base_x < x_filter_min_ || base_x > x_filter_max_) {
+        continue;
+      }
+      if (centerline_use_lower_half_ && base_x > centerline_min_x_) {
+        continue;
+      }
+
+      const uint8_t * row_ptr = mask.ptr<uint8_t>(row);
+      std::vector<RowSegment> left_segments;
+      std::vector<RowSegment> right_segments;
+      left_segments.reserve(4);
+      right_segments.reserve(4);
+
+      int start = -1;
+      for (int col = 0; col < mask.cols; ++col) {
+        const bool active = row_ptr[col] != 0;
+        if (active && start < 0) {
+          start = col;
         }
-      } else {
-        if (!b.has_right || std::abs(p.y) < std::abs(b.right.y)) {
-          b.right = p;
-          b.has_right = true;
+        if ((!active || col == mask.cols - 1) && start >= 0) {
+          const int end = active ? col : (col - 1);
+          const int width = end - start + 1;
+          if (width > 0) {
+            const int center_col = start + width / 2;
+            const float seg_y = lut_y[static_cast<std::size_t>(center_col)] +
+              static_cast<float>(cam_y_);
+            const double abs_y = std::abs(static_cast<double>(seg_y));
+            if (abs_y >= lane_edge_min_ && abs_y <= lane_edge_max_) {
+              if (seg_y >= 0.0f) {
+                left_segments.push_back({width, seg_y});
+              } else {
+                right_segments.push_back({width, seg_y});
+              }
+            }
+          }
+          start = -1;
         }
       }
+
+      const auto select_segment =
+        [&](const std::vector<RowSegment> & segments,
+            bool prefer_prev,
+            float prev_y,
+            float fallback_y) -> const RowSegment * {
+          const float expected_y = prev_y;
+          const double continuity_gate = std::max(0.06, centerline_track_y_window_ * 1.5);
+          const RowSegment * best = nullptr;
+          double best_score = std::numeric_limits<double>::infinity();
+
+          for (const auto & seg : segments) {
+            const double continuity_err = prefer_prev
+              ? std::abs(static_cast<double>(seg.y - expected_y))
+              : 0.0;
+            if (prefer_prev && continuity_err > continuity_gate) {
+              continue;
+            }
+
+            const double expected_err = std::abs(static_cast<double>(seg.y - fallback_y));
+            const double score = continuity_err * 2.0 + expected_err - 0.01 * seg.width;
+            if (score < best_score) {
+              best = &seg;
+              best_score = score;
+            }
+          }
+
+          if (best || !prefer_prev) {
+            return best;
+          }
+
+          for (const auto & seg : segments) {
+            const double expected_err = std::abs(static_cast<double>(seg.y - fallback_y));
+            const double score = expected_err - 0.01 * seg.width;
+            if (score < best_score) {
+              best = &seg;
+              best_score = score;
+            }
+          }
+          return best;
+        };
+
+      const RowSegment * left = select_segment(
+        left_segments, has_prev_left, prev_left_y, static_cast<float>(lane_half_width_));
+      const RowSegment * right = select_segment(
+        right_segments, has_prev_right, prev_right_y, static_cast<float>(-lane_half_width_));
+
+      bool accepted = false;
+      float center_y = 0.0f;
+      if (left && right) {
+        const double lane_width = static_cast<double>(left->y) - static_cast<double>(right->y);
+        if (std::abs(lane_width - (2.0 * lane_half_width_)) <= centerline_lane_width_tolerance_) {
+          center_y = 0.5f * (left->y + right->y);
+          accepted = true;
+        }
+      }
+
+      if (!accepted && !centerline_require_both_) {
+        if (left) {
+          center_y = left->y - static_cast<float>(lane_half_width_);
+          accepted = true;
+        } else if (right) {
+          center_y = right->y + static_cast<float>(lane_half_width_);
+          accepted = true;
+        }
+      }
+
+      if (!accepted) {
+        continue;
+      }
+
+      if (centerline_track_ && has_prev_center &&
+          std::abs(static_cast<double>(center_y - prev_center_y)) > centerline_track_y_window_) {
+        continue;
+      }
+
+      centers_desc.emplace_back(base_x, center_y, 0.0f);
+      prev_center_y = center_y;
+      has_prev_center = true;
+
+      if (left) {
+        prev_left_y = left->y;
+        has_prev_left = true;
+      }
+      if (right) {
+        prev_right_y = right->y;
+        has_prev_right = true;
+      }
+    }
+
+    if (centers_desc.empty()) {
+      prev_centerline_.clear();
+      return {};
     }
 
     std::vector<cv::Point3f> centers;
-    centers.reserve(best.size());
-    for (const auto & kv : best) {
-      const auto & b = kv.second;
-      if (b.has_left && b.has_right) {
-        centers.emplace_back(
-          0.5f * (b.left.x + b.right.x),
-          0.5f * (b.left.y + b.right.y),
-          0.0f
-        );
-      } else if (!centerline_require_both_) {
-        if (b.has_left) {
-          centers.emplace_back(
-            b.left.x,
-            b.left.y - static_cast<float>(lane_half_width_),
-            0.0f
-          );
-        } else if (b.has_right) {
-          centers.emplace_back(
-            b.right.x,
-            b.right.y + static_cast<float>(lane_half_width_),
-            0.0f
-          );
-        }
-      }
-    }
-    std::sort(centers.begin(), centers.end(),
-              [](const cv::Point3f & a, const cv::Point3f & b) { return a.x < b.x; });
-
-    if (!centerline_track_) {
-      return centers;
+    centers.reserve(centers_desc.size());
+    for (auto it = centers_desc.rbegin(); it != centers_desc.rend(); ++it) {
+      centers.push_back(*it);
     }
 
-    // image 하단(가까운 x)부터 연속적으로 추적
-    std::vector<cv::Point3f> tracked;
-    tracked.reserve(centers.size());
-    const double win = centerline_track_y_window_;
-    const int n = static_cast<int>(centers.size());
-    if (n == 0) {
-      return tracked;
-    }
-
-    // 가장 가까운 포인트부터 시작 (x가 큰 쪽)
-    int idx = n - 1;
-    tracked.push_back(centers[static_cast<std::size_t>(idx)]);
-    double prev_y = centers[static_cast<std::size_t>(idx)].y;
-
-    for (idx = n - 2; idx >= 0; --idx) {
-      const auto & c = centers[static_cast<std::size_t>(idx)];
-      if (std::abs(static_cast<double>(c.y) - prev_y) <= win) {
-        tracked.push_back(c);
-        prev_y = c.y;
-      }
-    }
-
-    std::reverse(tracked.begin(), tracked.end());
-    return tracked;
+    auto smoothed = smooth_spatially(centers);
+    return smooth_temporally(smoothed);
   }
 
 private:
+  std::vector<cv::Point3f> smooth_spatially(const std::vector<cv::Point3f> & centers) const
+  {
+    if (centerline_spatial_window_ <= 0 || centers.size() < 3) {
+      return centers;
+    }
+
+    std::vector<cv::Point3f> smoothed = centers;
+    const int n = static_cast<int>(centers.size());
+    for (int i = 0; i < n; ++i) {
+      const int begin = std::max(0, i - centerline_spatial_window_);
+      const int end = std::min(n - 1, i + centerline_spatial_window_);
+      float sum_y = 0.0f;
+      int count = 0;
+      for (int j = begin; j <= end; ++j) {
+        sum_y += centers[static_cast<std::size_t>(j)].y;
+        ++count;
+      }
+      smoothed[static_cast<std::size_t>(i)].y = sum_y / static_cast<float>(count);
+    }
+    return smoothed;
+  }
+
+  std::vector<cv::Point3f> smooth_temporally(const std::vector<cv::Point3f> & centers)
+  {
+    if (centers.empty()) {
+      prev_centerline_.clear();
+      return centers;
+    }
+
+    if (prev_centerline_.empty() || centerline_temporal_alpha_ >= 1.0) {
+      prev_centerline_ = centers;
+      return centers;
+    }
+
+    std::vector<cv::Point3f> smoothed = centers;
+    std::size_t prev_idx = 0;
+    double max_dx = 0.05;
+    if (centers.size() >= 2) {
+      const double row_dx = std::abs(static_cast<double>(centers[1].x - centers[0].x));
+      if (row_dx > 1e-6) {
+        max_dx = std::max(max_dx, row_dx * 2.5);
+      }
+    }
+
+    for (std::size_t i = 0; i < smoothed.size(); ++i) {
+      const auto & cur = centers[i];
+      while (prev_idx + 1 < prev_centerline_.size()) {
+        const double dx_cur = std::abs(static_cast<double>(prev_centerline_[prev_idx].x - cur.x));
+        const double dx_next = std::abs(static_cast<double>(prev_centerline_[prev_idx + 1].x - cur.x));
+        if (dx_next <= dx_cur) {
+          ++prev_idx;
+        } else {
+          break;
+        }
+      }
+
+      const auto & prev = prev_centerline_[prev_idx];
+      if (std::abs(static_cast<double>(prev.x - cur.x)) > max_dx) {
+        continue;
+      }
+
+      const float alpha = static_cast<float>(centerline_temporal_alpha_);
+      smoothed[i].x = (1.0f - alpha) * prev.x + alpha * cur.x;
+      smoothed[i].y = (1.0f - alpha) * prev.y + alpha * cur.y;
+    }
+
+    prev_centerline_ = smoothed;
+    return smoothed;
+  }
+
   int base_stride_ = 4;
   int target_points_ = 200;
   int adaptive_stride_ = 4;
@@ -800,12 +958,15 @@ private:
   double lane_half_width_ = 0.175;
   double lane_edge_min_ = 0.13;
   double lane_edge_max_ = 0.20;
-  double x_bin_size_ = 0.05;
   bool centerline_require_both_ = false;
   bool centerline_track_ = true;
   double centerline_track_y_window_ = 0.08; // x가 가까운 쪽부터 연속적으로 추적할 때 허용되는 y 차이 최대값 (m)
   bool centerline_use_lower_half_ = true;
   double centerline_min_x_ = 0.0;
+  int centerline_spatial_window_ = 1;
+  double centerline_lane_width_tolerance_ = 0.10;
+  double centerline_temporal_alpha_ = 0.35;
+  std::vector<cv::Point3f> prev_centerline_;
 };
 
 // 노드 클래스 정의 
@@ -844,7 +1005,7 @@ public:
     pub_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/bev_image", 10);
     pub_centerline_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
       "/center_line_points",
-      rclcpp::QoS(rclcpp::KeepLast(1)).best_effort());
+      rclcpp::SensorDataQoS());
 
     point_fields_.resize(3);
     point_fields_[0].name = "x";
@@ -1188,7 +1349,7 @@ private:
   sync_params_from_trackbars();
   const cv::Mat mask = mask_extractor_.extract(bev_img);
   const auto points = sampler_.sample(mask, geometry_);
-  const auto centerline = sampler_.centerline_points(points);
+  const auto centerline = sampler_.centerline_points(mask, geometry_);
 
   if (params_.trackbar_debug && !mask.empty()) {
     cv::Mat masked_bev;

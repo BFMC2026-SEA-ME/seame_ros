@@ -103,9 +103,12 @@ private:
   double lane_timeout_s_     = 0.2;
   double lane_min_x_         = 0.3;
   double lane_max_x_         = 1.2;  // <=0 disables max-x filter
+  double lane_target_x_      = 0.5;  // representative centerline sampling distance in base_link
+  double lane_target_window_ = 0.10; // [m] use nearby centerline points around lane_target_x_
   double lane_max_abs_y_     = 0.4;
+  int lane_min_points_       = 3;    // minimum centerline samples required for stable lane correction
   double lane_decay_         = 0.9;  // decay factor when lane data is invalid
-  double lane_y_bias_        = 0.0;  // +y pulls vehicle to the left in base_link
+  double lane_y_bias_        = 0.0;  // static base_link lateral bias compensation
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -134,10 +137,11 @@ private:
 
   // lane centerline state
   std::mutex lane_mtx_;
-  bool has_center_far_{false};
-  double center_far_x_{0.0};
-  double center_far_y_{0.0};
-  rclcpp::Time center_far_stamp_;
+  bool has_lane_center_{false};
+  double lane_center_x_{0.0};
+  double lane_center_y_{0.0};
+  int lane_center_points_{0};
+  rclcpp::Time lane_center_stamp_;
 
   // --- stored latest data ---
   std::optional<nav_msgs::msg::Path> latest_path_;

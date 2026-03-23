@@ -32,13 +32,16 @@
     morph_kernel_size: 1 # 3이 디폴트인데, 차선 상태가 1로도 괜찮으면 이거 유지 
     centerline_filter: true
     # trackbar_debug 는 config가 아니라 ROS parameter로만 관리한다.
-    lane_center_margin: 0.05
+
+    # lane edge 기준점(차선검출)
     lane_edge_min: 0.13
     lane_edge_max: 0.20
-    x_bin_size: 0.05
     centerline_require_both: false
     centerline_track: true
     centerline_track_y_window: 0.12
     centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
+    centerline_spatial_window: 1 # row별 centerline y를 이웃 row와 평균내는 반경(0이면 비활성)
+    centerline_lane_width_tolerance: 0.10 # 좌우 차선 폭이 기대 lane_width와 이 값 이상 다르면 해당 row 무시
+    centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
 
     

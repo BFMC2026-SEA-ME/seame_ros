@@ -37,7 +37,10 @@ GlobalControlNode::GlobalControlNode()
   lane_timeout_s_ = declare_parameter("lane_timeout_s", lane_timeout_s_);
   lane_min_x_ = declare_parameter("lane_min_x", lane_min_x_);
   lane_max_x_ = declare_parameter("lane_max_x", lane_max_x_);
+  lane_target_x_ = declare_parameter("lane_target_x", lane_target_x_);
+  lane_target_window_ = declare_parameter("lane_target_window", lane_target_window_);
   lane_max_abs_y_ = declare_parameter("lane_max_abs_y", lane_max_abs_y_);
+  lane_min_points_ = declare_parameter("lane_min_points", lane_min_points_);
   lane_decay_ = declare_parameter("lane_decay", lane_decay_);
   lane_y_bias_ = declare_parameter("lane_y_bias", lane_y_bias_);
   strict_path_order_ = declare_parameter("strict_path_order", strict_path_order_);
@@ -49,7 +52,7 @@ GlobalControlNode::GlobalControlNode()
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
   auto cmd_qos  = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
-  auto lane_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+  auto lane_qos = rclcpp::SensorDataQoS();
 
   path_sub_ = create_subscription<nav_msgs::msg::Path>(
     path_topic_, path_qos,
@@ -131,10 +134,29 @@ void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr
 void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
   if (!msg) return;
+  if (!msg->header.frame_id.empty() && msg->header.frame_id != "base_link") {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Ignoring centerline frame '%s'; expected 'base_link'",
+      msg->header.frame_id.c_str());
+    return;
+  }
 
-  bool found = false;
-  double best_x = 0.0;
-  double best_y = 0.0;
+  const double target_x = (lane_target_x_ > 0.0)
+    ? lane_target_x_
+    : 0.5 * (lane_min_x_ + lane_max_x_);
+  const double target_window = std::max(0.03, lane_target_window_);
+  const double sigma = std::max(0.02, 0.5 * target_window);
+
+  int primary_count = 0;
+  double primary_wsum = 0.0;
+  double primary_xsum = 0.0;
+  double primary_ysum = 0.0;
+
+  int fallback_count = 0;
+  double fallback_wsum = 0.0;
+  double fallback_xsum = 0.0;
+  double fallback_ysum = 0.0;
 
   sensor_msgs::PointCloud2ConstIterator<float> iter_x(*msg, "x");
   sensor_msgs::PointCloud2ConstIterator<float> iter_y(*msg, "y");
@@ -154,19 +176,42 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     if (std::abs(y) > lane_max_abs_y_) {
       continue;
     }
-    if (!found || x > best_x) {
-      best_x = static_cast<double>(x);
-      best_y = static_cast<double>(y);
-      found = true;
+
+    const double dx = std::abs(static_cast<double>(x) - target_x);
+    const double weight = std::exp(-0.5 * (dx * dx) / (sigma * sigma));
+    fallback_xsum += weight * static_cast<double>(x);
+    fallback_ysum += weight * static_cast<double>(y);
+    fallback_wsum += weight;
+    ++fallback_count;
+
+    if (dx <= target_window) {
+      primary_xsum += weight * static_cast<double>(x);
+      primary_ysum += weight * static_cast<double>(y);
+      primary_wsum += weight;
+      ++primary_count;
     }
   }
 
+  const bool use_primary = (primary_count >= std::max(1, lane_min_points_)) && (primary_wsum > 1e-6);
+  const bool use_fallback = (fallback_count >= std::max(1, lane_min_points_)) && (fallback_wsum > 1e-6);
+  const bool found = use_primary || use_fallback;
+  const double best_x = use_primary
+    ? (primary_xsum / primary_wsum)
+    : (use_fallback ? (fallback_xsum / fallback_wsum) : 0.0);
+  const double best_y = use_primary
+    ? (primary_ysum / primary_wsum)
+    : (use_fallback ? (fallback_ysum / fallback_wsum) : 0.0);
+  const int used_points = use_primary ? primary_count : (use_fallback ? fallback_count : 0);
+
   std::lock_guard<std::mutex> lock(lane_mtx_);
-  has_center_far_ = found;
+  has_lane_center_ = found;
   if (found) {
-    center_far_x_ = best_x;
-    center_far_y_ = best_y;
-    center_far_stamp_ = msg->header.stamp;
+    lane_center_x_ = best_x;
+    lane_center_y_ = best_y;
+    lane_center_points_ = used_points;
+    lane_center_stamp_ = msg->header.stamp;
+  } else {
+    lane_center_points_ = 0;
   }
 }
 
@@ -569,13 +614,15 @@ void GlobalControlNode::on_timer()
     bool has = false;
     double lx = 0.0;
     double ly = 0.0;
+    int lane_points = 0;
     rclcpp::Time lstamp;
     {
       std::lock_guard<std::mutex> lock(lane_mtx_);
-      has = has_center_far_;
-      lx = center_far_x_;
-      ly = center_far_y_;
-      lstamp = center_far_stamp_;
+      has = has_lane_center_;
+      lx = lane_center_x_;
+      ly = lane_center_y_;
+      lane_points = lane_center_points_;
+      lstamp = lane_center_stamp_;
     }
 
     bool lane_ok = has;
@@ -597,10 +644,14 @@ void GlobalControlNode::on_timer()
       if (lane_ok && std::abs(ly) > lane_max_abs_y_) {
         lane_ok = false;
       }
+      if (lane_ok && lane_points < std::max(1, lane_min_points_)) {
+        lane_ok = false;
+      }
     }
 
     if (lane_ok) {
-      const double ly_bias = ly + lane_y_bias_;
+      const double lane_error_y = ly;
+      const double ly_bias = lane_error_y + lane_y_bias_;
       double lane_raw = (-lane_kp_ * ly_bias) * steer_sign_;
       lane_raw = std::clamp(lane_raw, -lane_max_add_, lane_max_add_);
       const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
@@ -721,8 +772,14 @@ void GlobalControlNode::LoadParam()
       lane_min_x_         = node["lane_min_x"].as<double>();
     if (node["lane_max_x"])
       lane_max_x_         = node["lane_max_x"].as<double>();
+    if (node["lane_target_x"])
+      lane_target_x_      = node["lane_target_x"].as<double>();
+    if (node["lane_target_window"])
+      lane_target_window_ = node["lane_target_window"].as<double>();
     if (node["lane_max_abs_y"])
       lane_max_abs_y_     = node["lane_max_abs_y"].as<double>();
+    if (node["lane_min_points"])
+      lane_min_points_    = node["lane_min_points"].as<int>();
     if (node["lane_decay"])
       lane_decay_         = node["lane_decay"].as<double>();
     if (node["lane_y_bias"])
