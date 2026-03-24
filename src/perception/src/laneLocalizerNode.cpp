@@ -88,7 +88,7 @@ YAML::Node find_lane_pf_config_node(const YAML::Node &node)
     return node;
   }
 
-  constexpr std::array<const char *, 5> preferred_keys{{
+  constexpr std::array<const char *, 6> preferred_keys{{
     "ros__parameters",
     "LanePFLocalizer",
     "pf_localizer",
