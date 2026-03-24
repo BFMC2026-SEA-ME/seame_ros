@@ -158,7 +158,7 @@ center_line_topic: "/center_line_points"
 
 # lane 보정 사용 여부
 # true면 steer_cmd = global_pp + lane_correction
-lane_enable: true
+lane_enable: false
 
 # lane 보정 P 이득 (delta_lane = +lane_kp * y_center_base)
 # 값 ↑ : 차선 복귀 강함 / 과하면 좌우 흔들림 증가
