@@ -17,6 +17,7 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
+#include <std_msgs/msg/header.hpp>
 
 #include <cv_bridge/cv_bridge.h>
 #include <opencv2/opencv.hpp>
@@ -42,6 +43,7 @@ constexpr double kPi = 3.14159265358979323846;
 // Publications:
 //  - /lane_points_base (sensor_msgs::msg::PointCloud2)  : lane points in base_link
 //  - /debug/bev_image  (sensor_msgs::msg::Image)        : BEV mask overlay debug
+//  - /debug/pf_bev_image (sensor_msgs::msg::Image)      : PF/localizer ROI overlay debug
 //
 // Main 기능:
 //  - 카메라 intrinsic으로 IPM(원근 변환) homography 계산
@@ -109,6 +111,8 @@ struct IpmLaneParams
   int centerline_spatial_window = 1;
   double centerline_lane_width_tolerance = 0.10;
   double centerline_temporal_alpha = 0.35;
+  double centerline_x_filter_min = 0.15;
+  double centerline_x_filter_max = 1.0;
   double centerline_model_ref_x = 0.5;
   int centerline_model_min_points = 6;
   double centerline_max_slope_delta_deg = 12.0;
@@ -124,7 +128,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 23> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 25> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -144,6 +148,8 @@ constexpr std::array<ParamDesc<double>, 23> kConfigDoubleParams{{
   {"centerline_track_y_window", &IpmLaneParams::centerline_track_y_window},
   {"centerline_lane_width_tolerance", &IpmLaneParams::centerline_lane_width_tolerance},
   {"centerline_temporal_alpha", &IpmLaneParams::centerline_temporal_alpha},
+  {"centerline_x_filter_min", &IpmLaneParams::centerline_x_filter_min},
+  {"centerline_x_filter_max", &IpmLaneParams::centerline_x_filter_max},
   {"centerline_model_ref_x", &IpmLaneParams::centerline_model_ref_x},
   {"centerline_max_slope_delta_deg", &IpmLaneParams::centerline_max_slope_delta_deg},
   {"centerline_max_ref_y_delta", &IpmLaneParams::centerline_max_ref_y_delta},
@@ -226,6 +232,10 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.centerline_temporal_alpha < 0.0 || cfg.centerline_temporal_alpha > 1.0) {
     reason = "centerline_temporal_alpha must be in [0,1]";
+    return false;
+  }
+  if (cfg.centerline_x_filter_max <= cfg.centerline_x_filter_min) {
+    reason = "centerline_x_filter_max must be > centerline_x_filter_min";
     return false;
   }
   if (cfg.centerline_model_min_points < 2) {
@@ -621,6 +631,8 @@ public:
     centerline_track_y_window_ = cfg.centerline_track_y_window;
     centerline_use_lower_half_ = cfg.centerline_use_lower_half;
     centerline_min_x_ = 0.5 * (cfg.x_min + cfg.x_max);
+    centerline_x_filter_min_ = cfg.centerline_x_filter_min;
+    centerline_x_filter_max_ = cfg.centerline_x_filter_max;
     centerline_spatial_window_ = std::max(0, cfg.centerline_spatial_window);
     centerline_lane_width_tolerance_ = cfg.centerline_lane_width_tolerance;
     centerline_temporal_alpha_ = std::clamp(cfg.centerline_temporal_alpha, 0.0, 1.0);
@@ -775,7 +787,7 @@ public:
 
     for (int row = mask.rows - 1; row >= 0; --row) {
       const float base_x = lut_x[static_cast<std::size_t>(row)] + static_cast<float>(cam_x_);
-      if (base_x < x_filter_min_ || base_x > x_filter_max_) {
+      if (base_x < centerline_x_filter_min_ || base_x > centerline_x_filter_max_) {
         continue;
       }
       if (centerline_use_lower_half_ && base_x > centerline_min_x_) {
@@ -1096,6 +1108,8 @@ private:
   double centerline_track_y_window_ = 0.08; // x가 가까운 쪽부터 연속적으로 추적할 때 허용되는 y 차이 최대값 (m)
   bool centerline_use_lower_half_ = true;
   double centerline_min_x_ = 0.0;
+  double centerline_x_filter_min_ = 0.15;
+  double centerline_x_filter_max_ = 1.0;
   int centerline_spatial_window_ = 1;
   double centerline_lane_width_tolerance_ = 0.10;
   double centerline_temporal_alpha_ = 0.35;
@@ -1142,6 +1156,7 @@ public:
     // lane points base는 카메라 프레임 기준으로 x,y,z 좌표를 가지는 포인트 클라우드
     pub_lane_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/lane_points_base", 10);
     pub_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/bev_image", 10);
+    pub_pf_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/pf_bev_image", 10);
     pub_centerline_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
       "/center_line_points",
       rclcpp::SensorDataQoS());
@@ -1236,6 +1251,7 @@ private:
   {
     config_file_ = this->declare_parameter<std::string>("config_file", default_config_file_path());
     params_.trackbar_debug = this->declare_parameter("trackbar_debug", params_.trackbar_debug);
+    pf_debug_ = this->declare_parameter("PF_debug", pf_debug_);
   }
 
   // yaml 파일 읽어오기
@@ -1399,12 +1415,15 @@ private:
   {
     auto next_debug_cfg = params_;
     std::string next_config_file = config_file_;
+    bool next_pf_debug = pf_debug_;
 
     for (const auto & p : parameters) {
       if (p.get_name() == "config_file") {
         next_config_file = p.as_string();
       } else if (p.get_name() == "trackbar_debug") {
         next_debug_cfg.trackbar_debug = p.as_bool();
+      } else if (p.get_name() == "PF_debug") {
+        next_pf_debug = p.as_bool();
       }
     }
 
@@ -1421,6 +1440,7 @@ private:
 
     config_file_ = next_config_file;
     params_ = next_cfg;
+    pf_debug_ = next_pf_debug;
     geometry_.set_params(params_);
     mask_extractor_.set_params(params_);
     sampler_.set_params(params_);
@@ -1515,6 +1535,10 @@ private:
     pub_centerline_->publish(center_msg);
   }
 
+  if (pf_debug_ && !mask.empty() && pub_pf_debug_bev_->get_subscription_count() > 0) {
+    publish_pf_debug_image(msg->header, bev_img, mask, points, centerline);
+  }
+
   if (points.empty()) {
     return;
   }
@@ -1554,12 +1578,79 @@ private:
     return msg;
   }
 
+  void draw_x_roi_band(
+    cv::Mat & image,
+    double x_min,
+    double x_max,
+    const cv::Scalar & color) const
+  {
+    if (image.empty() || !geometry_.ready()) {
+      return;
+    }
+
+    int row_min = 0;
+    int row_max = 0;
+    int col_dummy = 0;
+    if (!geometry_.base_to_bev(std::clamp(x_min, params_.x_min, params_.x_max), 0.0, row_max, col_dummy)) {
+      return;
+    }
+    if (!geometry_.base_to_bev(std::clamp(x_max, params_.x_min, params_.x_max), 0.0, row_min, col_dummy)) {
+      return;
+    }
+
+    const int top = std::clamp(std::min(row_min, row_max), 0, image.rows - 1);
+    const int bottom = std::clamp(std::max(row_min, row_max), 0, image.rows - 1);
+    cv::rectangle(image, cv::Point(0, top), cv::Point(image.cols - 1, bottom), color, 1, cv::LINE_AA);
+  }
+
+  void publish_pf_debug_image(
+    const std_msgs::msg::Header & header,
+    const cv::Mat & bev_img,
+    const cv::Mat & mask,
+    const std::vector<cv::Point3f> & points,
+    const std::vector<cv::Point3f> & centerline)
+  {
+    cv::Mat debug_img;
+    cv::bitwise_and(bev_img, bev_img, debug_img, mask);
+
+    draw_x_roi_band(
+      debug_img,
+      params_.x_filter_min,
+      params_.x_filter_max,
+      cv::Scalar(0, 220, 0));
+    draw_x_roi_band(
+      debug_img,
+      params_.centerline_x_filter_min,
+      params_.centerline_x_filter_max,
+      cv::Scalar(255, 180, 0));
+
+    for (const auto & p : points) {
+      int row = 0;
+      int col = 0;
+      if (geometry_.base_to_bev(p.x, p.y, row, col)) {
+        cv::circle(debug_img, cv::Point(col, row), 1, cv::Scalar(0, 255, 0), -1, cv::LINE_AA);
+      }
+    }
+
+    for (const auto & p : centerline) {
+      int row = 0;
+      int col = 0;
+      if (geometry_.base_to_bev(p.x, p.y, row, col)) {
+        cv::circle(debug_img, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
+      }
+    }
+
+    auto debug_msg = cv_bridge::CvImage(header, "bgr8", debug_img).toImageMsg();
+    pub_pf_debug_bev_->publish(*debug_msg);
+  }
+
 private:
   IpmLaneParams params_;
   std::string config_file_;
   IpmGeometry geometry_;
   LaneMaskExtractor mask_extractor_;
   LanePointSampler sampler_;
+  bool pf_debug_ = false;
 
   bool camera_info_received_ = false;
 
@@ -1568,6 +1659,7 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_lane_base_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_centerline_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_debug_bev_;
+  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_pf_debug_bev_;
 
   std::vector<sensor_msgs::msg::PointField> point_fields_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;
