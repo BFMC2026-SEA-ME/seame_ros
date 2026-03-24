@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 #include <sensor_msgs/point_cloud2_iterator.hpp>
 
@@ -43,6 +44,8 @@ GlobalControlNode::GlobalControlNode()
   lane_min_points_ = declare_parameter("lane_min_points", lane_min_points_);
   lane_decay_ = declare_parameter("lane_decay", lane_decay_);
   lane_y_bias_ = declare_parameter("lane_y_bias", lane_y_bias_);
+  lane_heading_kp_ = declare_parameter("lane_heading_kp", lane_heading_kp_);
+  lane_lateral_deadband_ = declare_parameter("lane_lateral_deadband", lane_lateral_deadband_);
   strict_path_order_ = declare_parameter("strict_path_order", strict_path_order_);
   max_index_advance_per_cycle_ = declare_parameter(
     "max_index_advance_per_cycle", max_index_advance_per_cycle_);
@@ -148,6 +151,16 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
   const double target_window = std::max(0.03, lane_target_window_);
   const double sigma = std::max(0.02, 0.5 * target_window);
 
+  struct WeightedLaneSample
+  {
+    double x;
+    double y;
+    double weight;
+    bool primary;
+  };
+  std::vector<WeightedLaneSample> samples;
+  samples.reserve(static_cast<std::size_t>(msg->width) * msg->height);
+
   int primary_count = 0;
   double primary_wsum = 0.0;
   double primary_xsum = 0.0;
@@ -184,12 +197,19 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     fallback_wsum += weight;
     ++fallback_count;
 
-    if (dx <= target_window) {
+    const bool primary = (dx <= target_window);
+    if (primary) {
       primary_xsum += weight * static_cast<double>(x);
       primary_ysum += weight * static_cast<double>(y);
       primary_wsum += weight;
       ++primary_count;
     }
+
+    samples.push_back(WeightedLaneSample{
+      static_cast<double>(x),
+      static_cast<double>(y),
+      weight,
+      primary});
   }
 
   const bool use_primary = (primary_count >= std::max(1, lane_min_points_)) && (primary_wsum > 1e-6);
@@ -203,14 +223,43 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     : (use_fallback ? (fallback_ysum / fallback_wsum) : 0.0);
   const int used_points = use_primary ? primary_count : (use_fallback ? fallback_count : 0);
 
+  double best_heading = 0.0;
+  if (found) {
+    double fit_wsum = 0.0;
+    double fit_xsum = 0.0;
+    double fit_ysum = 0.0;
+    double fit_xxsum = 0.0;
+    double fit_xysum = 0.0;
+
+    for (const auto & sample : samples) {
+      if (use_primary && !sample.primary) {
+        continue;
+      }
+      const double w = sample.weight;
+      fit_wsum += w;
+      fit_xsum += w * sample.x;
+      fit_ysum += w * sample.y;
+      fit_xxsum += w * sample.x * sample.x;
+      fit_xysum += w * sample.x * sample.y;
+    }
+
+    const double denom = fit_wsum * fit_xxsum - fit_xsum * fit_xsum;
+    if (fit_wsum > 1e-6 && std::abs(denom) > 1e-6) {
+      const double slope = (fit_wsum * fit_xysum - fit_xsum * fit_ysum) / denom;
+      best_heading = std::atan(slope);
+    }
+  }
+
   std::lock_guard<std::mutex> lock(lane_mtx_);
   has_lane_center_ = found;
   if (found) {
     lane_center_x_ = best_x;
     lane_center_y_ = best_y;
+    lane_center_heading_ = best_heading;
     lane_center_points_ = used_points;
     lane_center_stamp_ = msg->header.stamp;
   } else {
+    lane_center_heading_ = 0.0;
     lane_center_points_ = 0;
   }
 }
@@ -608,12 +657,18 @@ void GlobalControlNode::on_timer()
   // 조향각 계산 (Ackermann 모델, pure pursuit)
   double raw_steer = std::atan(car_L * curvature);
   double steer_cmd = raw_steer * g_steergain * steer_sign_;
+  bool lane_debug_ok = false;
+  double lane_debug_x = 0.0;
+  double lane_debug_y = 0.0;
+  double lane_debug_heading = 0.0;
+  int lane_debug_points = 0;
 
   // lane centerline correction (optional)
   if (lane_enable_) {
     bool has = false;
     double lx = 0.0;
     double ly = 0.0;
+    double lheading = 0.0;
     int lane_points = 0;
     rclcpp::Time lstamp;
     {
@@ -621,6 +676,7 @@ void GlobalControlNode::on_timer()
       has = has_lane_center_;
       lx = lane_center_x_;
       ly = lane_center_y_;
+      lheading = lane_center_heading_;
       lane_points = lane_center_points_;
       lstamp = lane_center_stamp_;
     }
@@ -650,9 +706,15 @@ void GlobalControlNode::on_timer()
     }
 
     if (lane_ok) {
-      const double lane_error_y = ly;
-      const double ly_bias = lane_error_y + lane_y_bias_;
-      double lane_raw = (-lane_kp_ * ly_bias) * steer_sign_;
+      double ly_bias = ly + lane_y_bias_;
+      const double deadband = std::max(0.0, lane_lateral_deadband_);
+      if (std::abs(ly_bias) <= deadband) {
+        ly_bias = 0.0;
+      } else {
+        ly_bias -= std::copysign(deadband, ly_bias);
+      }
+
+      double lane_raw = (lane_kp_ * ly_bias + lane_heading_kp_ * lheading) * steer_sign_;
       lane_raw = std::clamp(lane_raw, -lane_max_add_, lane_max_add_);
       const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
       lane_steer_lp_ = (1.0 - alpha) * lane_steer_lp_ + alpha * lane_raw;
@@ -661,12 +723,33 @@ void GlobalControlNode::on_timer()
       lane_steer_lp_ *= decay;
     }
 
+    lane_debug_ok = lane_ok;
+    lane_debug_x = lx;
+    lane_debug_y = ly;
+    lane_debug_heading = lheading;
+    lane_debug_points = lane_points;
     steer_cmd += lane_steer_lp_;
   } else {
     lane_steer_lp_ = 0.0;
   }
 
   steer_cmd = std::clamp(steer_cmd, -max_angular_z_, max_angular_z_);
+
+  if (steer_debug_) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 200,
+      "steer_dbg pp=%.3f lane=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d)",
+      raw_steer * g_steergain * steer_sign_,
+      lane_steer_lp_,
+      steer_cmd,
+      target_base.x,
+      target_base.y,
+      lane_debug_ok ? 1 : 0,
+      lane_debug_x,
+      lane_debug_y,
+      lane_debug_heading,
+      lane_debug_points);
+  }
 
   // rate limit
   const double max_rate = 1.2; // rad/s (튜닝 포인트)
@@ -784,6 +867,10 @@ void GlobalControlNode::LoadParam()
       lane_decay_         = node["lane_decay"].as<double>();
     if (node["lane_y_bias"])
       lane_y_bias_        = node["lane_y_bias"].as<double>();
+    if (node["lane_heading_kp"])
+      lane_heading_kp_    = node["lane_heading_kp"].as<double>();
+    if (node["lane_lateral_deadband"])
+      lane_lateral_deadband_ = node["lane_lateral_deadband"].as<double>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])

@@ -109,6 +109,8 @@ private:
   int lane_min_points_       = 3;    // minimum centerline samples required for stable lane correction
   double lane_decay_         = 0.9;  // decay factor when lane data is invalid
   double lane_y_bias_        = 0.0;  // static base_link lateral bias compensation
+  double lane_heading_kp_    = 0.6;  // heading correction gain from centerline slope [rad/rad]
+  double lane_lateral_deadband_ = 0.01; // suppress tiny centerline offsets [m]
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -140,6 +142,7 @@ private:
   bool has_lane_center_{false};
   double lane_center_x_{0.0};
   double lane_center_y_{0.0};
+  double lane_center_heading_{0.0};
   int lane_center_points_{0};
   rclcpp::Time lane_center_stamp_;
 
