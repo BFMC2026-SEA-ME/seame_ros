@@ -34,7 +34,7 @@
     # trackbar_debug 는 config가 아니라 ROS parameter로만 관리한다.
 
     # lane edge 기준점(차선검출)
-    lane_edge_min: 0.13
+    lane_edge_min: 0.10
     lane_edge_max: 0.23
     centerline_require_both: false
     centerline_bootstrap_require_both: true # 첫 centerline seed는 좌/우 차선이 둘 다 확인될 때만 시작
