@@ -25,6 +25,13 @@
 
 using std::placeholders::_1;
 
+namespace
+{
+
+constexpr double kPi = 3.14159265358979323846;
+
+}  // namespace
+
 // -----------------------------------------------------------------------------
 // Ipm_lane_detector.cpp (C++ IPM lane detection)
 //
@@ -102,6 +109,12 @@ struct IpmLaneParams
   int centerline_spatial_window = 1;
   double centerline_lane_width_tolerance = 0.10;
   double centerline_temporal_alpha = 0.35;
+  double centerline_model_ref_x = 0.5;
+  int centerline_model_min_points = 6;
+  double centerline_max_slope_delta_deg = 12.0;
+  double centerline_max_ref_y_delta = 0.08;
+  double centerline_fit_rms_max = 0.03;
+  bool centerline_reuse_previous_on_reject = true;
 };
 
 template<typename T>
@@ -111,7 +124,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 19> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 23> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -131,9 +144,13 @@ constexpr std::array<ParamDesc<double>, 19> kConfigDoubleParams{{
   {"centerline_track_y_window", &IpmLaneParams::centerline_track_y_window},
   {"centerline_lane_width_tolerance", &IpmLaneParams::centerline_lane_width_tolerance},
   {"centerline_temporal_alpha", &IpmLaneParams::centerline_temporal_alpha},
+  {"centerline_model_ref_x", &IpmLaneParams::centerline_model_ref_x},
+  {"centerline_max_slope_delta_deg", &IpmLaneParams::centerline_max_slope_delta_deg},
+  {"centerline_max_ref_y_delta", &IpmLaneParams::centerline_max_ref_y_delta},
+  {"centerline_fit_rms_max", &IpmLaneParams::centerline_fit_rms_max},
 }};
 
-constexpr std::array<ParamDesc<int>, 7> kConfigIntParams{{
+constexpr std::array<ParamDesc<int>, 8> kConfigIntParams{{
   {"bev_width", &IpmLaneParams::bev_width},
   {"bev_height", &IpmLaneParams::bev_height},
   {"bgr_white_min", &IpmLaneParams::bgr_white_min},
@@ -141,13 +158,15 @@ constexpr std::array<ParamDesc<int>, 7> kConfigIntParams{{
   {"target_points", &IpmLaneParams::target_points},
   {"morph_kernel_size", &IpmLaneParams::morph_kernel_size},
   {"centerline_spatial_window", &IpmLaneParams::centerline_spatial_window},
+  {"centerline_model_min_points", &IpmLaneParams::centerline_model_min_points},
 }};
 
-constexpr std::array<ParamDesc<bool>, 4> kConfigBoolParams{{
+constexpr std::array<ParamDesc<bool>, 5> kConfigBoolParams{{
   {"centerline_filter", &IpmLaneParams::centerline_filter},
   {"centerline_require_both", &IpmLaneParams::centerline_require_both},
   {"centerline_track", &IpmLaneParams::centerline_track},
   {"centerline_use_lower_half", &IpmLaneParams::centerline_use_lower_half},
+  {"centerline_reuse_previous_on_reject", &IpmLaneParams::centerline_reuse_previous_on_reject},
 }};
 
 // 파라미터 조합이 계산 가능한 범위인지 검사 & load 할때 검사해서 이상하면 반영 x 
@@ -207,6 +226,22 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.centerline_temporal_alpha < 0.0 || cfg.centerline_temporal_alpha > 1.0) {
     reason = "centerline_temporal_alpha must be in [0,1]";
+    return false;
+  }
+  if (cfg.centerline_model_min_points < 2) {
+    reason = "centerline_model_min_points must be >= 2";
+    return false;
+  }
+  if (cfg.centerline_max_slope_delta_deg < 0.0) {
+    reason = "centerline_max_slope_delta_deg must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_max_ref_y_delta < 0.0) {
+    reason = "centerline_max_ref_y_delta must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_fit_rms_max < 0.0) {
+    reason = "centerline_fit_rms_max must be >= 0";
     return false;
   }
   if (cfg.bgr_white_min < 0 || cfg.bgr_white_min > 255) {
@@ -589,6 +624,13 @@ public:
     centerline_spatial_window_ = std::max(0, cfg.centerline_spatial_window);
     centerline_lane_width_tolerance_ = cfg.centerline_lane_width_tolerance;
     centerline_temporal_alpha_ = std::clamp(cfg.centerline_temporal_alpha, 0.0, 1.0);
+    centerline_model_ref_x_ = cfg.centerline_model_ref_x;
+    centerline_model_min_points_ = std::max(2, cfg.centerline_model_min_points);
+    centerline_max_slope_delta_rad_ =
+      std::max(0.0, cfg.centerline_max_slope_delta_deg) * kPi / 180.0;
+    centerline_max_ref_y_delta_ = cfg.centerline_max_ref_y_delta;
+    centerline_fit_rms_max_ = cfg.centerline_fit_rms_max;
+    centerline_reuse_previous_on_reject_ = cfg.centerline_reuse_previous_on_reject;
     prev_centerline_.clear();
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
@@ -873,10 +915,101 @@ public:
     }
 
     auto smoothed = smooth_spatially(centers);
-    return smooth_temporally(smoothed);
+    auto gated = gate_with_previous_model(smoothed);
+    return smooth_temporally(gated);
   }
 
 private:
+  struct CenterlineModel
+  {
+    bool valid = false;
+    double slope = 0.0;
+    double y_ref = 0.0;
+    double fit_rms = std::numeric_limits<double>::infinity();
+  };
+
+  CenterlineModel fit_centerline_model(const std::vector<cv::Point3f> & centers) const
+  {
+    CenterlineModel model;
+    if (static_cast<int>(centers.size()) < centerline_model_min_points_) {
+      return model;
+    }
+
+    double sx = 0.0;
+    double sy = 0.0;
+    double sxx = 0.0;
+    double sxy = 0.0;
+    for (const auto & pt : centers) {
+      const double x = static_cast<double>(pt.x);
+      const double y = static_cast<double>(pt.y);
+      sx += x;
+      sy += y;
+      sxx += x * x;
+      sxy += x * y;
+    }
+
+    const double n = static_cast<double>(centers.size());
+    const double denom = n * sxx - sx * sx;
+    if (std::abs(denom) < 1e-6) {
+      return model;
+    }
+
+    const double slope = (n * sxy - sx * sy) / denom;
+    const double intercept = (sy - slope * sx) / n;
+
+    double rss = 0.0;
+    for (const auto & pt : centers) {
+      const double y_fit = slope * static_cast<double>(pt.x) + intercept;
+      const double err = static_cast<double>(pt.y) - y_fit;
+      rss += err * err;
+    }
+
+    model.valid = true;
+    model.slope = slope;
+    model.y_ref = slope * centerline_model_ref_x_ + intercept;
+    model.fit_rms = std::sqrt(rss / n);
+    return model;
+  }
+
+  std::vector<cv::Point3f> gate_with_previous_model(const std::vector<cv::Point3f> & centers) const
+  {
+    if (centers.empty()) {
+      return centers;
+    }
+
+    const auto current_model = fit_centerline_model(centers);
+    if (!current_model.valid || current_model.fit_rms > centerline_fit_rms_max_) {
+      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+        return prev_centerline_;
+      }
+      return {};
+    }
+
+    if (prev_centerline_.empty()) {
+      return centers;
+    }
+
+    const auto prev_model = fit_centerline_model(prev_centerline_);
+    if (!prev_model.valid) {
+      return centers;
+    }
+
+    const double cur_angle = std::atan(current_model.slope);
+    const double prev_angle = std::atan(prev_model.slope);
+    const double slope_delta = std::abs(cur_angle - prev_angle);
+    const double ref_y_delta = std::abs(current_model.y_ref - prev_model.y_ref);
+
+    if (slope_delta > centerline_max_slope_delta_rad_ ||
+        ref_y_delta > centerline_max_ref_y_delta_) {
+      if (centerline_reuse_previous_on_reject_) {
+        return prev_centerline_;
+      }
+      return {};
+    }
+
+    return centers;
+  }
+
   std::vector<cv::Point3f> smooth_spatially(const std::vector<cv::Point3f> & centers) const
   {
     if (centerline_spatial_window_ <= 0 || centers.size() < 3) {
@@ -966,6 +1099,12 @@ private:
   int centerline_spatial_window_ = 1;
   double centerline_lane_width_tolerance_ = 0.10;
   double centerline_temporal_alpha_ = 0.35;
+  double centerline_model_ref_x_ = 0.5;
+  int centerline_model_min_points_ = 6;
+  double centerline_max_slope_delta_rad_ = 12.0 * kPi / 180.0;
+  double centerline_max_ref_y_delta_ = 0.08;
+  double centerline_fit_rms_max_ = 0.03;
+  bool centerline_reuse_previous_on_reject_ = true;
   std::vector<cv::Point3f> prev_centerline_;
 };
 
