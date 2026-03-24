@@ -1507,7 +1507,7 @@ private:
   // 입력 영상을 BEV로 변환하고 차선 포인트/중심선을 퍼블리시한다.
   void cb_image(const sensor_msgs::msg::Image::SharedPtr msg)
   {
-    if (!geometry_.ready() || !centerline_geometry_.ready())
+    if (!geometry_.ready())
     {
       return;
     }
@@ -1542,23 +1542,34 @@ private:
     sync_params_from_trackbars();
     const cv::Mat mask = mask_extractor_.extract(bev_img);
     const auto points = sampler_.sample(mask, geometry_);
-    const IpmGeometry & centerline_geom =
-      params_.centerline_use_separate_bev ? centerline_geometry_ : geometry_;
-
-    cv::Mat centerline_bev_img;
-    cv::Mat centerline_mask;
-    if (params_.centerline_use_separate_bev) {
-      centerline_geometry_.remap_to_bev(bgr_img, centerline_bev_img);
-      if (centerline_bev_img.empty()) {
-        return;
-      }
-      centerline_mask = centerline_mask_extractor_.extract(centerline_bev_img);
-    } else {
-      centerline_bev_img = bev_img;
-      centerline_mask = mask;
+    if (!points.empty()) {
+      auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");
+      pub_lane_base_->publish(pc_msg);
     }
 
-    const auto centerline = sampler_.centerline_points(centerline_mask, centerline_geom);
+    const bool centerline_ready =
+      !params_.centerline_use_separate_bev || centerline_geometry_.ready();
+    const IpmGeometry * centerline_geom = nullptr;
+    cv::Mat centerline_bev_img;
+    cv::Mat centerline_mask;
+    std::vector<cv::Point3f> centerline;
+
+    if (centerline_ready) {
+      centerline_geom = params_.centerline_use_separate_bev ? &centerline_geometry_ : &geometry_;
+      if (params_.centerline_use_separate_bev) {
+        centerline_geometry_.remap_to_bev(bgr_img, centerline_bev_img);
+        if (!centerline_bev_img.empty()) {
+          centerline_mask = centerline_mask_extractor_.extract(centerline_bev_img);
+        }
+      } else {
+        centerline_bev_img = bev_img;
+        centerline_mask = mask;
+      }
+
+      if (!centerline_mask.empty()) {
+        centerline = sampler_.centerline_points(centerline_mask, *centerline_geom);
+      }
+    }
 
     if (params_.trackbar_debug && !mask.empty()) {
       cv::Mat masked_bev;
@@ -1566,7 +1577,7 @@ private:
       for (const auto & p : centerline) {
         int row = 0;
         int col = 0;
-        if (geometry_.base_to_bev(p.x, p.y, row, col)) {
+        if (centerline_geom && centerline_geom->base_to_bev(p.x, p.y, row, col)) {
           cv::circle(masked_bev, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
         }
       }
@@ -1585,7 +1596,7 @@ private:
       pub_centerline_->publish(center_msg);
     }
 
-    if (pf_debug_ && !mask.empty() && !centerline_mask.empty() &&
+    if (pf_debug_ && centerline_geom && !mask.empty() && !centerline_mask.empty() &&
         pub_pf_debug_bev_->get_subscription_count() > 0) {
       publish_pf_debug_image(
         msg->header,
@@ -1595,16 +1606,9 @@ private:
         points,
         centerline_bev_img,
         centerline_mask,
-        centerline_geom,
+        *centerline_geom,
         centerline);
     }
-
-    if (points.empty()) {
-      return;
-    }
-
-    auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");
-    pub_lane_base_->publish(pc_msg);
   }
 
   // cv::Point3f 배열을 PointCloud2 메시지로 패킹한다.
