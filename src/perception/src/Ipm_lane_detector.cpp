@@ -108,13 +108,6 @@ struct IpmLaneParams
   bool centerline_track = true;
   double centerline_track_y_window = 0.12;
   bool centerline_use_lower_half = true;
-  bool centerline_use_separate_bev = true;
-  double centerline_bev_x_min = 0.24;
-  double centerline_bev_x_max = 0.75;
-  double centerline_bev_y_min = -0.22;
-  double centerline_bev_y_max = 0.22;
-  int centerline_bev_width = 240;
-  int centerline_bev_height = 180;
   int centerline_spatial_window = 1;
   double centerline_lane_width_tolerance = 0.10;
   double centerline_temporal_alpha = 0.35;
@@ -133,7 +126,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 27> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 23> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -151,10 +144,6 @@ constexpr std::array<ParamDesc<double>, 27> kConfigDoubleParams{{
   {"lane_edge_min", &IpmLaneParams::lane_edge_min},
   {"lane_edge_max", &IpmLaneParams::lane_edge_max},
   {"centerline_track_y_window", &IpmLaneParams::centerline_track_y_window},
-  {"centerline_bev_x_min", &IpmLaneParams::centerline_bev_x_min},
-  {"centerline_bev_x_max", &IpmLaneParams::centerline_bev_x_max},
-  {"centerline_bev_y_min", &IpmLaneParams::centerline_bev_y_min},
-  {"centerline_bev_y_max", &IpmLaneParams::centerline_bev_y_max},
   {"centerline_lane_width_tolerance", &IpmLaneParams::centerline_lane_width_tolerance},
   {"centerline_temporal_alpha", &IpmLaneParams::centerline_temporal_alpha},
   {"centerline_model_ref_x", &IpmLaneParams::centerline_model_ref_x},
@@ -163,11 +152,9 @@ constexpr std::array<ParamDesc<double>, 27> kConfigDoubleParams{{
   {"centerline_fit_rms_max", &IpmLaneParams::centerline_fit_rms_max},
 }};
 
-constexpr std::array<ParamDesc<int>, 10> kConfigIntParams{{
+constexpr std::array<ParamDesc<int>, 8> kConfigIntParams{{
   {"bev_width", &IpmLaneParams::bev_width},
   {"bev_height", &IpmLaneParams::bev_height},
-  {"centerline_bev_width", &IpmLaneParams::centerline_bev_width},
-  {"centerline_bev_height", &IpmLaneParams::centerline_bev_height},
   {"bgr_white_min", &IpmLaneParams::bgr_white_min},
   {"downsample_stride", &IpmLaneParams::downsample_stride},
   {"target_points", &IpmLaneParams::target_points},
@@ -176,12 +163,11 @@ constexpr std::array<ParamDesc<int>, 10> kConfigIntParams{{
   {"centerline_model_min_points", &IpmLaneParams::centerline_model_min_points},
 }};
 
-constexpr std::array<ParamDesc<bool>, 6> kConfigBoolParams{{
+constexpr std::array<ParamDesc<bool>, 5> kConfigBoolParams{{
   {"centerline_filter", &IpmLaneParams::centerline_filter},
   {"centerline_require_both", &IpmLaneParams::centerline_require_both},
   {"centerline_track", &IpmLaneParams::centerline_track},
   {"centerline_use_lower_half", &IpmLaneParams::centerline_use_lower_half},
-  {"centerline_use_separate_bev", &IpmLaneParams::centerline_use_separate_bev},
   {"centerline_reuse_previous_on_reject", &IpmLaneParams::centerline_reuse_previous_on_reject},
 }};
 
@@ -242,18 +228,6 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.centerline_temporal_alpha < 0.0 || cfg.centerline_temporal_alpha > 1.0) {
     reason = "centerline_temporal_alpha must be in [0,1]";
-    return false;
-  }
-  if (cfg.centerline_bev_width <= 0 || cfg.centerline_bev_height <= 0) {
-    reason = "centerline_bev_width and centerline_bev_height must be > 0";
-    return false;
-  }
-  if (cfg.centerline_bev_x_max <= cfg.centerline_bev_x_min) {
-    reason = "centerline_bev_x_max must be > centerline_bev_x_min";
-    return false;
-  }
-  if (cfg.centerline_bev_y_max <= cfg.centerline_bev_y_min) {
-    reason = "centerline_bev_y_max must be > centerline_bev_y_min";
     return false;
   }
   if (cfg.centerline_model_min_points < 2) {
@@ -648,9 +622,7 @@ public:
     centerline_track_ = cfg.centerline_track;
     centerline_track_y_window_ = cfg.centerline_track_y_window;
     centerline_use_lower_half_ = cfg.centerline_use_lower_half;
-    centerline_min_x_ = cfg.centerline_use_separate_bev
-      ? 0.5 * (cfg.centerline_bev_x_min + cfg.centerline_bev_x_max)
-      : 0.5 * (cfg.x_min + cfg.x_max);
+    centerline_min_x_ = 0.5 * (cfg.x_min + cfg.x_max);
     centerline_spatial_window_ = std::max(0, cfg.centerline_spatial_window);
     centerline_lane_width_tolerance_ = cfg.centerline_lane_width_tolerance;
     centerline_temporal_alpha_ = std::clamp(cfg.centerline_temporal_alpha, 0.0, 1.0);
@@ -1257,28 +1229,10 @@ private:
     }
   }
 
-  IpmLaneParams build_centerline_bev_params(const IpmLaneParams & cfg) const
-  {
-    IpmLaneParams center_cfg = cfg;
-    if (!cfg.centerline_use_separate_bev) {
-      return center_cfg;
-    }
-
-    center_cfg.x_min = cfg.centerline_bev_x_min;
-    center_cfg.x_max = cfg.centerline_bev_x_max;
-    center_cfg.y_min = cfg.centerline_bev_y_min;
-    center_cfg.y_max = cfg.centerline_bev_y_max;
-    center_cfg.bev_width = cfg.centerline_bev_width;
-    center_cfg.bev_height = cfg.centerline_bev_height;
-    return center_cfg;
-  }
-
   void apply_processing_params()
   {
     geometry_.set_params(params_);
-    centerline_geometry_.set_params(build_centerline_bev_params(params_));
     mask_extractor_.set_params(params_);
-    centerline_mask_extractor_.set_params(params_);
     sampler_.set_params(params_);
   }
 
@@ -1497,8 +1451,7 @@ private:
     camera_info_received_ = true;
 
     const bool main_ready = geometry_.set_camera(fx, fy, cx, cy);
-    const bool center_ready = centerline_geometry_.set_camera(fx, fy, cx, cy);
-    if (!main_ready || !center_ready) {
+    if (!main_ready) {
       RCLCPP_WARN(this->get_logger(), "Failed to compute homography from camera info.");
     }
     sub_info_.reset();  // 카메라 정보는 한 번만 받아오면 되므로 구독 해제
@@ -1547,29 +1500,7 @@ private:
       pub_lane_base_->publish(pc_msg);
     }
 
-    const bool centerline_ready =
-      !params_.centerline_use_separate_bev || centerline_geometry_.ready();
-    const IpmGeometry * centerline_geom = nullptr;
-    cv::Mat centerline_bev_img;
-    cv::Mat centerline_mask;
-    std::vector<cv::Point3f> centerline;
-
-    if (centerline_ready) {
-      centerline_geom = params_.centerline_use_separate_bev ? &centerline_geometry_ : &geometry_;
-      if (params_.centerline_use_separate_bev) {
-        centerline_geometry_.remap_to_bev(bgr_img, centerline_bev_img);
-        if (!centerline_bev_img.empty()) {
-          centerline_mask = centerline_mask_extractor_.extract(centerline_bev_img);
-        }
-      } else {
-        centerline_bev_img = bev_img;
-        centerline_mask = mask;
-      }
-
-      if (!centerline_mask.empty()) {
-        centerline = sampler_.centerline_points(centerline_mask, *centerline_geom);
-      }
-    }
+    const auto centerline = sampler_.centerline_points(mask, geometry_);
 
     if (params_.trackbar_debug && !mask.empty()) {
       cv::Mat masked_bev;
@@ -1577,7 +1508,7 @@ private:
       for (const auto & p : centerline) {
         int row = 0;
         int col = 0;
-        if (centerline_geom && centerline_geom->base_to_bev(p.x, p.y, row, col)) {
+        if (geometry_.base_to_bev(p.x, p.y, row, col)) {
           cv::circle(masked_bev, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
         }
       }
@@ -1596,7 +1527,7 @@ private:
       pub_centerline_->publish(center_msg);
     }
 
-    if (pf_debug_ && centerline_geom && !mask.empty() && !centerline_mask.empty() &&
+    if (pf_debug_ && !mask.empty() &&
         pub_pf_debug_bev_->get_subscription_count() > 0) {
       publish_pf_debug_image(
         msg->header,
@@ -1604,9 +1535,6 @@ private:
         mask,
         geometry_,
         points,
-        centerline_bev_img,
-        centerline_mask,
-        *centerline_geom,
         centerline);
     }
   }
@@ -1670,64 +1598,36 @@ private:
 
   void publish_pf_debug_image(
     const std_msgs::msg::Header & header,
-    const cv::Mat & localizer_bev_img,
-    const cv::Mat & localizer_mask,
-    const IpmGeometry & localizer_geometry,
+    const cv::Mat & bev_img,
+    const cv::Mat & mask,
+    const IpmGeometry & geometry,
     const std::vector<cv::Point3f> & points,
-    const cv::Mat & centerline_bev_img,
-    const cv::Mat & centerline_mask,
-    const IpmGeometry & centerline_geometry,
     const std::vector<cv::Point3f> & centerline)
   {
-    cv::Mat localizer_debug;
-    cv::bitwise_and(localizer_bev_img, localizer_bev_img, localizer_debug, localizer_mask);
+    cv::Mat debug_img;
+    cv::bitwise_and(bev_img, bev_img, debug_img, mask);
 
-    draw_x_roi_band(
-      localizer_debug,
-      localizer_geometry,
-      params_.x_filter_min,
-      params_.x_filter_max,
-      cv::Scalar(0, 220, 0));
+    draw_x_roi_band(debug_img, geometry, params_.x_filter_min, params_.x_filter_max, cv::Scalar(0, 220, 0));
 
     for (const auto & p : points) {
       int row = 0;
       int col = 0;
-      if (localizer_geometry.base_to_bev(p.x, p.y, row, col)) {
-        cv::circle(localizer_debug, cv::Point(col, row), 1, cv::Scalar(0, 255, 0), -1, cv::LINE_AA);
+      if (geometry.base_to_bev(p.x, p.y, row, col)) {
+        cv::circle(debug_img, cv::Point(col, row), 1, cv::Scalar(0, 255, 0), -1, cv::LINE_AA);
       }
     }
-
-    cv::Mat centerline_debug;
-    cv::bitwise_and(centerline_bev_img, centerline_bev_img, centerline_debug, centerline_mask);
-    draw_x_roi_band(
-      centerline_debug,
-      centerline_geometry,
-      params_.centerline_bev_x_min,
-      params_.centerline_bev_x_max,
-      cv::Scalar(255, 180, 0));
 
     for (const auto & p : centerline) {
       int row = 0;
       int col = 0;
-      if (centerline_geometry.base_to_bev(p.x, p.y, row, col)) {
-        cv::circle(centerline_debug, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
+      if (geometry.base_to_bev(p.x, p.y, row, col)) {
+        cv::circle(debug_img, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
       }
     }
 
-    const int gap = 10;
-    const int out_rows = std::max(localizer_debug.rows, centerline_debug.rows);
-    const int out_cols = localizer_debug.cols + gap + centerline_debug.cols;
-    cv::Mat debug_img(out_rows, out_cols, CV_8UC3, cv::Scalar(20, 20, 20));
-    localizer_debug.copyTo(debug_img(cv::Rect(0, 0, localizer_debug.cols, localizer_debug.rows)));
-    centerline_debug.copyTo(
-      debug_img(cv::Rect(localizer_debug.cols + gap, 0, centerline_debug.cols, centerline_debug.rows)));
-
     cv::putText(
-      debug_img, "PF/localizer BEV", cv::Point(8, 20),
+      debug_img, "PF/localizer + centerline", cv::Point(8, 20),
       cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 255, 0), 1, cv::LINE_AA);
-    cv::putText(
-      debug_img, "Centerline BEV", cv::Point(localizer_debug.cols + gap + 8, 20),
-      cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 180, 255), 1, cv::LINE_AA);
 
     auto debug_msg = cv_bridge::CvImage(header, "bgr8", debug_img).toImageMsg();
     pub_pf_debug_bev_->publish(*debug_msg);
@@ -1737,9 +1637,7 @@ private:
   IpmLaneParams params_;
   std::string config_file_;
   IpmGeometry geometry_;
-  IpmGeometry centerline_geometry_;
   LaneMaskExtractor mask_extractor_;
-  LaneMaskExtractor centerline_mask_extractor_;
   LanePointSampler sampler_;
   bool pf_debug_ = false;
 
