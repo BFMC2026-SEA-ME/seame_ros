@@ -212,6 +212,26 @@ lane_heading_kp: 0.8
 # 값 ↑ : 직선에서 덜 흔들림 / 너무 크면 복귀가 늦어짐
 lane_lateral_deadband: 0.01
 
+# lane 대표값 자체를 시간적으로 완만하게 반영하는 alpha (0~1)
+# 값 ↓ : 순간 오검출에 강함 / 값 ↑ : 실제 lane 변화 반응 빠름
+lane_measurement_alpha: 0.35
+
+# 직전 lane 대비 이 정도 lateral 점프가 나면 우선 완만하게 블렌딩 [m]
+lane_blend_y_jump: 0.04
+
+# 이보다 큰 lateral 점프는 오검출로 보고 lane 업데이트 거부 [m]
+lane_reject_y_jump: 0.12
+
+# 직전 lane 대비 heading 점프가 이 값보다 크면 우선 완만하게 블렌딩 [rad]
+lane_blend_heading_jump_rad: 0.10
+
+# 이보다 큰 heading 점프는 오검출로 보고 lane 업데이트 거부 [rad]
+lane_reject_heading_jump_rad: 0.30
+
+# centerline 포인트를 직선으로 근사했을 때 허용하는 RMS 오차 [m]
+# 값 ↓ : 노이즈 억제 강함 / 너무 작으면 곡선이나 부분 가림에서도 lane이 잘 꺼질 수 있음
+lane_max_fit_rms: 0.04
+
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias
 # 차량이 한쪽으로 붙는 상시 편차(카메라 장착/차량 기준축 오차)를 보정

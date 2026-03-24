@@ -111,6 +111,12 @@ private:
   double lane_y_bias_        = 0.0;  // static base_link lateral bias compensation
   double lane_heading_kp_    = 0.6;  // heading correction gain from centerline slope [rad/rad]
   double lane_lateral_deadband_ = 0.01; // suppress tiny centerline offsets [m]
+  double lane_measurement_alpha_ = 0.35; // temporal smoothing for accepted lane measurements
+  double lane_blend_y_jump_   = 0.04; // soften medium lateral jumps [m]
+  double lane_reject_y_jump_  = 0.12; // reject large lateral jumps [m]
+  double lane_blend_heading_jump_rad_ = 0.10; // soften medium heading jumps [rad]
+  double lane_reject_heading_jump_rad_ = 0.30; // reject large heading jumps [rad]
+  double lane_max_fit_rms_    = 0.04; // reject noisy centerline fits [m]
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
