@@ -35,12 +35,15 @@
 
     # lane edge 기준점(차선검출)
     lane_edge_min: 0.13
-    lane_edge_max: 0.20
+    lane_edge_max: 0.23
     centerline_require_both: false
+    centerline_bootstrap_require_both: true # 첫 centerline seed는 좌/우 차선이 둘 다 확인될 때만 시작
     centerline_track: true
     centerline_track_y_window: 0.12
     centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
     centerline_spatial_window: 1 # row별 centerline y를 이웃 row와 평균내는 반경(0이면 비활성)
+    centerline_max_segment_width: 0.1 # 한 row에서 차선 후보 segment가 이보다 두꺼우면 노이즈로 간주 [m]
+    centerline_y_proximity_weight: 0.6 # |y|가 더 작은(차량에 가까운) 차선 후보를 우선하도록 주는 가중치
     centerline_lane_width_tolerance: 0.10 # 좌우 차선 폭이 기대 lane_width와 이 값 이상 다르면 해당 row 무시
     centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
     centerline_model_ref_x: 0.50 # 이전 프레임과 비교할 대표 전방거리 [m]
