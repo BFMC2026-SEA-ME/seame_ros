@@ -17,7 +17,6 @@
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
-#include <std_msgs/msg/header.hpp>
 
 #include <cv_bridge/cv_bridge.h>
 #include <opencv2/opencv.hpp>
@@ -43,7 +42,6 @@ constexpr double kPi = 3.14159265358979323846;
 // Publications:
 //  - /lane_points_base (sensor_msgs::msg::PointCloud2)  : lane points in base_link
 //  - /debug/bev_image  (sensor_msgs::msg::Image)        : BEV mask overlay debug
-//  - /debug/pf_bev_image (sensor_msgs::msg::Image)      : PF/localizer ROI overlay debug
 //
 // Main 기능:
 //  - 카메라 intrinsic으로 IPM(원근 변환) homography 계산
@@ -1139,7 +1137,6 @@ public:
     // lane points base는 카메라 프레임 기준으로 x,y,z 좌표를 가지는 포인트 클라우드
     pub_lane_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/lane_points_base", 10);
     pub_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/bev_image", 10);
-    pub_pf_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/pf_bev_image", 10);
     pub_centerline_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
       "/center_line_points",
       rclcpp::SensorDataQoS());
@@ -1241,7 +1238,6 @@ private:
   {
     config_file_ = this->declare_parameter<std::string>("config_file", default_config_file_path());
     params_.trackbar_debug = this->declare_parameter("trackbar_debug", params_.trackbar_debug);
-    pf_debug_ = this->declare_parameter("PF_debug", pf_debug_);
   }
 
   // yaml 파일 읽어오기
@@ -1403,15 +1399,12 @@ private:
   {
     auto next_debug_cfg = params_;
     std::string next_config_file = config_file_;
-    bool next_pf_debug = pf_debug_;
 
     for (const auto & p : parameters) {
       if (p.get_name() == "config_file") {
         next_config_file = p.as_string();
       } else if (p.get_name() == "trackbar_debug") {
         next_debug_cfg.trackbar_debug = p.as_bool();
-      } else if (p.get_name() == "PF_debug") {
-        next_pf_debug = p.as_bool();
       }
     }
 
@@ -1428,7 +1421,6 @@ private:
 
     config_file_ = next_config_file;
     params_ = next_cfg;
-    pf_debug_ = next_pf_debug;
     apply_processing_params();
     update_trackbar_window();
 
@@ -1527,16 +1519,6 @@ private:
       pub_centerline_->publish(center_msg);
     }
 
-    if (pf_debug_ && !mask.empty() &&
-        pub_pf_debug_bev_->get_subscription_count() > 0) {
-      publish_pf_debug_image(
-        msg->header,
-        bev_img,
-        mask,
-        geometry_,
-        points,
-        centerline);
-    }
   }
 
   // cv::Point3f 배열을 PointCloud2 메시지로 패킹한다.
@@ -1570,76 +1552,12 @@ private:
     return msg;
   }
 
-  void draw_x_roi_band(
-    cv::Mat & image,
-    const IpmGeometry & geometry,
-    double x_min,
-    double x_max,
-    const cv::Scalar & color) const
-  {
-    if (image.empty() || !geometry.ready()) {
-      return;
-    }
-
-    int row_min = 0;
-    int row_max = 0;
-    int col_dummy = 0;
-    if (!geometry.base_to_bev(x_min, 0.0, row_max, col_dummy)) {
-      return;
-    }
-    if (!geometry.base_to_bev(x_max, 0.0, row_min, col_dummy)) {
-      return;
-    }
-
-    const int top = std::clamp(std::min(row_min, row_max), 0, image.rows - 1);
-    const int bottom = std::clamp(std::max(row_min, row_max), 0, image.rows - 1);
-    cv::rectangle(image, cv::Point(0, top), cv::Point(image.cols - 1, bottom), color, 1, cv::LINE_AA);
-  }
-
-  void publish_pf_debug_image(
-    const std_msgs::msg::Header & header,
-    const cv::Mat & bev_img,
-    const cv::Mat & mask,
-    const IpmGeometry & geometry,
-    const std::vector<cv::Point3f> & points,
-    const std::vector<cv::Point3f> & centerline)
-  {
-    cv::Mat debug_img;
-    cv::bitwise_and(bev_img, bev_img, debug_img, mask);
-
-    draw_x_roi_band(debug_img, geometry, params_.x_filter_min, params_.x_filter_max, cv::Scalar(0, 220, 0));
-
-    for (const auto & p : points) {
-      int row = 0;
-      int col = 0;
-      if (geometry.base_to_bev(p.x, p.y, row, col)) {
-        cv::circle(debug_img, cv::Point(col, row), 1, cv::Scalar(0, 255, 0), -1, cv::LINE_AA);
-      }
-    }
-
-    for (const auto & p : centerline) {
-      int row = 0;
-      int col = 0;
-      if (geometry.base_to_bev(p.x, p.y, row, col)) {
-        cv::circle(debug_img, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
-      }
-    }
-
-    cv::putText(
-      debug_img, "PF/localizer + centerline", cv::Point(8, 20),
-      cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 255, 0), 1, cv::LINE_AA);
-
-    auto debug_msg = cv_bridge::CvImage(header, "bgr8", debug_img).toImageMsg();
-    pub_pf_debug_bev_->publish(*debug_msg);
-  }
-
 private:
   IpmLaneParams params_;
   std::string config_file_;
   IpmGeometry geometry_;
   LaneMaskExtractor mask_extractor_;
   LanePointSampler sampler_;
-  bool pf_debug_ = false;
 
   bool camera_info_received_ = false;
 
@@ -1648,7 +1566,6 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_lane_base_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_centerline_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_debug_bev_;
-  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_pf_debug_bev_;
 
   std::vector<sensor_msgs::msg::PointField> point_fields_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;

@@ -9,7 +9,6 @@ find_package(ament_cmake REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(seame_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
-find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -108,7 +107,6 @@ ament_target_dependencies(ipm_lane_detection_cpp
   ament_index_cpp
   seame_msgs
   rclcpp
-  std_msgs
   rcl_interfaces
   sensor_msgs
   cv_bridge
