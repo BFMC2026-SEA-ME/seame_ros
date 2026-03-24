@@ -127,7 +127,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 23> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 25> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -166,7 +166,7 @@ constexpr std::array<ParamDesc<int>, 8> kConfigIntParams{{
   {"centerline_model_min_points", &IpmLaneParams::centerline_model_min_points},
 }};
 
-constexpr std::array<ParamDesc<bool>, 5> kConfigBoolParams{{
+constexpr std::array<ParamDesc<bool>, 6> kConfigBoolParams{{
   {"centerline_filter", &IpmLaneParams::centerline_filter},
   {"centerline_require_both", &IpmLaneParams::centerline_require_both},
   {"centerline_bootstrap_require_both", &IpmLaneParams::centerline_bootstrap_require_both},
