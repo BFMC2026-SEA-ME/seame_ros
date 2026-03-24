@@ -40,8 +40,13 @@
     centerline_track: true
     centerline_track_y_window: 0.12
     centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
-    centerline_x_filter_min: 0.24 # centerline 전용 ROI 최소 x [m]
-    centerline_x_filter_max: 0.60 # centerline 전용 ROI 최대 x [m]
+    centerline_use_separate_bev: true # centerline은 localizer와 다른 BEV 범위를 사용여부
+    centerline_bev_x_min: 0.24 # centerline 전용 BEV 최소 x [m]
+    centerline_bev_x_max: 0.75 # centerline 전용 BEV 최대 x [m]
+    centerline_bev_y_min: -0.22 # centerline 전용 BEV 최소 y [m]
+    centerline_bev_y_max: 0.22 # centerline 전용 BEV 최대 y [m]
+    centerline_bev_width: 240 # centerline 전용 BEV width
+    centerline_bev_height: 180 # centerline 전용 BEV height
     centerline_spatial_window: 1 # row별 centerline y를 이웃 row와 평균내는 반경(0이면 비활성)
     centerline_lane_width_tolerance: 0.10 # 좌우 차선 폭이 기대 lane_width와 이 값 이상 다르면 해당 row 무시
     centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
