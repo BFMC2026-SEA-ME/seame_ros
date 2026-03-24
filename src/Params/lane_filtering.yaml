@@ -25,7 +25,7 @@
     #                HSV threshold 이후에도 남는 밝은 잡광을 추가로 제거하는 역할이다.
     hsv_s_max: 60.0
     hsv_v_min: 150.0
-    bgr_white_min: 110
+    bgr_white_min: 130
 
     downsample_stride: 4
     target_points: 160
@@ -35,7 +35,7 @@
 
     # lane edge 기준점(차선검출)
     lane_edge_min: 0.10
-    lane_edge_max: 0.23
+    lane_edge_max: 0.21
     centerline_require_both: false
     centerline_bootstrap_require_both: true # 첫 centerline seed는 좌/우 차선이 둘 다 확인될 때만 시작
     centerline_track: true
@@ -43,11 +43,13 @@
     centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
     centerline_spatial_window: 1 # row별 centerline y를 이웃 row와 평균내는 반경(0이면 비활성)
     centerline_max_segment_width: 0.1 # 한 row에서 차선 후보 segment가 이보다 두꺼우면 노이즈로 간주 [m]
-    centerline_y_proximity_weight: 0.6 # |y|가 더 작은(차량에 가까운) 차선 후보를 우선하도록 주는 가중치
+    centerline_y_proximity_weight: 0.2 # lane 바깥쪽으로 먼 후보를 약하게 더 불리하게 두는 가중치
+    centerline_single_side_edge_tolerance: 0.05 # 한쪽 차선만으로 centerline을 만들 때 기대 lane edge와의 허용 오차 [m]
     centerline_lane_width_tolerance: 0.10 # 좌우 차선 폭이 기대 lane_width와 이 값 이상 다르면 해당 row 무시
     centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
     centerline_model_ref_x: 0.50 # 이전 프레임과 비교할 대표 전방거리 [m]
     centerline_model_min_points: 6 # 모델(기울기) 비교를 수행하기 위한 최소 centerline 포인트 수
+    centerline_max_abs_slope_deg: 25.0 # 현재 프레임 centerline 자체의 절대 기울기 허용치(deg)
     centerline_max_slope_delta_deg: 15.0 # 이전 프레임 대비 중심선 기울기 변화 허용치
     centerline_max_ref_y_delta: 0.08 # ref_x에서 중심선 lateral 변화 허용치 [m]
     centerline_fit_rms_max: 0.04 # 중심선을 직선으로 근사했을 때 허용 RMS 오차 [m]

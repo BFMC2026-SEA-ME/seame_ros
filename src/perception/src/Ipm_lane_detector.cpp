@@ -109,11 +109,13 @@ struct IpmLaneParams
   bool centerline_use_lower_half = true;
   int centerline_spatial_window = 1;
   double centerline_max_segment_width = 0.08;
-  double centerline_y_proximity_weight = 0.6;
+  double centerline_y_proximity_weight = 0.2;
+  double centerline_single_side_edge_tolerance = 0.05;
   double centerline_lane_width_tolerance = 0.10;
   double centerline_temporal_alpha = 0.35;
   double centerline_model_ref_x = 0.5;
   int centerline_model_min_points = 6;
+  double centerline_max_abs_slope_deg = 25.0;
   double centerline_max_slope_delta_deg = 12.0;
   double centerline_max_ref_y_delta = 0.08;
   double centerline_fit_rms_max = 0.03;
@@ -127,7 +129,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 25> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 27> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -147,9 +149,11 @@ constexpr std::array<ParamDesc<double>, 25> kConfigDoubleParams{{
   {"centerline_track_y_window", &IpmLaneParams::centerline_track_y_window},
   {"centerline_max_segment_width", &IpmLaneParams::centerline_max_segment_width},
   {"centerline_y_proximity_weight", &IpmLaneParams::centerline_y_proximity_weight},
+  {"centerline_single_side_edge_tolerance", &IpmLaneParams::centerline_single_side_edge_tolerance},
   {"centerline_lane_width_tolerance", &IpmLaneParams::centerline_lane_width_tolerance},
   {"centerline_temporal_alpha", &IpmLaneParams::centerline_temporal_alpha},
   {"centerline_model_ref_x", &IpmLaneParams::centerline_model_ref_x},
+  {"centerline_max_abs_slope_deg", &IpmLaneParams::centerline_max_abs_slope_deg},
   {"centerline_max_slope_delta_deg", &IpmLaneParams::centerline_max_slope_delta_deg},
   {"centerline_max_ref_y_delta", &IpmLaneParams::centerline_max_ref_y_delta},
   {"centerline_fit_rms_max", &IpmLaneParams::centerline_fit_rms_max},
@@ -228,6 +232,14 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.centerline_y_proximity_weight < 0.0) {
     reason = "centerline_y_proximity_weight must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_single_side_edge_tolerance < 0.0) {
+    reason = "centerline_single_side_edge_tolerance must be >= 0";
+    return false;
+  }
+  if (cfg.centerline_max_abs_slope_deg < 0.0) {
+    reason = "centerline_max_abs_slope_deg must be >= 0";
     return false;
   }
   if (cfg.centerline_spatial_window < 0) {
@@ -639,10 +651,13 @@ public:
     centerline_spatial_window_ = std::max(0, cfg.centerline_spatial_window);
     centerline_max_segment_width_ = cfg.centerline_max_segment_width;
     centerline_y_proximity_weight_ = cfg.centerline_y_proximity_weight;
+    centerline_single_side_edge_tolerance_ = cfg.centerline_single_side_edge_tolerance;
     centerline_lane_width_tolerance_ = cfg.centerline_lane_width_tolerance;
     centerline_temporal_alpha_ = std::clamp(cfg.centerline_temporal_alpha, 0.0, 1.0);
     centerline_model_ref_x_ = cfg.centerline_model_ref_x;
     centerline_model_min_points_ = std::max(2, cfg.centerline_model_min_points);
+    centerline_max_abs_slope_rad_ =
+      std::max(0.0, cfg.centerline_max_abs_slope_deg) * kPi / 180.0;
     centerline_max_slope_delta_rad_ =
       std::max(0.0, cfg.centerline_max_slope_delta_deg) * kPi / 180.0;
     centerline_max_ref_y_delta_ = cfg.centerline_max_ref_y_delta;
@@ -854,12 +869,12 @@ public:
             }
 
             const double expected_err = std::abs(static_cast<double>(seg.y - fallback_y));
-            const double y_proximity_penalty =
+            const double outer_y_penalty =
               centerline_y_proximity_weight_ *
-              std::max(0.0, std::abs(static_cast<double>(seg.y)) - lane_edge_min_);
+              std::max(0.0, std::abs(static_cast<double>(seg.y)) - lane_half_width_);
             const double width_bonus = 0.1 * static_cast<double>(seg.width_m);
             const double score =
-              continuity_err * 2.0 + expected_err + y_proximity_penalty - width_bonus;
+              continuity_err * 2.0 + expected_err + outer_y_penalty - width_bonus;
             if (score < best_score) {
               best = &seg;
               best_score = score;
@@ -872,11 +887,11 @@ public:
 
           for (const auto & seg : segments) {
             const double expected_err = std::abs(static_cast<double>(seg.y - fallback_y));
-            const double y_proximity_penalty =
+            const double outer_y_penalty =
               centerline_y_proximity_weight_ *
-              std::max(0.0, std::abs(static_cast<double>(seg.y)) - lane_edge_min_);
+              std::max(0.0, std::abs(static_cast<double>(seg.y)) - lane_half_width_);
             const double width_bonus = 0.1 * static_cast<double>(seg.width_m);
-            const double score = expected_err + y_proximity_penalty - width_bonus;
+            const double score = expected_err + outer_y_penalty - width_bonus;
             if (score < best_score) {
               best = &seg;
               best_score = score;
@@ -902,10 +917,18 @@ public:
 
       if (!accepted && !centerline_require_both_) {
         const bool allow_single_side = has_prev_center || !centerline_bootstrap_require_both_;
-        if (allow_single_side && left) {
+        const auto is_single_side_candidate_valid = [&](const RowSegment * seg) {
+          if (!seg) {
+            return false;
+          }
+          const double edge_err =
+            std::abs(std::abs(static_cast<double>(seg->y)) - lane_half_width_);
+          return edge_err <= centerline_single_side_edge_tolerance_;
+        };
+        if (allow_single_side && is_single_side_candidate_valid(left)) {
           center_y = left->y - static_cast<float>(lane_half_width_);
           accepted = true;
-        } else if (allow_single_side && right) {
+        } else if (allow_single_side && is_single_side_candidate_valid(right)) {
           center_y = right->y + static_cast<float>(lane_half_width_);
           accepted = true;
         }
@@ -1016,6 +1039,14 @@ private:
       return {};
     }
 
+    const double cur_angle = std::atan(current_model.slope);
+    if (std::abs(cur_angle) > centerline_max_abs_slope_rad_) {
+      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+        return prev_centerline_;
+      }
+      return {};
+    }
+
     if (prev_centerline_.empty()) {
       return centers;
     }
@@ -1025,7 +1056,6 @@ private:
       return centers;
     }
 
-    const double cur_angle = std::atan(current_model.slope);
     const double prev_angle = std::atan(prev_model.slope);
     const double slope_delta = std::abs(cur_angle - prev_angle);
     const double ref_y_delta = std::abs(current_model.y_ref - prev_model.y_ref);
@@ -1130,11 +1160,13 @@ private:
   double centerline_min_x_ = 0.0;
   int centerline_spatial_window_ = 1;
   double centerline_max_segment_width_ = 0.08;
-  double centerline_y_proximity_weight_ = 0.6;
+  double centerline_y_proximity_weight_ = 0.2;
+  double centerline_single_side_edge_tolerance_ = 0.05;
   double centerline_lane_width_tolerance_ = 0.10;
   double centerline_temporal_alpha_ = 0.35;
   double centerline_model_ref_x_ = 0.5;
   int centerline_model_min_points_ = 6;
+  double centerline_max_abs_slope_rad_ = 25.0 * kPi / 180.0;
   double centerline_max_slope_delta_rad_ = 12.0 * kPi / 180.0;
   double centerline_max_ref_y_delta_ = 0.08;
   double centerline_fit_rms_max_ = 0.03;
