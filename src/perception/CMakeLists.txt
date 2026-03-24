@@ -76,6 +76,7 @@ target_include_directories(new_lane_pf_localizer_nomod
 )
 
 ament_target_dependencies(new_lane_pf_localizer_nomod
+  ament_index_cpp
   seame_msgs
   rclcpp
   geometry_msgs
@@ -83,6 +84,11 @@ ament_target_dependencies(new_lane_pf_localizer_nomod
   sensor_msgs
   tf2
   tf2_ros
+  yaml-cpp
+)
+
+target_link_libraries(new_lane_pf_localizer_nomod
+  yaml-cpp
 )
 
 add_executable(ipm_lane_detection_cpp
@@ -131,6 +137,7 @@ install(PROGRAMS
 
 install(FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../Params/lane_filtering.yaml
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Params/LanePF.yaml
   DESTINATION share/${PROJECT_NAME}/config
 )
 

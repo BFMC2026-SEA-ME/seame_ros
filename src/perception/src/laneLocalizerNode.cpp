@@ -1,16 +1,20 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "rclcpp/rclcpp.hpp"
 
+#include "ament_index_cpp/get_package_share_directory.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -24,6 +28,7 @@
 #include "tf2/LinearMath/Quaternion.h"
 #include "tf2_ros/transform_broadcaster.h"
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "yaml-cpp/yaml.h"
 
 using std::placeholders::_1;
 
@@ -65,6 +70,86 @@ double quat_to_yaw(const geometry_msgs::msg::Quaternion &q)
   const double siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
   const double cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
   return std::atan2(siny_cosp, cosy_cosp);
+}
+
+bool looks_like_lane_pf_config_node(const YAML::Node &node)
+{
+  return node && node.IsMap() && (
+    node["num_particles"] || node["odom_topic"] || node["lane_center_topic"] ||
+    node["global_path_topic"] || node["publish_map_odom_tf"]);
+}
+
+YAML::Node find_lane_pf_config_node(const YAML::Node &node)
+{
+  if (!node || !node.IsMap()) {
+    return YAML::Node();
+  }
+  if (looks_like_lane_pf_config_node(node)) {
+    return node;
+  }
+
+  constexpr std::array<const char *, 5> preferred_keys{{
+    "ros__parameters",
+    "LanePFLocalizer",
+    "pf_localizer",
+    "new_lane_pf_localizer_nomod",
+    "lane_pf_localizer",
+    "LanePF",
+  }};
+
+  for (const auto *key : preferred_keys) {
+    const YAML::Node child = node[key];
+    if (!child) {
+      continue;
+    }
+    const YAML::Node found = find_lane_pf_config_node(child);
+    if (found) {
+      return found;
+    }
+  }
+
+  for (const auto &entry : node) {
+    const YAML::Node found = find_lane_pf_config_node(entry.second);
+    if (found) {
+      return found;
+    }
+  }
+
+  return YAML::Node();
+}
+
+std::string default_lane_pf_config_file_path()
+{
+  namespace fs = std::filesystem;
+
+  const fs::path source_path(__FILE__);
+  const fs::path source_candidate =
+    source_path.parent_path().parent_path().parent_path() / "Params" / "LanePF.yaml";
+  std::ifstream source_stream(source_candidate);
+  if (source_stream.good()) {
+    return source_candidate.string();
+  }
+
+  const fs::path repo_candidate = fs::path("src") / "Params" / "LanePF.yaml";
+  std::ifstream repo_stream(repo_candidate);
+  if (repo_stream.good()) {
+    return repo_candidate.string();
+  }
+
+  try {
+    return ament_index_cpp::get_package_share_directory("perception") + "/config/LanePF.yaml";
+  } catch (const std::exception &) {
+    return repo_candidate.string();
+  }
+}
+
+template<typename T>
+void assign_yaml_if_present(const YAML::Node &node, const char *key, T &value)
+{
+  const YAML::Node yaml_value = node[key];
+  if (yaml_value) {
+    value = yaml_value.as<T>();
+  }
 }
 }  // namespace
 
@@ -141,95 +226,85 @@ struct LanePFConfig
   bool debug = false;                     // 디버그 로그 출력 여부
 };
 
-LanePFConfig load_lane_pf_config(rclcpp::Node &node)
+LanePFConfig load_lane_pf_config(std::string &config_path)
 {
   LanePFConfig cfg;
+  config_path = default_lane_pf_config_file_path();
 
-  cfg.num_particles = node.declare_parameter<int>("num_particles", cfg.num_particles);
-  cfg.odom_topic = node.declare_parameter<std::string>("odom_topic", cfg.odom_topic);
-  cfg.lane_center_topic = node.declare_parameter<std::string>("lane_center_topic", cfg.lane_center_topic);
-  cfg.global_pose_stamped_topic = node.declare_parameter<std::string>(
-    "global_pose_stamped_topic", cfg.global_pose_stamped_topic);
+  try {
+    const YAML::Node root = YAML::LoadFile(config_path);
+    const YAML::Node node = find_lane_pf_config_node(root);
+    if (!node) {
+      throw std::runtime_error("no LanePF config block found");
+    }
 
-  cfg.motion_xy_noise = node.declare_parameter<double>("motion_xy_noise", cfg.motion_xy_noise);
-  cfg.motion_yaw_noise_deg = node.declare_parameter<double>("motion_yaw_noise_deg", cfg.motion_yaw_noise_deg);
-  cfg.init_sigma_xy = node.declare_parameter<double>("init_sigma_xy", cfg.init_sigma_xy);
-  cfg.init_sigma_yaw_deg = node.declare_parameter<double>("init_sigma_yaw_deg", cfg.init_sigma_yaw_deg);
-
-  cfg.max_lane_points = node.declare_parameter<int>("max_lane_points", cfg.max_lane_points);
-
-  cfg.occ_high = node.declare_parameter<int>("occ_high", cfg.occ_high);
-  cfg.occ_mid = node.declare_parameter<int>("occ_mid", cfg.occ_mid);
-  cfg.max_worker_threads = node.declare_parameter<int>("max_worker_threads", cfg.max_worker_threads);
-  cfg.likelihood_sigma = node.declare_parameter<double>("likelihood_sigma", cfg.likelihood_sigma);
-
-  cfg.reset_on_weight_collapse = node.declare_parameter<bool>(
-    "reset_on_weight_collapse", cfg.reset_on_weight_collapse);
-  cfg.init_mode = node.declare_parameter<std::string>("init_mode", cfg.init_mode);
-  cfg.init_allow_unknown = node.declare_parameter<bool>("init_allow_unknown", cfg.init_allow_unknown);
-
-  cfg.tf_parent_frame = node.declare_parameter<std::string>("tf_parent_frame", cfg.tf_parent_frame);
-  cfg.tf_child_frame = node.declare_parameter<std::string>("tf_child_frame", cfg.tf_child_frame);
-  cfg.publish_map_odom_tf = node.declare_parameter<bool>(
-    "publish_map_odom_tf", cfg.publish_map_odom_tf);
-  cfg.map_odom_smoothing_gain = node.declare_parameter<double>(
-    "map_odom_smoothing_gain", cfg.map_odom_smoothing_gain);
-  cfg.max_map_odom_yaw_step_deg = node.declare_parameter<double>(
-    "max_map_odom_yaw_step_deg", cfg.max_map_odom_yaw_step_deg);
-  cfg.pose_gate_dist_m = node.declare_parameter<double>("pose_gate_dist_m", cfg.pose_gate_dist_m);
-  cfg.pose_gate_yaw_deg = node.declare_parameter<double>("pose_gate_yaw_deg", cfg.pose_gate_yaw_deg);
-  cfg.jump_dist_thresh_m = node.declare_parameter<double>("jump_dist_thresh_m", cfg.jump_dist_thresh_m);
-  cfg.jump_yaw_thresh_deg = node.declare_parameter<double>("jump_yaw_thresh_deg", cfg.jump_yaw_thresh_deg);
-  cfg.max_pose_speed_mps = node.declare_parameter<double>("max_pose_speed_mps", cfg.max_pose_speed_mps);
-  cfg.max_pose_yaw_rate_deg_s = node.declare_parameter<double>(
-    "max_pose_yaw_rate_deg_s", cfg.max_pose_yaw_rate_deg_s);
-  cfg.relocalize_required_frames = node.declare_parameter<int>(
-    "relocalize_required_frames", cfg.relocalize_required_frames);
-  cfg.ema_alpha_min = node.declare_parameter<double>("ema_alpha_min", cfg.ema_alpha_min);
-  cfg.ema_alpha_max = node.declare_parameter<double>("ema_alpha_max", cfg.ema_alpha_max);
-  cfg.use_path_proximity_filter = node.declare_parameter<bool>(
-    "use_path_proximity_filter", cfg.use_path_proximity_filter);
-  cfg.global_path_topic = node.declare_parameter<std::string>(
-    "global_path_topic", cfg.global_path_topic);
-  cfg.path_soft_gate_dist_m = node.declare_parameter<double>(
-    "path_soft_gate_dist_m", cfg.path_soft_gate_dist_m);
-  cfg.path_hard_gate_dist_m = node.declare_parameter<double>(
-    "path_hard_gate_dist_m", cfg.path_hard_gate_dist_m);
-  cfg.path_pull_gain = node.declare_parameter<double>(
-    "path_pull_gain", cfg.path_pull_gain);
-  cfg.use_path_yaw_prior = node.declare_parameter<bool>(
-    "use_path_yaw_prior", cfg.use_path_yaw_prior);
-  cfg.path_yaw_gain = node.declare_parameter<double>(
-    "path_yaw_gain", cfg.path_yaw_gain);
-  cfg.use_odom_yaw_prior = node.declare_parameter<bool>(
-    "use_odom_yaw_prior", cfg.use_odom_yaw_prior);
-  cfg.odom_yaw_prior_sigma_deg = node.declare_parameter<double>(
-    "odom_yaw_prior_sigma_deg", cfg.odom_yaw_prior_sigma_deg);
-  cfg.odom_yaw_prior_mix = node.declare_parameter<double>(
-    "odom_yaw_prior_mix", cfg.odom_yaw_prior_mix);
-  cfg.use_path_start_init_map_odom = node.declare_parameter<bool>(
-    "use_path_start_init_map_odom", cfg.use_path_start_init_map_odom);
-  cfg.path_start_init_x_offset = node.declare_parameter<double>(
-    "path_start_init_x_offset", cfg.path_start_init_x_offset);
-  cfg.path_start_init_y_offset = node.declare_parameter<double>(
-    "path_start_init_y_offset", cfg.path_start_init_y_offset);
-  cfg.path_start_init_yaw_offset = node.declare_parameter<double>(
-    "path_start_init_yaw_offset", cfg.path_start_init_yaw_offset);
-  cfg.use_path_prior = node.declare_parameter<bool>(
-    "use_path_prior", cfg.use_path_prior);
-  cfg.path_prior_sigma_m = node.declare_parameter<double>(
-    "path_prior_sigma_m", cfg.path_prior_sigma_m);
-  cfg.path_prior_mix_base = node.declare_parameter<double>(
-    "path_prior_mix_base", cfg.path_prior_mix_base);
-  cfg.path_prior_uncertainty_gain = node.declare_parameter<double>(
-    "path_prior_uncertainty_gain", cfg.path_prior_uncertainty_gain);
-  cfg.path_downsample_stride = node.declare_parameter<int>(
-    "path_downsample_stride", cfg.path_downsample_stride);
-  cfg.path_local_search_window = node.declare_parameter<int>(
-    "path_local_search_window", cfg.path_local_search_window);
-  cfg.path_local_failover_dist_m = node.declare_parameter<double>(
-    "path_local_failover_dist_m", cfg.path_local_failover_dist_m);
-  cfg.debug = node.declare_parameter<bool>("debug", cfg.debug);
+    assign_yaml_if_present(node, "num_particles", cfg.num_particles);
+    assign_yaml_if_present(node, "odom_topic", cfg.odom_topic);
+    assign_yaml_if_present(node, "lane_center_topic", cfg.lane_center_topic);
+    assign_yaml_if_present(
+      node, "global_pose_stamped_topic", cfg.global_pose_stamped_topic);
+    assign_yaml_if_present(node, "motion_xy_noise", cfg.motion_xy_noise);
+    assign_yaml_if_present(node, "motion_yaw_noise_deg", cfg.motion_yaw_noise_deg);
+    assign_yaml_if_present(node, "init_sigma_xy", cfg.init_sigma_xy);
+    assign_yaml_if_present(node, "init_sigma_yaw_deg", cfg.init_sigma_yaw_deg);
+    assign_yaml_if_present(node, "max_lane_points", cfg.max_lane_points);
+    assign_yaml_if_present(node, "occ_high", cfg.occ_high);
+    assign_yaml_if_present(node, "occ_mid", cfg.occ_mid);
+    assign_yaml_if_present(node, "max_worker_threads", cfg.max_worker_threads);
+    assign_yaml_if_present(node, "likelihood_sigma", cfg.likelihood_sigma);
+    assign_yaml_if_present(
+      node, "reset_on_weight_collapse", cfg.reset_on_weight_collapse);
+    assign_yaml_if_present(node, "init_mode", cfg.init_mode);
+    assign_yaml_if_present(node, "init_allow_unknown", cfg.init_allow_unknown);
+    assign_yaml_if_present(node, "tf_parent_frame", cfg.tf_parent_frame);
+    assign_yaml_if_present(node, "tf_child_frame", cfg.tf_child_frame);
+    assign_yaml_if_present(node, "publish_map_odom_tf", cfg.publish_map_odom_tf);
+    assign_yaml_if_present(node, "map_odom_smoothing_gain", cfg.map_odom_smoothing_gain);
+    assign_yaml_if_present(node, "max_map_odom_yaw_step_deg", cfg.max_map_odom_yaw_step_deg);
+    assign_yaml_if_present(node, "pose_gate_dist_m", cfg.pose_gate_dist_m);
+    assign_yaml_if_present(node, "pose_gate_yaw_deg", cfg.pose_gate_yaw_deg);
+    assign_yaml_if_present(node, "jump_dist_thresh_m", cfg.jump_dist_thresh_m);
+    assign_yaml_if_present(node, "jump_yaw_thresh_deg", cfg.jump_yaw_thresh_deg);
+    assign_yaml_if_present(node, "max_pose_speed_mps", cfg.max_pose_speed_mps);
+    assign_yaml_if_present(node, "max_pose_yaw_rate_deg_s", cfg.max_pose_yaw_rate_deg_s);
+    assign_yaml_if_present(node, "relocalize_required_frames", cfg.relocalize_required_frames);
+    assign_yaml_if_present(node, "ema_alpha_min", cfg.ema_alpha_min);
+    assign_yaml_if_present(node, "ema_alpha_max", cfg.ema_alpha_max);
+    assign_yaml_if_present(node, "use_path_proximity_filter", cfg.use_path_proximity_filter);
+    assign_yaml_if_present(node, "global_path_topic", cfg.global_path_topic);
+    assign_yaml_if_present(node, "path_soft_gate_dist_m", cfg.path_soft_gate_dist_m);
+    assign_yaml_if_present(node, "path_hard_gate_dist_m", cfg.path_hard_gate_dist_m);
+    assign_yaml_if_present(node, "path_pull_gain", cfg.path_pull_gain);
+    assign_yaml_if_present(node, "use_path_yaw_prior", cfg.use_path_yaw_prior);
+    assign_yaml_if_present(node, "path_yaw_gain", cfg.path_yaw_gain);
+    assign_yaml_if_present(node, "use_odom_yaw_prior", cfg.use_odom_yaw_prior);
+    assign_yaml_if_present(node, "odom_yaw_prior_sigma_deg", cfg.odom_yaw_prior_sigma_deg);
+    assign_yaml_if_present(node, "odom_yaw_prior_mix", cfg.odom_yaw_prior_mix);
+    assign_yaml_if_present(
+      node, "use_path_start_init_map_odom", cfg.use_path_start_init_map_odom);
+    assign_yaml_if_present(node, "path_start_init_x_offset", cfg.path_start_init_x_offset);
+    assign_yaml_if_present(node, "path_start_init_y_offset", cfg.path_start_init_y_offset);
+    assign_yaml_if_present(node, "path_start_init_yaw_offset", cfg.path_start_init_yaw_offset);
+    assign_yaml_if_present(node, "use_path_prior", cfg.use_path_prior);
+    assign_yaml_if_present(node, "path_prior_sigma_m", cfg.path_prior_sigma_m);
+    assign_yaml_if_present(node, "path_prior_mix_base", cfg.path_prior_mix_base);
+    assign_yaml_if_present(
+      node, "path_prior_uncertainty_gain", cfg.path_prior_uncertainty_gain);
+    assign_yaml_if_present(node, "path_downsample_stride", cfg.path_downsample_stride);
+    assign_yaml_if_present(node, "path_local_search_window", cfg.path_local_search_window);
+    assign_yaml_if_present(node, "path_local_failover_dist_m", cfg.path_local_failover_dist_m);
+    assign_yaml_if_present(node, "lane_fresh_timeout_s", cfg.lane_fresh_timeout_s);
+    assign_yaml_if_present(
+      node, "lane_min_points_for_update", cfg.lane_min_points_for_update);
+    assign_yaml_if_present(node, "dominance_thresh", cfg.dominance_thresh);
+    assign_yaml_if_present(node, "debug", cfg.debug);
+  } catch (const YAML::Exception &e) {
+    throw std::runtime_error(
+      "failed to load LanePF config '" + config_path + "': " + e.what());
+  } catch (const std::exception &e) {
+    throw std::runtime_error(
+      "failed to load LanePF config '" + config_path + "': " + e.what());
+  }
 
   if (cfg.num_particles <= 0) cfg.num_particles = 500;
   if (cfg.max_lane_points <= 0) cfg.max_lane_points = 60;
@@ -259,15 +334,6 @@ LanePFConfig load_lane_pf_config(rclcpp::Node &node)
   if (cfg.path_downsample_stride < 1) cfg.path_downsample_stride = 1;
   if (cfg.path_local_search_window < 0) cfg.path_local_search_window = 0;
   if (cfg.path_local_failover_dist_m < 0.10) cfg.path_local_failover_dist_m = 0.10;
-
-  // cmh config 추가된 파라미터 
-
-  cfg.lane_fresh_timeout_s = node.declare_parameter<double>(
-    "lane_fresh_timeout_s", cfg.lane_fresh_timeout_s);
-  cfg.lane_min_points_for_update = node.declare_parameter<int>(
-    "lane_min_points_for_update", cfg.lane_min_points_for_update);
-  cfg.dominance_thresh = node.declare_parameter<double>(
-    "dominance_thresh", cfg.dominance_thresh);
 
   if (cfg.lane_fresh_timeout_s < 0.05) cfg.lane_fresh_timeout_s = 0.05;
   if (cfg.lane_min_points_for_update < 1) cfg.lane_min_points_for_update = 1;
@@ -1011,14 +1077,14 @@ private:
   std::vector<double> new_weights_;
 };
 
-class LanePFLocalizerNoMod : public rclcpp::Node
+class LanePFLocalizer : public rclcpp::Node
 {
 public:
-  LanePFLocalizerNoMod()
-  : Node("new_lane_pf_localizer_nomod"),
+  LanePFLocalizer()
+  : Node("LanePFLocalizer"),
     rng_(std::random_device{}())
   {
-    cfg_ = load_lane_pf_config(*this);
+    cfg_ = load_lane_pf_config(config_file_path_);
     map_odom_smoothing_gain_ = std::clamp(cfg_.map_odom_smoothing_gain, 0.0, 1.0);
     max_map_odom_yaw_step_ =
       std::max(0.5, cfg_.max_map_odom_yaw_step_deg) * M_PI / 180.0;
@@ -1030,26 +1096,27 @@ public:
 
     RCLCPP_INFO(
       this->get_logger(),
-      "PF Localizer NoMod: N=%d, odom_topic=%s",
+      "LanePFLocalizer: config=%s, N=%d, odom_topic=%s",
+      config_file_path_.c_str(),
       cfg_.num_particles,
       cfg_.odom_topic.c_str());
 
     map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
       "/map", rclcpp::QoS(1).transient_local(),
-      std::bind(&LanePFLocalizerNoMod::map_callback, this, _1));
+      std::bind(&LanePFLocalizer::map_callback, this, _1));
 
     odom_sub_ = this->create_subscription<OdomMsg>(
       cfg_.odom_topic,
       rclcpp::SensorDataQoS(),
-      std::bind(&LanePFLocalizerNoMod::odom_callback, this, _1));
+      std::bind(&LanePFLocalizer::odom_callback, this, _1));
     lane_sub_ = this->create_subscription<LaneMsg>(
       cfg_.lane_center_topic,
       rclcpp::SensorDataQoS(),
-      std::bind(&LanePFLocalizerNoMod::lane_callback, this, _1));
+      std::bind(&LanePFLocalizer::lane_callback, this, _1));
     path_sub_ = this->create_subscription<PathMsg>(
       cfg_.global_path_topic,
       rclcpp::QoS(10),
-      std::bind(&LanePFLocalizerNoMod::path_callback, this, _1));
+      std::bind(&LanePFLocalizer::path_callback, this, _1));
 
     global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
       cfg_.global_pose_stamped_topic, 10);
@@ -1777,6 +1844,7 @@ private:
   }
 
   LanePFConfig cfg_;
+  std::string config_file_path_;
   LanePFMapModel map_model_;
   LanePFMeasurementBuffer lane_buffer_;
   LaneParticleFilter particle_filter_;
@@ -1828,7 +1896,7 @@ int main(int argc, char **argv)
 {
   rclcpp::init(argc, argv);
   rclcpp::executors::MultiThreadedExecutor executor;
-  auto node = std::make_shared<LanePFLocalizerNoMod>();
+  auto node = std::make_shared<LanePFLocalizer>();
   executor.add_node(node);
   executor.spin();
   rclcpp::shutdown();
