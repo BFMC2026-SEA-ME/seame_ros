@@ -45,9 +45,9 @@
     centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
     centerline_model_ref_x: 0.50 # 이전 프레임과 비교할 대표 전방거리 [m]
     centerline_model_min_points: 6 # 모델(기울기) 비교를 수행하기 위한 최소 centerline 포인트 수
-    centerline_max_slope_delta_deg: 12.0 # 이전 프레임 대비 중심선 기울기 변화 허용치
+    centerline_max_slope_delta_deg: 15.0 # 이전 프레임 대비 중심선 기울기 변화 허용치
     centerline_max_ref_y_delta: 0.08 # ref_x에서 중심선 lateral 변화 허용치 [m]
-    centerline_fit_rms_max: 0.03 # 중심선을 직선으로 근사했을 때 허용 RMS 오차 [m]
+    centerline_fit_rms_max: 0.04 # 중심선을 직선으로 근사했을 때 허용 RMS 오차 [m]
     centerline_reuse_previous_on_reject: true # 현재 프레임이 튀면 이전 중심선을 유지
 
     
