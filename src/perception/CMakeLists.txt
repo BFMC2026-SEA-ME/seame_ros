@@ -129,7 +129,6 @@ install(TARGETS
 )
 
 install(PROGRAMS
-  scripts/ipm_lane_detection.py
   scripts/checkerboard_extrinsics_calibrator.py
   scripts/lab_map_making.py
   DESTINATION lib/${PROJECT_NAME}
