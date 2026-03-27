@@ -4,8 +4,9 @@ Launch global planning and control nodes together.
 Usage: ros2 launch <package> global_follow.launch.py [use_rviz:=true] [use_map_odom:=true]
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, RegisterEventHandler
 from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessStart
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import os
@@ -14,12 +15,6 @@ from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description() -> LaunchDescription:
-    # CameraNode = Node(
-    #     package="perception",
-    #     executable="CameraProcessing",
-    #     name="CameraProcessing_node",
-    #     output="screen",
-    # )
 
     use_map_odom_arg = DeclareLaunchArgument(
         "use_map_odom",
@@ -53,7 +48,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode", # planning 모드 선택 
-        default_value="default",
+        default_value="click_node",
         description="Planning mode: default | click_node | local",
         # default : follow global path with lane keep
         # click_node : replan to clicked node
@@ -61,25 +56,19 @@ def generate_launch_description() -> LaunchDescription:
     )
     use_sim_time = LaunchConfiguration("use_sim_time")
 
-    # perception 파라미터 경로 (perception -> src/Params fallback)
+    # perception lane filtering config 경로
+    # ipm_lane_detection_cpp는 이 파일을 ROS2 표준 params 파일이 아니라
+    # 자체 YAML config로 읽으므로, parameters 리스트에 직접 넣지 않는다.
     perception_share = get_package_share_directory("perception")
     repo_root = Path(__file__).resolve().parent.parent
     params_dir = repo_root / "src" / "Params"
-    lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
+    lane_filtering_param = str(params_dir / "lane_filtering.yaml")
     if not os.path.exists(lane_filtering_param):
-        lane_filtering_param = str(params_dir / "lane_filtering.yaml")
+        lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
 
-    # map image 경로 (repo map 우선, 없으면 perception share)
-    map_image_path = None
-    for candidate in (
-        repo_root / "src" / "map" / "lab" / "lab_track.pgm",
-        repo_root / "src" / "map" / "lab" / "lab_track.png",
-        Path(perception_share) / "maps" / "lab_track.pgm",
-        Path(perception_share) / "maps" / "lab_track.png",
-    ):
-        if candidate.exists():
-            map_image_path = candidate
-            break
+
+    # 사용할 맵 이미지 파일명.
+    map_image_name = "lab_track.pgm"
 
     # graphml 경로 (repo 우선, 없으면 perception share)
     graphml_path = None
@@ -114,85 +103,42 @@ def generate_launch_description() -> LaunchDescription:
         description="Frame id for precomputed path (default/local mode)",
     )
 
-    lane_detection_params = []
-    if lane_filtering_param and os.path.exists(lane_filtering_param):
-        lane_detection_params.append(lane_filtering_param)
-    lane_detection_params.append({"use_sim_time": use_sim_time})
+    lane_detection_params = [{
+        "use_sim_time": use_sim_time,
+        "config_file": lane_filtering_param,
+    }]
     lane_detection_ipm = Node(
         package="perception",
         executable="ipm_lane_detection_cpp",
         name="lane_detection",
         parameters=lane_detection_params,
     )
-
+    
+    # Localizer 설정은 src/Params/LanePF.yaml에서 직접 읽는다.
     pf_localizer = Node(
         package="perception",
         executable="new_lane_pf_localizer_nomod",
-        name="pf_localizer",
+        name="LanePFLocalizer",
         parameters=[{
             "use_sim_time": use_sim_time,
-            "odom_topic": "/odometry/filtered",
-            "lane_center_topic": "/lane_points_base",
-            "global_pose_stamped_topic": "/global_pose",
-            "motion_xy_noise": 0.01,
-            "motion_yaw_noise_deg": 2.0,
-            "init_sigma_xy": 0.05,
-            "init_sigma_yaw_deg": 180.0,
-            "max_lane_points": 60,
-            "occ_high": 70,
-            "occ_mid": 30,
-            "max_worker_threads": 4,
-            "reset_on_weight_collapse": False,
-            "init_mode": "odom",
-            "init_allow_unknown": True,
-            "tf_parent_frame": "map",
-            "tf_child_frame": "odom",
-            "publish_map_odom_tf": True,
-            "map_odom_smoothing_gain": 0.30,
-            "max_map_odom_yaw_step_deg": 6.0,
-            "jump_dist_thresh_m": 1.20,
-            "jump_yaw_thresh_deg": 90.0,
-            "max_pose_speed_mps": 2.00,
-            "max_pose_yaw_rate_deg_s": 240.0,
-            "ema_alpha_min": 0.20,
-            "ema_alpha_max": 0.85,
-            "use_path_proximity_filter": True,
-            "global_path_topic": "/global_path",
-            "path_soft_gate_dist_m": 0.10,
-            "path_hard_gate_dist_m": 0.20,
-            "path_pull_gain": 0.65,
-            "use_odom_yaw_prior": True,
-            "odom_yaw_prior_sigma_deg": 10.0,
-            "odom_yaw_prior_mix": 0.6,
-            "use_path_start_init_map_odom": True,
-            "path_start_init_x_offset": 0.0,
-            "path_start_init_y_offset": 0.0,
-            "path_start_init_yaw_offset": 0.0,
-            "use_path_prior": True,
-            "path_prior_sigma_m": 0.12,
-            "path_prior_mix_base": 0.30,
-            "path_prior_uncertainty_gain": 0.60,
-            "path_downsample_stride": 3,
-            "path_local_search_window": 220,
-            "path_local_failover_dist_m": 1.00,
         }],
     )
 
     map_making_params = {
+        "image_path": map_image_name,
         "publish_map_to_odom_tf": False,
         "use_sim_time": use_sim_time,
     }
-    if map_image_path is not None:
-        map_making_params["image_path"] = str(map_image_path)
 
-    # map_making = Node(
-    #     package="perception",
-    #     executable="lab_map_making.py",
-    #     name="map_making",
-    #     output="screen",
-    #     parameters=[map_making_params],
-    # )
+    map_making = Node(
+        package="perception",
+        executable="lab_map_making.py",
+        name="map_making",
+        output="screen",
+        parameters=[map_making_params],
+    )
 
+    # Planning 노드 파라미터
     PlanningNode = Node(
         package="planning",
         executable="global_planning",
@@ -224,6 +170,7 @@ def generate_launch_description() -> LaunchDescription:
     config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml"))
     rviz_config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz"))
 
+    # Control 노드 파라미터 
     controlNode = Node(
         package="control",
         executable="global_control_node",
@@ -255,7 +202,22 @@ def generate_launch_description() -> LaunchDescription:
         name="rviz2",
         output="screen",
         arguments=["-d", LaunchConfiguration("rviz_config")],
+        # global_follow.rviz 안에 /map display가 포함되어 있어서
+        # use_rviz:=true 이면 RViz가 map 토픽도 함께 표시한다.
         condition=IfCondition(LaunchConfiguration("use_rviz")),
+    )
+
+    launch_remaining_nodes = RegisterEventHandler(
+        OnProcessStart( # map publisher를 먼저 띄운 뒤 나머지 노드와 RViz를 시작한다.
+            target_action=map_making,
+            on_start=[
+                lane_detection_ipm,
+                pf_localizer,
+                PlanningNode,
+                controlNode,
+                rviz_node,
+            ],
+        )
     )
 
     return LaunchDescription([
@@ -270,10 +232,6 @@ def generate_launch_description() -> LaunchDescription:
         planning_mode_arg,
         default_path_file_arg,
         default_path_frame_arg,
-        # map_making,
-        lane_detection_ipm,
-        pf_localizer,
-        PlanningNode,
-        controlNode,
-        rviz_node,
+        map_making,
+        launch_remaining_nodes,
     ])

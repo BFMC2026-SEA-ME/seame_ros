@@ -102,9 +102,10 @@ class WheelVImuOdom(Node):
         # Alignment / sign
         self.declare_parameter("yaw_offset_rad", 0.0)
         self.declare_parameter("yaw_invert", False)  # 대부분 /Imu가 ROS기준이면 False가 맞음
+        self.declare_parameter("yaw_scale", 1.02176)    # wz 스케일 보정 (odom_calibrator로 계산)
 
         # Scaling / clamps
-        self.declare_parameter("v_scale", 1.0)
+        self.declare_parameter("v_scale", 0.964915)
         self.declare_parameter("max_v_abs", 5.0)     # m/s (스케일카면 더 작게)
         self.declare_parameter("max_wz_abs", 10.0)   # rad/s
         self.declare_parameter("min_dt", 1e-4)
@@ -206,6 +207,9 @@ class WheelVImuOdom(Node):
             wz_meas = -wz_meas
 
         # yaw offset
+        yaw_scale = float(self.get_parameter("yaw_scale").value)
+        wz_meas *= yaw_scale
+
         yaw_offset = float(self.get_parameter("yaw_offset_rad").value)
         if yaw_meas is not None:
             yaw_meas = wrap_to_pi(yaw_meas + yaw_offset)

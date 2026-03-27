@@ -3,6 +3,8 @@ from launch_ros.actions import Node
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 
+# 카메라 노드 실행을 위한 런치 파일
+
 
 def generate_launch_description():
     camera_name = LaunchConfiguration('camera_name')

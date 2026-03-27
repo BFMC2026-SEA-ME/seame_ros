@@ -6,6 +6,7 @@ if(NOT CMAKE_CXX_STANDARD)
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 find_package(seame_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
@@ -75,6 +76,7 @@ target_include_directories(new_lane_pf_localizer_nomod
 )
 
 ament_target_dependencies(new_lane_pf_localizer_nomod
+  ament_index_cpp
   seame_msgs
   rclcpp
   geometry_msgs
@@ -82,6 +84,11 @@ ament_target_dependencies(new_lane_pf_localizer_nomod
   sensor_msgs
   tf2
   tf2_ros
+  yaml-cpp
+)
+
+target_link_libraries(new_lane_pf_localizer_nomod
+  yaml-cpp
 )
 
 add_executable(ipm_lane_detection_cpp
@@ -97,15 +104,18 @@ target_include_directories(ipm_lane_detection_cpp
 )
 
 ament_target_dependencies(ipm_lane_detection_cpp
+  ament_index_cpp
   seame_msgs
   rclcpp
   rcl_interfaces
   sensor_msgs
   cv_bridge
   OpenCV
+  yaml-cpp
 )
 
 target_link_libraries(ipm_lane_detection_cpp
+  yaml-cpp
   ${OpenCV_LIBRARIES}
 )
 
@@ -120,8 +130,15 @@ install(TARGETS
 
 install(PROGRAMS
   scripts/ipm_lane_detection.py
+  scripts/checkerboard_extrinsics_calibrator.py
   scripts/lab_map_making.py
   DESTINATION lib/${PROJECT_NAME}
+)
+
+install(FILES
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Params/lane_filtering.yaml
+  ${CMAKE_CURRENT_SOURCE_DIR}/../Params/LanePF.yaml
+  DESTINATION share/${PROJECT_NAME}/config
 )
 
 install(FILES
@@ -132,6 +149,7 @@ install(FILES
 )
 
 ament_export_dependencies(
+  ament_index_cpp
   rclcpp
   geometry_msgs
   nav_msgs
