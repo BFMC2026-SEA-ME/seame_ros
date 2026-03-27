@@ -32,25 +32,49 @@ class VehicleDetector(Node):
         self.detection_topic = str(self.get_parameter("detection_topic").value)
 
         # Detection params (base_link forward distance)
-        self.detect_min_xb = 0.40
-        self.detect_max_xb = 1.00
-        self.occupancy_ratio = 0.20
+        self.declare_parameter("detect_min_xb", 0.40)
+        self.declare_parameter("detect_max_xb", 1.00)
+        self.declare_parameter("occupancy_ratio", 0.20)
+        self.detect_min_xb = float(self.get_parameter("detect_min_xb").value)
+        self.detect_max_xb = float(self.get_parameter("detect_max_xb").value)
+        self.occupancy_ratio = float(self.get_parameter("occupancy_ratio").value)
 
         # Ground rejection
-        self.enable_height_filter = True
-        self.min_object_height_m = -0.05
+        self.declare_parameter("enable_height_filter", True)
+        self.declare_parameter("min_object_height_m", -0.05)
+        self.enable_height_filter = bool(self.get_parameter("enable_height_filter").value)
+        self.min_object_height_m = float(self.get_parameter("min_object_height_m").value)
 
         # Depth range
-        self.valid_depth_min = 0.10
-        self.valid_depth_max = 5.0
+        self.declare_parameter("valid_depth_min", 0.10)
+        self.declare_parameter("valid_depth_max", 5.0)
+        self.valid_depth_min = float(self.get_parameter("valid_depth_min").value)
+        self.valid_depth_max = float(self.get_parameter("valid_depth_max").value)
 
         # camera_link -> base_link extrinsic
-        # CHANGED: values aligned to seame_ros/src/Params/lane_filtering.yaml
-        #   cam_x=-0.032, cam_y=-0.01, cam_height=0.27, cam_pitch=0.3735005
-        self.cam_tx = -0.032       # CHANGED from 0.07
-        self.cam_ty = -0.01        # CHANGED from 0.0 (currently unused in this detector)
-        self.cam_tz = 0.27         # CHANGED from 0.2742
-        self.cam_pitch = 0.3735005 # CHANGED from 0.421149
+        # defaults aligned to seame_ros/src/Params/lane_filtering.yaml
+        self.declare_parameter("cam_tx", -0.032)
+        self.declare_parameter("cam_ty", -0.01)
+        self.declare_parameter("cam_tz", 0.27)
+        self.declare_parameter("cam_pitch", 0.3735005)
+        self.cam_tx = float(self.get_parameter("cam_tx").value)
+        self.cam_ty = float(self.get_parameter("cam_ty").value)
+        self.cam_tz = float(self.get_parameter("cam_tz").value)
+        self.cam_pitch = float(self.get_parameter("cam_pitch").value)
+
+        # ROI ratios (0.0 ~ 1.0)
+        self.declare_parameter("roi_y_min_ratio", 0.50)
+        self.declare_parameter("roi_y_max_ratio", 1.00)
+        self.declare_parameter("left_roi_x_min_ratio", 0.00)
+        self.declare_parameter("left_roi_x_max_ratio", 0.28)
+        self.declare_parameter("right_roi_x_min_ratio", 0.72)
+        self.declare_parameter("right_roi_x_max_ratio", 1.00)
+        self.roi_y_min_ratio = float(self.get_parameter("roi_y_min_ratio").value)
+        self.roi_y_max_ratio = float(self.get_parameter("roi_y_max_ratio").value)
+        self.left_roi_x_min_ratio = float(self.get_parameter("left_roi_x_min_ratio").value)
+        self.left_roi_x_max_ratio = float(self.get_parameter("left_roi_x_max_ratio").value)
+        self.right_roi_x_min_ratio = float(self.get_parameter("right_roi_x_min_ratio").value)
+        self.right_roi_x_max_ratio = float(self.get_parameter("right_roi_x_max_ratio").value)
 
         self.left_roi = None
         self.right_roi = None
@@ -78,7 +102,13 @@ class VehicleDetector(Node):
         self.get_logger().info(f"depth topic: {self.depth_topic}")
         self.get_logger().info(f"camera info topic: {self.camera_info_topic}")
         self.get_logger().info(
-            f"camera->base_link: tx={self.cam_tx:.3f}, tz={self.cam_tz:.3f}, pitch={math.degrees(self.cam_pitch):.2f}deg"
+            f"camera->base_link: tx={self.cam_tx:.3f}, ty={self.cam_ty:.3f}, "
+            f"tz={self.cam_tz:.3f}, pitch={math.degrees(self.cam_pitch):.2f}deg"
+        )
+        self.get_logger().info(
+            f"detect: x=[{self.detect_min_xb:.2f}, {self.detect_max_xb:.2f}] "
+            f"occ_ratio>={self.occupancy_ratio:.2f} "
+            f"height_filter={self.enable_height_filter} z>{self.min_object_height_m:.2f}"
         )
 
     def caminfo_callback(self, msg: CameraInfo):
@@ -121,6 +151,28 @@ class VehicleDetector(Node):
 
         return xb, zb, valid
 
+    @staticmethod
+    def _clip_ratio(value: float) -> float:
+        return max(0.0, min(1.0, value))
+
+    def _build_rois(self, width: int, height: int):
+        ly0 = int(height * self._clip_ratio(self.roi_y_min_ratio))
+        ly1 = int(height * self._clip_ratio(self.roi_y_max_ratio))
+        lx0 = int(width * self._clip_ratio(self.left_roi_x_min_ratio))
+        lx1 = int(width * self._clip_ratio(self.left_roi_x_max_ratio))
+        rx0 = int(width * self._clip_ratio(self.right_roi_x_min_ratio))
+        rx1 = int(width * self._clip_ratio(self.right_roi_x_max_ratio))
+
+        ly0 = max(0, min(height - 1, ly0))
+        ly1 = max(ly0 + 1, min(height, ly1))
+        lx0 = max(0, min(width - 1, lx0))
+        lx1 = max(lx0 + 1, min(width, lx1))
+        rx0 = max(0, min(width - 1, rx0))
+        rx1 = max(rx0 + 1, min(width, rx1))
+
+        self.left_roi = [lx0, ly0, lx1, ly1]
+        self.right_roi = [rx0, ly0, rx1, ly1]
+
     def check_occupied_base(self, depth_m: np.ndarray, roi):
         xb, zb, valid = self.roi_depth_to_base_xz(depth_m, roi)
         info = {"median_xb": None, "close_ratio": 0.0}
@@ -156,8 +208,7 @@ class VehicleDetector(Node):
 
             if self.left_roi is None:
                 h, w = depth_m.shape
-                self.left_roi = [int(w * 0.00), int(h * 0.50), int(w * 0.28), int(h)]
-                self.right_roi = [int(w * 0.72), int(h * 0.50), int(w), int(h)]
+                self._build_rois(w, h)
                 self.get_logger().info(f"ROI left={self.left_roi}, right={self.right_roi}, size={w}x{h}")
 
             left_occupied, left_info = self.check_occupied_base(depth_m, self.left_roi)

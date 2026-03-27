@@ -23,6 +23,23 @@ vehicle_detector:
     depth_topic: /d455f/d455f/aligned_depth_to_color/image_raw
     camera_info_topic: /d455f/d455f/color/camera_info
     detection_topic: /vehicle_detection
+    detect_min_xb: 0.55
+    detect_max_xb: 1.00
+    occupancy_ratio: 0.35
+    enable_height_filter: true
+    min_object_height_m: 0.02
+    valid_depth_min: 0.10
+    valid_depth_max: 5.0
+    cam_tx: -0.032
+    cam_ty: -0.01
+    cam_tz: 0.27
+    cam_pitch: 0.3735005
+    roi_y_min_ratio: 0.65
+    roi_y_max_ratio: 1.00
+    left_roi_x_min_ratio: 0.00
+    left_roi_x_max_ratio: 0.28
+    right_roi_x_min_ratio: 0.72
+    right_roi_x_max_ratio: 1.00
 
 legacy_command_to_ackermann:
   ros__parameters:
