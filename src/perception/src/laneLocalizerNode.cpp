@@ -1120,6 +1120,10 @@ public:
 
     global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
       cfg_.global_pose_stamped_topic, 10);
+    raw_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+      "/global_pose_pf_raw", 10);
+    path_filtered_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+      "/global_pose_pf_path_filtered", 10);
     particles_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
       "/lane_pf_particles", 10);
 
@@ -1542,9 +1546,10 @@ private:
 
   void publish_estimated_pose(const rclcpp::Time &stamp)
   {
-    LanePFPoseEstimate raw_est = particle_filter_.estimate_pose();
-    apply_path_proximity_filter(raw_est);
-    LanePFPoseEstimate est = raw_est;
+    const LanePFPoseEstimate pf_raw_est = particle_filter_.estimate_pose();
+    LanePFPoseEstimate path_filtered_est = pf_raw_est;
+    apply_path_proximity_filter(path_filtered_est);
+    LanePFPoseEstimate est = path_filtered_est;
 
     LanePFPoseEstimate map_seed{0.0, 0.0, 0.0};
     double best_weight = 0.0;
@@ -1553,7 +1558,7 @@ private:
       particle_filter_.best_particle_pose(map_seed, best_weight, second_weight);
 
     if (!stabilized_pose_valid_) {
-      stabilized_pose_ = raw_est;
+      stabilized_pose_ = path_filtered_est;
       stabilized_pose_valid_ = true;
       last_pose_stamp_ = stamp;
       prev_best_weight_ = best_weight;
@@ -1567,7 +1572,7 @@ private:
         }
       }
 
-      LanePFPoseEstimate candidate = raw_est;
+      LanePFPoseEstimate candidate = path_filtered_est;
       const double raw_dx = candidate.x - stabilized_pose_.x;
       const double raw_dy = candidate.y - stabilized_pose_.y;
       const double raw_dist = std::hypot(raw_dx, raw_dy);
@@ -1637,6 +1642,27 @@ private:
     msg.pose.covariance[0] = 0.05;
     msg.pose.covariance[7] = 0.05;
     msg.pose.covariance[35] = 0.01;
+
+    auto publish_debug_pose =
+      [&](const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr &pub,
+          const LanePFPoseEstimate &pose) {
+        geometry_msgs::msg::PoseStamped pose_msg;
+        pose_msg.header = msg.header;
+        pose_msg.pose.position.x = pose.x;
+        pose_msg.pose.position.y = pose.y;
+        pose_msg.pose.position.z = 0.0;
+
+        tf2::Quaternion pose_q;
+        pose_q.setRPY(0.0, 0.0, pose.yaw);
+        pose_msg.pose.orientation.x = pose_q.x();
+        pose_msg.pose.orientation.y = pose_q.y();
+        pose_msg.pose.orientation.z = pose_q.z();
+        pose_msg.pose.orientation.w = pose_q.w();
+        pub->publish(pose_msg);
+      };
+
+    publish_debug_pose(raw_pose_pub_, pf_raw_est);
+    publish_debug_pose(path_filtered_pose_pub_, path_filtered_est);
 
     geometry_msgs::msg::PoseStamped global_pose_stamped_msg;
     global_pose_stamped_msg.header = msg.header;
@@ -1885,6 +1911,8 @@ private:
   rclcpp::Subscription<PathMsg>::SharedPtr path_sub_;
 
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_stamped_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr raw_pose_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr path_filtered_pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_pub_;
 
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;

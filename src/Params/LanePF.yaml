@@ -98,17 +98,17 @@ LanePFLocalizer:
 
   # path_soft_gate_dist_m / path_hard_gate_dist_m:
   # path에서 멀어질수록 pose를 path 쪽으로 끌어당기는 거리 기준.
-  path_soft_gate_dist_m: 0.10
-  path_hard_gate_dist_m: 0.20
+  path_soft_gate_dist_m: 0.20
+  path_hard_gate_dist_m: 0.40
 
   # path_pull_gain:
   # path proximity filter가 pose를 끌어당기는 세기.
-  path_pull_gain: 0.65
+  path_pull_gain: 0.25
 
   # use_path_yaw_prior / path_yaw_gain:
   # path의 진행 방향을 pose yaw prior로 사용할지와 그 세기.
-  use_path_yaw_prior: true
-  path_yaw_gain: 0.35
+  use_path_yaw_prior: false
+  path_yaw_gain: 0.15
 
   # use_odom_yaw_prior / odom_yaw_prior_*:
   # odom yaw를 보조 prior로 사용할지 여부와 강도.
@@ -132,9 +132,9 @@ LanePFLocalizer:
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
-  path_prior_sigma_m: 0.12
-  path_prior_mix_base: 0.30
-  path_prior_uncertainty_gain: 0.60
+  path_prior_sigma_m: 0.18
+  path_prior_mix_base: 0.12
+  path_prior_uncertainty_gain: 0.25
 
   # path_downsample_stride:
   # path를 내부적으로 몇 점마다 샘플링해 사용할지.
