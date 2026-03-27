@@ -28,47 +28,11 @@ GlobalControlNode::GlobalControlNode()
   config_file_ = declare_parameter("config_file", config_file_);
   LoadParam();
 
-  // 파라미터도 ROS param으로 한번 더 덮어쓸 수 있게(원하면)
+  // 런치/디버깅에서 자주 바꾸는 최소 파라미터만 ROS param override로 남긴다.
   publish_markers_ = declare_parameter("publish_markers", publish_markers_);
   steer_debug_ = declare_parameter("steer_debug", steer_debug_);
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
-  cmd_topic_   = declare_parameter("cmd_topic",   cmd_topic_);
-  centerline_topic_ = declare_parameter("center_line_topic", centerline_topic_);
-  longitudinal_cmd_topic_ = declare_parameter("longitudinal_cmd_topic", longitudinal_cmd_topic_);
-  steer_sign_  = declare_parameter("steer_sign",  steer_sign_);
-  control_point_x_offset_ = declare_parameter("control_point_x_offset", control_point_x_offset_);
-  stop_at_goal_ = declare_parameter("stop_at_goal", stop_at_goal_);
-  goal_stop_dist_ = declare_parameter("goal_stop_dist", goal_stop_dist_);
-  goal_stop_index_window_ = declare_parameter("goal_stop_index_window", goal_stop_index_window_);
-  lane_enable_ = declare_parameter("lane_enable", lane_enable_);
-  lane_kp_ = declare_parameter("lane_kp", lane_kp_);
-  lane_max_add_ = declare_parameter("lane_max_add", lane_max_add_);
-  lane_alpha_ = declare_parameter("lane_alpha", lane_alpha_);
-  lane_timeout_s_ = declare_parameter("lane_timeout_s", lane_timeout_s_);
-  lane_min_x_ = declare_parameter("lane_min_x", lane_min_x_);
-  lane_max_x_ = declare_parameter("lane_max_x", lane_max_x_);
-  lane_target_x_ = declare_parameter("lane_target_x", lane_target_x_);
-  lane_target_window_ = declare_parameter("lane_target_window", lane_target_window_);
-  lane_max_abs_y_ = declare_parameter("lane_max_abs_y", lane_max_abs_y_);
-  lane_min_points_ = declare_parameter("lane_min_points", lane_min_points_);
-  lane_decay_ = declare_parameter("lane_decay", lane_decay_);
-  lane_y_bias_ = declare_parameter("lane_y_bias", lane_y_bias_);
-  lane_heading_kp_ = declare_parameter("lane_heading_kp", lane_heading_kp_);
-  lane_lateral_deadband_ = declare_parameter("lane_lateral_deadband", lane_lateral_deadband_);
-  lane_measurement_alpha_ = declare_parameter("lane_measurement_alpha", lane_measurement_alpha_);
-  lane_blend_y_jump_ = declare_parameter("lane_blend_y_jump", lane_blend_y_jump_);
-  lane_reject_y_jump_ = declare_parameter("lane_reject_y_jump", lane_reject_y_jump_);
-  lane_blend_heading_jump_rad_ = declare_parameter(
-    "lane_blend_heading_jump_rad", lane_blend_heading_jump_rad_);
-  lane_reject_heading_jump_rad_ = declare_parameter(
-    "lane_reject_heading_jump_rad", lane_reject_heading_jump_rad_);
-  lane_max_fit_rms_ = declare_parameter("lane_max_fit_rms", lane_max_fit_rms_);
-  strict_path_order_ = declare_parameter("strict_path_order", strict_path_order_);
-  max_index_advance_per_cycle_ = declare_parameter(
-    "max_index_advance_per_cycle", max_index_advance_per_cycle_);
-  max_target_advance_per_cycle_ = declare_parameter(
-    "max_target_advance_per_cycle", max_target_advance_per_cycle_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -961,10 +925,13 @@ void GlobalControlNode::LoadParam()
     if (node["max_target_advance_per_cycle"])
       max_target_advance_per_cycle_ = node["max_target_advance_per_cycle"].as<int>();
 
-    // (선택) topic override도 yaml에 넣고 싶으면
-    if (node["global_path_topic"])
+    if (node["path_topic"])
+      path_topic_         = node["path_topic"].as<std::string>();
+    else if (node["global_path_topic"])
       path_topic_         = node["global_path_topic"].as<std::string>();
-    if (node["global_pose_topic"])
+    if (node["pose_topic"])
+      pose_topic_         = node["pose_topic"].as<std::string>();
+    else if (node["global_pose_topic"])
       pose_topic_         = node["global_pose_topic"].as<std::string>();
     else if (node["odom_base_topic"])
       pose_topic_         = node["odom_base_topic"].as<std::string>();

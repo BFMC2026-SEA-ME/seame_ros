@@ -39,11 +39,6 @@ message(STATUS "tinyxml2 library: ${TINYXML2_LIBRARY}")
 # Targets
 # =========================
 
-add_executable(planning_node
-  src/planning_node.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/../global/global.cpp
-)
-
 add_executable(global_planning
   src/global_planning.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../global/global.cpp
@@ -52,13 +47,6 @@ add_executable(global_planning
 # =========================
 # Include dirs
 # =========================
-target_include_directories(planning_node PRIVATE
-  include
-  ${CMAKE_CURRENT_SOURCE_DIR}/..
-  ${OpenCV_INCLUDE_DIRS}
-  ${EIGEN3_INCLUDE_DIRS}
-)
-
 target_include_directories(global_planning PRIVATE
   include
   ${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -70,12 +58,6 @@ target_include_directories(global_planning PRIVATE
 # =========================
 # Link libs
 # =========================
-target_link_libraries(planning_node
-  Eigen3::Eigen
-  ${OpenCV_LIBRARIES}
-  yaml-cpp
-)
-
 target_link_libraries(global_planning
   Eigen3::Eigen
   ${OpenCV_LIBRARIES}
@@ -86,16 +68,6 @@ target_link_libraries(global_planning
 # =========================
 # ament deps
 # =========================
-ament_target_dependencies(planning_node
-  seame_msgs
-  rclcpp
-  geometry_msgs
-  nav_msgs
-  visualization_msgs
-  std_msgs
-  perception
-)
-
 ament_target_dependencies(global_planning
   seame_msgs
   rclcpp
@@ -112,7 +84,6 @@ ament_target_dependencies(global_planning
 # Install
 # =========================
 install(TARGETS
-  planning_node
   global_planning
   DESTINATION lib/${PROJECT_NAME}
 )
