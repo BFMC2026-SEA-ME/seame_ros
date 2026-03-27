@@ -44,13 +44,13 @@ class VehicleDetector(Node):
         self.valid_depth_min = 0.10
         self.valid_depth_max = 5.0
 
-        # camera_link -> base_link extrinsic (from rcCar_assembly/model.sdf)
-        # base_link pose: -0.152 0.0 0.0
-        # realsense_link pose: -0.082 0.0 0.2742, pitch=0.421149
-        self.cam_tx = 0.07
-        self.cam_ty = 0.0
-        self.cam_tz = 0.2742
-        self.cam_pitch = 0.421149
+        # camera_link -> base_link extrinsic
+        # CHANGED: values aligned to seame_ros/src/Params/lane_filtering.yaml
+        #   cam_x=-0.032, cam_y=-0.01, cam_height=0.27, cam_pitch=0.3735005
+        self.cam_tx = -0.032       # CHANGED from 0.07
+        self.cam_ty = -0.01        # CHANGED from 0.0 (currently unused in this detector)
+        self.cam_tz = 0.27         # CHANGED from 0.2742
+        self.cam_pitch = 0.3735005 # CHANGED from 0.421149
 
         self.left_roi = None
         self.right_roi = None
