@@ -1,0 +1,34 @@
+sequential_drive:
+  ros__parameters:
+    odom_topic: /odometry/filtered
+    command_topic: /parking/legacy_command
+    checkpoint_arrived_topic: /checkpoint_arrived
+    checkpoint_arrived_idx_topic: /checkpoint_arrived_idx
+    pause_topic: /parking/sequential_pause
+    parking_succeeded_topic: /parking/succeeded
+
+parking_orchestrator:
+  ros__parameters:
+    odom_topic: /odometry/filtered
+    detection_topic: /vehicle_detection
+    checkpoint_arrived_idx_topic: /checkpoint_arrived_idx
+    pause_topic: /parking/sequential_pause
+    succeeded_topic: /parking/succeeded
+    command_topic: /parking/legacy_command
+    path_preview_topic: /received_global_plan
+    compute_path_action_name: compute_path_to_pose
+
+vehicle_detector:
+  ros__parameters:
+    depth_topic: /d455f/d455f/aligned_depth_to_color/image_raw
+    camera_info_topic: /d455f/d455f/color/camera_info
+    detection_topic: /vehicle_detection
+
+legacy_command_to_ackermann:
+  ros__parameters:
+    input_topic: /parking/legacy_command
+    output_topic: /ackermann_cmd
+    publish_rate_hz: 20.0
+    command_timeout_sec: 0.5
+    steer_sign: -1.0
+    steer_in_degrees: true

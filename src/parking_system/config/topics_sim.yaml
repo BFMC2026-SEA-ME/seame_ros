@@ -1,0 +1,25 @@
+sequential_drive:
+  ros__parameters:
+    odom_topic: /odometry/global
+    command_topic: /automobile/command
+    checkpoint_arrived_topic: /checkpoint_arrived
+    checkpoint_arrived_idx_topic: /checkpoint_arrived_idx
+    pause_topic: /parking/sequential_pause
+    parking_succeeded_topic: /parking/succeeded
+
+parking_orchestrator:
+  ros__parameters:
+    odom_topic: /odometry/global
+    detection_topic: /vehicle_detection
+    checkpoint_arrived_idx_topic: /checkpoint_arrived_idx
+    pause_topic: /parking/sequential_pause
+    succeeded_topic: /parking/succeeded
+    command_topic: /automobile/command
+    path_preview_topic: /received_global_plan
+    compute_path_action_name: compute_path_to_pose
+
+vehicle_detector:
+  ros__parameters:
+    depth_topic: /camera/aligned_depth_to_color/image_raw
+    camera_info_topic: /camera/color/camera_info
+    detection_topic: /vehicle_detection
