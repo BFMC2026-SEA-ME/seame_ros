@@ -192,8 +192,8 @@ ekf_filter_node:
                       false, false, false]
         imu0_nodelay: false
         imu0_differential: false
-# [한국어] BNO055의 yaw를 절대값으로 쓰므로 false 권장
-        imu0_relative: false
+# [한국어] 시작 시점 yaw를 odom 축 기준 0으로 맞추려면 true가 더 안전하다.
+        imu0_relative: true
         imu0_queue_size: 5
         imu0_pose_rejection_threshold: 0.8                 # Note the difference in parameter names
         imu0_twist_rejection_threshold: 0.8                #
@@ -203,8 +203,8 @@ ekf_filter_node:
 # this to true, and *make sure* your data conforms to REP-103, specifically, that the data is in ENU frame.
         imu0_remove_gravitational_acceleration: true
 
-        imu1: /d455f/d455f/imu
-# [한국어] imu1: RealSense D455 (yaw_rate만 사용)
+        imu1: /imu_base
+# [한국어] imu1: RealSense D455 IMU를 base_link 기준으로 회전한 yaw_rate 입력
         imu1_config: [false, false, false,
                       false, false, false,
                       false, false, false,

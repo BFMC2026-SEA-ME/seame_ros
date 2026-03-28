@@ -26,6 +26,12 @@ from launch.actions import DeclareLaunchArgument
 def generate_launch_description():
     return LaunchDescription([
         launch_ros.actions.Node(
+            package='planning',
+            executable='replace_imu.py',
+            name='imu_to_base_link',
+            output='screen',
+        ),
+        launch_ros.actions.Node(
             package='robot_localization',
             executable='ekf_node',
             name='ekf_filter_node',
