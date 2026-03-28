@@ -112,7 +112,7 @@ LanePFLocalizer:
 
   # use_odom_yaw_prior / odom_yaw_prior_*:
   # odom yaw를 보조 prior로 사용할지 여부와 강도.
-  use_odom_yaw_prior: true
+  use_odom_yaw_prior: false
   odom_yaw_prior_sigma_deg: 10.0
   odom_yaw_prior_mix: 0.6
 
