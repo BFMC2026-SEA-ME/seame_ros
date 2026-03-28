@@ -89,8 +89,8 @@ LanePFLocalizer:
 
   # ema_alpha_min / ema_alpha_max:
   # 최종 pose를 안정화할 때 사용하는 EMA 범위.
-  ema_alpha_min: 0.20
-  ema_alpha_max: 0.85
+  ema_alpha_min: 0.55
+  ema_alpha_max: 0.95
 
   # use_path_proximity_filter:
   # PF 결과 pose를 global path 주변으로 당길지 여부.
