@@ -42,7 +42,11 @@ LanePFLocalizer:
 
   # likelihood_sigma:
   # lane point와 map이 얼마나 떨어져도 "맞는 편"으로 볼지 정하는 sigma.
-  likelihood_sigma: 0.007
+  likelihood_sigma: 0.025
+
+  # likelihood_gain:
+  # 점수 차이를 PF weight에 얼마나 강하게 반영할지 정하는 gain.
+  likelihood_gain: 6.0
 
   # reset_on_weight_collapse:
   # particle weight가 완전히 붕괴했을 때 filter를 초기화할지 여부.
@@ -156,6 +160,10 @@ LanePFLocalizer:
   # dominance_thresh:
   # particle 최고 가중치가 얼마나 우세해야 confident하다고 볼지 기준.
   dominance_thresh: 0.05
+
+  # cluster_mass_thresh:
+  # top1/top2 차이가 작아도, 한 클러스터에 weight가 충분히 모이면 confident로 본다.
+  cluster_mass_thresh: 0.60
 
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.

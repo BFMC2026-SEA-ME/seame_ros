@@ -171,6 +171,7 @@ struct LanePFConfig
   int occ_mid = 30;
   int max_worker_threads = 4;
   double likelihood_sigma = 0.007; // 맵과의 매칭에서 거리 0.1m 정도까지는 높은 점수 주고, 그 이상은 급격히 낮아지도록 (맵이 완벽하지 않으므로 어느정도 퍼짐 허용)
+  double likelihood_gain = 6.0;
 
   bool reset_on_weight_collapse = false;
   std::string init_mode = "odom";
@@ -223,6 +224,7 @@ struct LanePFConfig
   double lane_fresh_timeout_s = 0.20;     // lane callback이 끊기면 0.2s 내 업데이트 금지
   int    lane_min_points_for_update = 12; // 포인트 너무 적으면 업데이트 금지
   double dominance_thresh = 0.05;         // 너무 낮으면 커브에서 더 흔들릴 수도 
+  double cluster_mass_thresh = 0.60;      // best-second가 평평해도 한 클러스터에 weight가 모이면 confident로 본다.
   bool debug = false;                     // 디버그 로그 출력 여부
 };
 
@@ -252,6 +254,7 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
     assign_yaml_if_present(node, "occ_mid", cfg.occ_mid);
     assign_yaml_if_present(node, "max_worker_threads", cfg.max_worker_threads);
     assign_yaml_if_present(node, "likelihood_sigma", cfg.likelihood_sigma);
+    assign_yaml_if_present(node, "likelihood_gain", cfg.likelihood_gain);
     assign_yaml_if_present(
       node, "reset_on_weight_collapse", cfg.reset_on_weight_collapse);
     assign_yaml_if_present(node, "init_mode", cfg.init_mode);
@@ -297,6 +300,7 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
     assign_yaml_if_present(
       node, "lane_min_points_for_update", cfg.lane_min_points_for_update);
     assign_yaml_if_present(node, "dominance_thresh", cfg.dominance_thresh);
+    assign_yaml_if_present(node, "cluster_mass_thresh", cfg.cluster_mass_thresh);
     assign_yaml_if_present(node, "debug", cfg.debug);
   } catch (const YAML::Exception &e) {
     throw std::runtime_error(
@@ -310,6 +314,7 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
   if (cfg.max_lane_points <= 0) cfg.max_lane_points = 60;
   if (cfg.max_worker_threads <= 0) cfg.max_worker_threads = 1;
   if (cfg.likelihood_sigma <= 1e-6) cfg.likelihood_sigma = 0.22;
+  if (cfg.likelihood_gain < 0.1) cfg.likelihood_gain = 0.1;
   if (cfg.pose_gate_dist_m < 0.05) cfg.pose_gate_dist_m = 0.05;
   if (cfg.pose_gate_yaw_deg < 1.0) cfg.pose_gate_yaw_deg = 1.0;
   if (cfg.jump_dist_thresh_m < cfg.pose_gate_dist_m) cfg.jump_dist_thresh_m = cfg.pose_gate_dist_m;
@@ -338,6 +343,7 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
   if (cfg.lane_fresh_timeout_s < 0.05) cfg.lane_fresh_timeout_s = 0.05;
   if (cfg.lane_min_points_for_update < 1) cfg.lane_min_points_for_update = 1;
   cfg.dominance_thresh = std::clamp(cfg.dominance_thresh, 0.0, 1.0);
+  cfg.cluster_mass_thresh = std::clamp(cfg.cluster_mass_thresh, 0.0, 1.0);
 
   return cfg;
 }
@@ -580,6 +586,7 @@ public:
     motion_yaw_noise_ = cfg.motion_yaw_noise_deg * M_PI / 180.0;
     init_sigma_xy_ = cfg.init_sigma_xy;
     init_sigma_yaw_ = cfg.init_sigma_yaw_deg * M_PI / 180.0;
+    likelihood_gain_ = cfg.likelihood_gain;
     max_worker_threads_ = cfg.max_worker_threads;
     // Reuse gate params as dominant-cluster bounds around MAP particle.
     cluster_dist_ = std::max(0.05, cfg.pose_gate_dist_m);
@@ -749,7 +756,9 @@ public:
         } else {
           // normalize by points to keep values numerically sane
           const double avg_ll = ll / static_cast<double>(used);
-          new_weights_[i] = weights_[i] * std::exp(avg_ll);
+          const double sharpened_ll =
+            std::clamp(avg_ll * likelihood_gain_, std::log(kEps), 0.0);
+          new_weights_[i] = weights_[i] * std::exp(sharpened_ll);
         }
       }
     };
@@ -982,6 +991,49 @@ public:
     return true;
   }
 
+  bool cluster_weight_stats(
+    double ref_x,
+    double ref_y,
+    double ref_yaw,
+    double gate_dist,
+    double gate_yaw,
+    double &cluster_mass,
+    double &cluster_rms_xy) const
+  {
+    if (particles_.empty() || weights_.empty()) {
+      return false;
+    }
+
+    const double gate_dist_sq = gate_dist * gate_dist;
+    cluster_mass = 0.0;
+    double sum_wd2 = 0.0;
+
+    for (int i = 0; i < N_; ++i) {
+      const double dx = particles_[i].x - ref_x;
+      const double dy = particles_[i].y - ref_y;
+      if ((dx * dx + dy * dy) > gate_dist_sq) {
+        continue;
+      }
+
+      const double dyaw = std::abs(normalize_angle(particles_[i].yaw - ref_yaw));
+      if (dyaw > gate_yaw) {
+        continue;
+      }
+
+      const double w = weights_[i];
+      cluster_mass += w;
+      sum_wd2 += w * (dx * dx + dy * dy);
+    }
+
+    if (cluster_mass <= 1e-12) {
+      cluster_rms_xy = std::numeric_limits<double>::infinity();
+      return false;
+    }
+
+    cluster_rms_xy = std::sqrt(sum_wd2 / cluster_mass);
+    return true;
+  }
+
   LanePFPoseEstimate estimate_pose() const
   {
     if (particles_.empty() || weights_.empty()) {
@@ -1066,6 +1118,7 @@ private:
   double motion_yaw_noise_{0.0};
   double init_sigma_xy_{0.0};
   double init_sigma_yaw_{0.0};
+  double likelihood_gain_{1.0};
   int max_worker_threads_{1};
   double cluster_dist_{0.60};
   double cluster_yaw_{40.0 * M_PI / 180.0};
@@ -1556,6 +1609,17 @@ private:
     double second_weight = 0.0;
     const bool has_seed =
       particle_filter_.best_particle_pose(map_seed, best_weight, second_weight);
+    double cluster_mass = 0.0;
+    double cluster_rms_xy = std::numeric_limits<double>::infinity();
+    const bool has_cluster_stats = has_seed &&
+      particle_filter_.cluster_weight_stats(
+        map_seed.x,
+        map_seed.y,
+        map_seed.yaw,
+        cfg_.pose_gate_dist_m,
+        cfg_.pose_gate_yaw_deg * M_PI / 180.0,
+        cluster_mass,
+        cluster_rms_xy);
 
     if (!stabilized_pose_valid_) {
       stabilized_pose_ = path_filtered_est;
@@ -1604,6 +1668,9 @@ private:
       }
 
       double confidence = 0.5 * dominance + 0.5 * weight_stability;
+      if (has_cluster_stats) {
+        confidence = 0.35 * dominance + 0.35 * weight_stability + 0.30 * cluster_mass;
+      }
       if (large_jump) {
         confidence *= 0.6;
       }
@@ -1731,7 +1798,8 @@ private:
       if (has_seed && best_weight > 1e-12) {
         dominance = std::clamp((best_weight - second_weight) / best_weight, 0.0, 1.0);
       }
-      const bool pf_confident = (dominance >= cfg_.dominance_thresh);
+      const bool pf_confident = (dominance >= cfg_.dominance_thresh) ||
+        (has_cluster_stats && cluster_mass >= cfg_.cluster_mass_thresh);
 
       // (4) Jump gate vs current map->odom (if already valid)
       bool is_jump = false;
@@ -1770,13 +1838,16 @@ private:
           this->get_logger(),
           *this->get_clock(),
           1000,  // ms
-          "[gate] fresh=%d age=%.3f pts=%d(min=%d) dom=%.2f(th=%.2f) jump=%d jc=%d/%d allow=%d map_odom_valid=%d",
+          "[gate] fresh=%d age=%.3f pts=%d(min=%d) dom=%.2f(th=%.2f) mass=%.2f(th=%.2f) rms=%.3f jump=%d jc=%d/%d allow=%d map_odom_valid=%d",
           lane_fresh ? 1 : 0,
           last_lane_stamp_valid_ ? (stamp - last_lane_stamp_).seconds() : -1.0,
           last_lane_point_count_,
           cfg_.lane_min_points_for_update,
           dominance,
           cfg_.dominance_thresh,
+          has_cluster_stats ? cluster_mass : 0.0,
+          cfg_.cluster_mass_thresh,
+          has_cluster_stats ? cluster_rms_xy : -1.0,
           is_jump ? 1 : 0,
           jump_consistent_count_,
           cfg_.relocalize_required_frames,
