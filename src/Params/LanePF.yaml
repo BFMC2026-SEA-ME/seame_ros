@@ -18,8 +18,8 @@ LanePFLocalizer:
 
   # motion_xy_noise / motion_yaw_noise_deg:
   # odom 기반 예측 단계에 넣는 motion noise.
-  motion_xy_noise: 0.01
-  motion_yaw_noise_deg: 2.0
+  motion_xy_noise: 0.003
+  motion_yaw_noise_deg: 0.8
 
   # init_sigma_xy / init_sigma_yaw_deg:
   # PF 초기화 시 particle을 얼마나 넓게 퍼뜨릴지.
@@ -42,11 +42,11 @@ LanePFLocalizer:
 
   # likelihood_sigma:
   # lane point와 map이 얼마나 떨어져도 "맞는 편"으로 볼지 정하는 sigma.
-  likelihood_sigma: 0.025
+  likelihood_sigma: 0.018
 
   # likelihood_gain:
   # 점수 차이를 PF weight에 얼마나 강하게 반영할지 정하는 gain.
-  likelihood_gain: 6.0
+  likelihood_gain: 3.0
 
   # reset_on_weight_collapse:
   # particle weight가 완전히 붕괴했을 때 filter를 초기화할지 여부.
