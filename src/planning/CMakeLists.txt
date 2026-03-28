@@ -88,9 +88,4 @@ install(TARGETS
   DESTINATION lib/${PROJECT_NAME}
 )
 
-install(PROGRAMS
-  src/scripts/replace_imu.py
-  DESTINATION lib/${PROJECT_NAME}
-)
-
 ament_package()
