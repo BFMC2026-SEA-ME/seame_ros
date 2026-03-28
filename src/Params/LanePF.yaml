@@ -107,7 +107,7 @@ LanePFLocalizer:
 
   # use_path_yaw_prior / path_yaw_gain:
   # path의 진행 방향을 pose yaw prior로 사용할지와 그 세기.
-  use_path_yaw_prior: false
+  use_path_yaw_prior: true
   path_yaw_gain: 0.15
 
   # use_odom_yaw_prior / odom_yaw_prior_*:
