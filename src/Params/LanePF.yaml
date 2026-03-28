@@ -90,7 +90,7 @@ LanePFLocalizer:
 
   # use_path_proximity_filter:
   # PF 결과 pose를 global path 주변으로 당길지 여부.
-  use_path_proximity_filter: true
+  use_path_proximity_filter: false
 
   # global_path_topic:
   # global planner가 publish하는 path 입력 토픽.
@@ -118,7 +118,7 @@ LanePFLocalizer:
 
   # use_path_start_init_map_odom:
   # 시작 시 path 시작점을 기준으로 map->odom 초기 정렬을 할지 여부.
-  use_path_start_init_map_odom: true
+  use_path_start_init_map_odom: false
 
   # path_start_init_*_offset:
   # path 시작점과 실제 차량 시작점 사이의 초기 오차를 수동 보정하는 값.
@@ -128,7 +128,7 @@ LanePFLocalizer:
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.
-  use_path_prior: true
+  use_path_prior: false
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
