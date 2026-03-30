@@ -1,4 +1,1 @@
-ros2 bag record \
-  --static-topics-path topics.yaml \
-  --qos-profile-overrides-path qos.yaml \
-  -o my_bag
+./record_from_file.sh topics.txt qos.yaml my_bag

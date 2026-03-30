@@ -1,4 +1,0 @@
-static_topics_and_types_list:
-  - [/d455f/d455f/color/image_raw, sensor_msgs/msg/Image]
-  - [/d455f/d455f/color/camera_info, sensor_msgs/msg/CameraInfo]
-  - [/odometry/filtered, nav_msgs/msg/Odometry]
