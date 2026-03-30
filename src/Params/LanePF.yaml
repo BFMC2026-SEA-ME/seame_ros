@@ -2,7 +2,7 @@ LanePFLocalizer:
   # num_particles:
   # particle filter에서 유지할 particle 개수.
   # 값이 크면 안정적이지만 계산량이 늘어난다.
-  num_particles: 500
+  num_particles: 700
 
   # odom_topic:
   # 예측 단계에 사용할 odometry 입력 토픽.
@@ -16,10 +16,14 @@ LanePFLocalizer:
   # 최종 PF 추정 pose를 publish할 토픽.
   global_pose_stamped_topic: "/global_pose"
 
-  # motion_xy_noise / motion_yaw_noise_deg:
-  # odom 기반 예측 단계에 넣는 motion noise.
-  motion_xy_noise: 0.003
-  motion_yaw_noise_deg: 0.8
+  # motion_*:
+  # 기본 noise와 실제 이동량에 비례하는 adaptive motion noise.
+  motion_xy_noise_base: 0.0025
+  motion_xy_noise_per_meter: 0.010
+  motion_xy_noise_per_rad: 0.008
+  motion_yaw_noise_deg_base: 0.6
+  motion_yaw_noise_deg_per_meter: 1.0
+  motion_yaw_noise_deg_per_rad: 4.0
 
   # init_sigma_xy / init_sigma_yaw_deg:
   # PF 초기화 시 particle을 얼마나 넓게 퍼뜨릴지.
@@ -28,7 +32,13 @@ LanePFLocalizer:
 
   # max_lane_points:
   # lane point cloud에서 PF 업데이트에 사용할 최대 포인트 수.
-  max_lane_points: 60
+  max_lane_points: 80
+
+  # lane_point_*:
+  # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
+  lane_point_min_forward_x: 0.15
+  lane_point_max_forward_x: 1.80
+  lane_point_max_abs_lateral_y: 0.80
 
   # occ_high / occ_mid:
   # map occupancy를 해석할 때 사용할 임계값.
@@ -42,11 +52,11 @@ LanePFLocalizer:
 
   # likelihood_sigma:
   # lane point와 map이 얼마나 떨어져도 "맞는 편"으로 볼지 정하는 sigma.
-  likelihood_sigma: 0.018
+  likelihood_sigma: 0.035
 
   # likelihood_gain:
   # 점수 차이를 PF weight에 얼마나 강하게 반영할지 정하는 gain.
-  likelihood_gain: 3.0
+  likelihood_gain: 5.0
 
   # reset_on_weight_collapse:
   # particle weight가 완전히 붕괴했을 때 filter를 초기화할지 여부.
@@ -69,28 +79,29 @@ LanePFLocalizer:
   # PF가 map->odom TF를 publish할지 여부.
   publish_map_odom_tf: true
 
-  # map_odom_smoothing_gain:
-  # map->odom TF를 얼마나 천천히 따라가게 할지.
-  map_odom_smoothing_gain: 0.22
+  # map_odom_*_smoothing_gain:
+  # x/y와 yaw를 별도 gain으로 부드럽게 업데이트한다.
+  map_odom_xy_smoothing_gain: 0.28
+  map_odom_yaw_smoothing_gain: 0.12
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 4.0
+  max_map_odom_yaw_step_deg: 3.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
-  pose_gate_dist_m: 0.60
-  pose_gate_yaw_deg: 40.0
-  jump_dist_thresh_m: 1.20
-  jump_yaw_thresh_deg: 90.0
-  max_pose_speed_mps: 1.00
-  max_pose_yaw_rate_deg_s: 120.0
+  pose_gate_dist_m: 0.45
+  pose_gate_yaw_deg: 30.0
+  jump_dist_thresh_m: 0.80
+  jump_yaw_thresh_deg: 45.0
+  max_pose_speed_mps: 1.20
+  max_pose_yaw_rate_deg_s: 100.0
   relocalize_required_frames: 5
 
   # ema_alpha_min / ema_alpha_max:
   # 최종 pose를 안정화할 때 사용하는 EMA 범위.
-  ema_alpha_min: 0.25
-  ema_alpha_max: 0.65
+  ema_alpha_min: 0.18
+  ema_alpha_max: 0.55
 
   # use_path_proximity_filter:
   # PF 결과 pose를 global path 주변으로 당길지 여부.
@@ -117,8 +128,8 @@ LanePFLocalizer:
   # use_odom_yaw_prior / odom_yaw_prior_*:
   # odom yaw를 보조 prior로 사용할지 여부와 강도.
   use_odom_yaw_prior: true
-  odom_yaw_prior_sigma_deg: 10.0
-  odom_yaw_prior_mix: 0.6
+  odom_yaw_prior_sigma_deg: 8.0
+  odom_yaw_prior_mix: 0.45
 
   # use_path_start_init_map_odom:
   # 시작 시 path 시작점을 기준으로 map->odom 초기 정렬을 할지 여부.--> 이거 좀 중요함
@@ -151,7 +162,7 @@ LanePFLocalizer:
 
   # lane_fresh_timeout_s:
   # lane callback이 너무 오래 안 들어오면 lane 업데이트를 잠시 멈춘다.
-  lane_fresh_timeout_s: 0.20
+  lane_fresh_timeout_s: 0.18
 
   # lane_min_points_for_update:
   # lane point가 너무 적으면 PF correction을 하지 않는다.
@@ -159,7 +170,7 @@ LanePFLocalizer:
 
   # dominance_thresh:
   # particle 최고 가중치가 얼마나 우세해야 confident하다고 볼지 기준.
-  dominance_thresh: 0.05
+  dominance_thresh: 0.08
 
   # cluster_mass_thresh:
   # top1/top2 차이가 작아도, 한 클러스터에 weight가 충분히 모이면 confident로 본다.

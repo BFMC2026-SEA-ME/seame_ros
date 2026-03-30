@@ -123,7 +123,7 @@ ament_export_dependencies(rosidl_default_runtime)
 
 install(TARGETS
   CameraProcessing
-  new_lane_pf_localizer_nomod
+  lane_pf_localizer
   ipm_lane_detection_cpp
   DESTINATION lib/${PROJECT_NAME}
 )
