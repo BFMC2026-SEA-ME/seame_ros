@@ -25,24 +25,24 @@ vehicle_detector:
     camera_info_topic: /d455f/d455f/color/camera_info
     detection_topic: /vehicle_detection
     detect_min_xb: 0.20
-    detect_max_xb: 1.20
-    occupancy_ratio: 0.12
+    detect_max_xb: 1.00
+    occupancy_ratio: 0.03
     enable_height_filter: true
-    min_object_height_m: 0.01
+    min_object_height_m: -0.01
     enable_adaptive_ground_filter: true
-    ground_percentile: 20.0
-    ground_margin_m: 0.03
+    ground_percentile: 8.0
+    ground_margin_m: 0.00
     valid_depth_min: 0.10
     valid_depth_max: 5.0
     cam_tx: -0.032
     cam_ty: -0.01
     cam_tz: 0.195
     cam_pitch: 0.3735005
-    roi_y_min_ratio: 0.55
+    roi_y_min_ratio: 0.40
     roi_y_max_ratio: 1.00
     left_roi_x_min_ratio: 0.00
-    left_roi_x_max_ratio: 0.28
-    right_roi_x_min_ratio: 0.72
+    left_roi_x_max_ratio: 0.25
+    right_roi_x_min_ratio: 0.75
     right_roi_x_max_ratio: 1.00
 
 legacy_command_to_ackermann:
