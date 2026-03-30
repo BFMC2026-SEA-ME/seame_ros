@@ -1341,6 +1341,8 @@ private:
     particle_filter_.initialize_from_pose(map_x, map_y, map_yaw, rng_);
     pf_state_stamp_ = rclcpp::Time(odom_msg.header.stamp);
     pf_state_stamp_valid_ = true;
+    pf_history_.clear();
+    push_pf_snapshot(pf_state_stamp_);
     publish_filter_ = particle_filter_;
     publish_state_stamp_ = pf_state_stamp_;
     publish_state_stamp_valid_ = true;
@@ -1354,6 +1356,12 @@ private:
     double x;
     double y;
     double yaw;
+  };
+
+  struct PfSnapshot
+  {
+    rclcpp::Time stamp;
+    LaneParticleFilter filter;
   };
 
   void push_odom_to_buffer(const OdomMsg &odom_msg)
@@ -1486,6 +1494,52 @@ private:
     publish_state_stamp_valid_ = pf_state_stamp_valid_;
   }
 
+  void prune_pf_history(const rclcpp::Time &newest_stamp)
+  {
+    const rclcpp::Duration horizon = rclcpp::Duration::from_seconds(pf_history_horizon_s_);
+    while (!pf_history_.empty()) {
+      if ((newest_stamp - pf_history_.front().stamp) <= horizon) {
+        break;
+      }
+      pf_history_.pop_front();
+    }
+  }
+
+  void push_pf_snapshot(const rclcpp::Time &stamp)
+  {
+    if (!particle_filter_.initialized()) {
+      return;
+    }
+
+    if (!pf_history_.empty()) {
+      const double dt = (stamp - pf_history_.back().stamp).seconds();
+      if (dt >= 0.0 && dt < pf_snapshot_period_s_) {
+        pf_history_.back().stamp = stamp;
+        pf_history_.back().filter = particle_filter_;
+        prune_pf_history(stamp);
+        return;
+      }
+    }
+
+    pf_history_.push_back(PfSnapshot{stamp, particle_filter_});
+    prune_pf_history(stamp);
+  }
+
+  bool lookup_pf_snapshot(
+    const rclcpp::Time &stamp,
+    LaneParticleFilter &filter,
+    rclcpp::Time &snapshot_stamp) const
+  {
+    for (auto it = pf_history_.rbegin(); it != pf_history_.rend(); ++it) {
+      if (it->stamp <= stamp) {
+        filter = it->filter;
+        snapshot_stamp = it->stamp;
+        return true;
+      }
+    }
+    return false;
+  }
+
   void map_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
   {
     std::lock_guard<std::mutex> lock(pf_mutex_);
@@ -1558,18 +1612,37 @@ private:
     }
 
     const rclcpp::Time lane_stamp(lane_msg->header.stamp);
-    bool applied_on_latest_pf = false;
+    LaneParticleFilter measurement_filter = particle_filter_;
+    rclcpp::Time measurement_stamp = pf_state_stamp_;
+    rclcpp::Time target_pf_stamp = pf_state_stamp_;
+
     if (pf_state_stamp_valid_ && lane_stamp < pf_state_stamp_) {
-      applied_on_latest_pf = true;
-      RCLCPP_WARN_THROTTLE(
-        this->get_logger(),
-        *this->get_clock(),
-        2000,
-        "Late lane update: applying measurement at latest PF state | lane_stamp=%.3f pf_stamp=%.3f",
-        lane_stamp.seconds(),
-        pf_state_stamp_.seconds());
+      if (!lookup_pf_snapshot(lane_stamp, measurement_filter, measurement_stamp)) {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          2000,
+          "Skipping late lane update: no PF snapshot for lane_stamp=%.3f (pf_stamp=%.3f)",
+          lane_stamp.seconds(),
+          pf_state_stamp_.seconds());
+        return;
+      }
+
+      if (lane_stamp > measurement_stamp) {
+        if (!predict_filter_to_stamp(measurement_filter, measurement_stamp, lane_stamp)) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping late lane update: missing odom replay from %.3f to %.3f",
+            measurement_stamp.seconds(),
+            lane_stamp.seconds());
+          return;
+        }
+      }
+      measurement_stamp = lane_stamp;
     } else if (pf_state_stamp_valid_ && lane_stamp > pf_state_stamp_) {
-      if (!predict_filter_to_stamp(particle_filter_, pf_state_stamp_, lane_stamp)) {
+      if (!predict_filter_to_stamp(measurement_filter, pf_state_stamp_, lane_stamp)) {
         RCLCPP_WARN_THROTTLE(
           this->get_logger(),
           *this->get_clock(),
@@ -1579,18 +1652,18 @@ private:
           lane_stamp.seconds());
         return;
       }
+      measurement_stamp = lane_stamp;
+      target_pf_stamp = lane_stamp;
     }
 
     // lane 측정 메타 저장
-    last_lane_stamp_ = applied_on_latest_pf ? pf_state_stamp_ : lane_stamp;
+    last_lane_stamp_ = lane_stamp;
     last_lane_stamp_valid_ = true;
     last_lane_point_count_ = lane_buffer_.view().points_to_use; // 실제 사용된 포인트 개수
 
-    particle_filter_.update_weights(lane_buffer_.view(), map_model_);
+    measurement_filter.update_weights(lane_buffer_.view(), map_model_);
     if (cfg_.use_path_prior && !path_points_.empty()) {
-      // 각 particle의 위치와 path_points_ 간의 거리를 계산하여 가중치를 업데이트
-      // 여기서 path가 1차적으로 한번 개입됨 
-      particle_filter_.apply_path_prior( 
+      measurement_filter.apply_path_prior(
         path_points_,
         last_path_nearest_idx_valid_,
         last_path_nearest_idx_,
@@ -1603,8 +1676,7 @@ private:
     if (cfg_.use_odom_yaw_prior && map_odom_valid_) {
       OdomPoseSample odom_pose;
       double odom_yaw = 0.0;
-      const rclcpp::Time yaw_prior_stamp = applied_on_latest_pf ? pf_state_stamp_ : lane_stamp;
-      bool has_odom_pose = lookup_odom_pose(yaw_prior_stamp, odom_pose);
+      bool has_odom_pose = lookup_odom_pose(measurement_stamp, odom_pose);
       if (has_odom_pose) {
         odom_yaw = odom_pose.yaw;
       } else if (last_odom_valid_) {
@@ -1615,25 +1687,34 @@ private:
       if (has_odom_pose) {
         const double map_yaw_prior = normalize_angle(odom_yaw + map_odom_yaw_);
         const double sigma = cfg_.odom_yaw_prior_sigma_deg * M_PI / 180.0;
-        particle_filter_.apply_yaw_prior(map_yaw_prior, sigma, cfg_.odom_yaw_prior_mix);
+        measurement_filter.apply_yaw_prior(map_yaw_prior, sigma, cfg_.odom_yaw_prior_mix);
       }
     }
-    particle_filter_.normalize_weights(
+    measurement_filter.normalize_weights(
       cfg_.reset_on_weight_collapse,
       last_odom_valid_,
       last_odom_,
       rng_);
-    particle_filter_.resample_if_needed(rng_);
-    pf_state_stamp_ = applied_on_latest_pf ? pf_state_stamp_ : lane_stamp;
-    pf_state_stamp_valid_ = true;
-    if (last_odom_valid_) {
-      const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
-      if (latest_odom_stamp > pf_state_stamp_) {
-        if (predict_filter_to_stamp(particle_filter_, pf_state_stamp_, latest_odom_stamp)) {
-          pf_state_stamp_ = latest_odom_stamp;
-        }
+    measurement_filter.resample_if_needed(rng_);
+
+    if (target_pf_stamp > measurement_stamp) {
+      if (!predict_filter_to_stamp(measurement_filter, measurement_stamp, target_pf_stamp)) {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          2000,
+          "Skipping lane update forward replay from %.3f to %.3f",
+          measurement_stamp.seconds(),
+          target_pf_stamp.seconds());
+        return;
       }
     }
+
+    particle_filter_ = std::move(measurement_filter);
+    pf_state_stamp_ = target_pf_stamp;
+    pf_state_stamp_valid_ = true;
+    pf_history_.clear();
+    push_pf_snapshot(pf_state_stamp_);
     reset_publish_filter_to_pf_state();
   }
 
@@ -1879,6 +1960,8 @@ private:
       if (particle_filter_.initialized()) {
         pf_state_stamp_ = rclcpp::Time(odom_msg.header.stamp);
         pf_state_stamp_valid_ = true;
+        pf_history_.clear();
+        push_pf_snapshot(pf_state_stamp_);
         reset_publish_filter_to_pf_state();
       }
       last_odom_ = odom_msg;
@@ -1896,6 +1979,7 @@ private:
       if (predict_filter_to_stamp(particle_filter_, pf_state_stamp_, odom_stamp)) {
         pf_state_stamp_ = odom_stamp;
         pf_state_stamp_valid_ = true;
+        push_pf_snapshot(pf_state_stamp_);
       }
     }
     reset_publish_filter_to_pf_state();
@@ -2277,6 +2361,9 @@ private:
   bool last_odom_valid_{false};
   std::deque<nav_msgs::msg::Odometry> odom_buffer_;
   double odom_buffer_horizon_s_{15.0};
+  std::deque<PfSnapshot> pf_history_;
+  double pf_history_horizon_s_{3.0};
+  double pf_snapshot_period_s_{0.03};
   rclcpp::Time pf_state_stamp_;
   bool pf_state_stamp_valid_{false};
   rclcpp::Time publish_state_stamp_;
