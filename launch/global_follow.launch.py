@@ -84,7 +84,7 @@ def generate_launch_description() -> LaunchDescription:
     # Localizer 설정은 src/Params/LanePF.yaml에서 직접 읽는다.
     pf_localizer = Node(
         package="perception",
-        executable="new_lane_pf_localizer_nomod",
+        executable="lane_pf_localizer",
         name="LanePFLocalizer",
         parameters=[{
             "use_sim_time": use_sim_time,

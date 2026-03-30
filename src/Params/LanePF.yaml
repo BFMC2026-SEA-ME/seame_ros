@@ -71,11 +71,11 @@ LanePFLocalizer:
 
   # map_odom_smoothing_gain:
   # map->odom TF를 얼마나 천천히 따라가게 할지.
-  map_odom_smoothing_gain: 0.30
+  map_odom_smoothing_gain: 0.22
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 6.0
+  max_map_odom_yaw_step_deg: 4.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
@@ -83,14 +83,14 @@ LanePFLocalizer:
   pose_gate_yaw_deg: 40.0
   jump_dist_thresh_m: 1.20
   jump_yaw_thresh_deg: 90.0
-  max_pose_speed_mps: 2.00
-  max_pose_yaw_rate_deg_s: 240.0
+  max_pose_speed_mps: 1.00
+  max_pose_yaw_rate_deg_s: 120.0
   relocalize_required_frames: 5
 
   # ema_alpha_min / ema_alpha_max:
   # 최종 pose를 안정화할 때 사용하는 EMA 범위.
-  ema_alpha_min: 0.55
-  ema_alpha_max: 0.95
+  ema_alpha_min: 0.25
+  ema_alpha_max: 0.65
 
   # use_path_proximity_filter:
   # PF 결과 pose를 global path 주변으로 당길지 여부.
