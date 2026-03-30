@@ -117,6 +117,13 @@ private:
   double lane_blend_heading_jump_rad_ = 0.10; // soften medium heading jumps [rad]
   double lane_reject_heading_jump_rad_ = 0.30; // reject large heading jumps [rad]
   double lane_max_fit_rms_    = 0.04; // reject noisy centerline fits [m]
+  bool adaptive_speed_enable_ = true;
+  double steer_slow_start_rad_ = 0.10;
+  double steer_slow_full_rad_ = 0.28;
+  double steer_slow_min_scale_ = 0.60;
+  double lane_invalid_speed_scale_ = 0.75;
+  double lane_large_error_y_ = 0.08;
+  double lane_large_error_speed_scale_ = 0.70;
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;

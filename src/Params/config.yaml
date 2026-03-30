@@ -224,7 +224,7 @@ lane_min_points: 3
 
 # 후보 |y| 최대값 [m]
 # centerline 후보가 차량 중심에서 너무 멀면 비정상으로 보고 제거
-lane_max_abs_y: 0.38
+lane_max_abs_y: 0.24
 
 # lane 데이터 끊겼을 때 보정값 감쇠계수 (0~1)
 # 1.0: 직전 lane 조향을 오래 유지
@@ -234,7 +234,7 @@ lane_decay: 0.97
 # centerline 기울기 기반 heading 보정 gain [rad/rad]
 # centerline의 slope에서 계산한 heading 보정 gain
 # 직선에서 heading이 튀면 이 값 때문에 오조향이 커질 수 있다.
-lane_heading_kp: 0.35
+lane_heading_kp: 0.15
 
 # 작은 중심선 좌우 오차는 무시하는 deadband [m]
 # |y|가 이 값 이하이면 중앙으로 본다.
@@ -247,11 +247,11 @@ lane_measurement_alpha: 0.45
 
 # 직전 lane 대비 이 정도 lateral 점프가 나면 우선 완만하게 블렌딩 [m]
 # 이전 프레임 대비 y가 조금 튀면 바로 쓰지 않고 부드럽게 섞는다.
-lane_blend_y_jump: 0.04
+lane_blend_y_jump: 0.025
 
 # 이보다 큰 lateral 점프는 오검출로 보고 lane 업데이트 거부 [m]
 # 이전 프레임 대비 y가 너무 많이 튀면 해당 프레임 lane 측정을 버린다.
-lane_reject_y_jump: 0.12
+lane_reject_y_jump: 0.08
 
 # 직전 lane 대비 heading 점프가 이 값보다 크면 우선 완만하게 블렌딩 [rad]
 # heading 변화가 중간 정도면 완만하게 섞는다.
@@ -264,6 +264,27 @@ lane_reject_heading_jump_rad: 0.30
 # centerline 포인트를 직선으로 근사했을 때 허용하는 RMS 오차 [m]
 # centerline 점들이 직선으로 잘 맞지 않으면 noisy하다고 보고 거부한다.
 lane_max_fit_rms: 0.04
+
+# 조향/차선 상태에 따라 자동 감속할지 여부
+adaptive_speed_enable: true
+
+# 최종 steer_cmd 절대값이 이 값(rad)을 넘기면 감속 시작
+steer_slow_start_rad: 0.10
+
+# 최종 steer_cmd 절대값이 이 값(rad)에 도달하면 steer 기반 최소 배율까지 감속
+steer_slow_full_rad: 0.28
+
+# steer 기반 감속의 최소 속도 배율 (0~1)
+steer_slow_min_scale: 0.60
+
+# lane이 invalid일 때 적용할 속도 배율 (0~1)
+lane_invalid_speed_scale: 0.75
+
+# |lane_center_y|가 이 값보다 크면 lateral 오차가 큰 것으로 보고 추가 감속
+lane_large_error_y: 0.08
+
+# lateral 오차가 클 때 적용할 속도 배율 (0~1)
+lane_large_error_speed_scale: 0.70
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias

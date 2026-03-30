@@ -883,9 +883,31 @@ void GlobalControlNode::on_timer()
       }
     }
   }
-  double v = (requested_speed <= 0.0)
-    ? 0.0
-    : std::clamp(requested_speed, min_speed_, max_speed_);
+  double speed_scale = 1.0;
+  if (adaptive_speed_enable_) {
+    const double abs_steer = std::abs(steer_cmd);
+    if (steer_slow_full_rad_ > steer_slow_start_rad_ && abs_steer > steer_slow_start_rad_) {
+      const double t = std::clamp(
+        (abs_steer - steer_slow_start_rad_) /
+        (steer_slow_full_rad_ - steer_slow_start_rad_),
+        0.0, 1.0);
+      const double steer_scale = 1.0 - t * (1.0 - steer_slow_min_scale_);
+      speed_scale = std::min(speed_scale, steer_scale);
+    }
+    if (lane_enable_) {
+      if (!lane_debug_ok) {
+        speed_scale = std::min(speed_scale, lane_invalid_speed_scale_);
+      } else if (std::abs(lane_debug_y) > lane_large_error_y_) {
+        speed_scale = std::min(speed_scale, lane_large_error_speed_scale_);
+      }
+    }
+  }
+
+  double v = 0.0;
+  if (requested_speed > 0.0) {
+    const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
+    v = std::clamp(scaled_speed, min_speed_, max_speed_);
+  }
 
   ackermann_msgs::msg::AckermannDriveStamped cmd;
   cmd.header.stamp = now;
@@ -988,6 +1010,20 @@ void GlobalControlNode::LoadParam()
       lane_reject_heading_jump_rad_ = node["lane_reject_heading_jump_rad"].as<double>();
     if (node["lane_max_fit_rms"])
       lane_max_fit_rms_    = node["lane_max_fit_rms"].as<double>();
+    if (node["adaptive_speed_enable"])
+      adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
+    if (node["steer_slow_start_rad"])
+      steer_slow_start_rad_ = node["steer_slow_start_rad"].as<double>();
+    if (node["steer_slow_full_rad"])
+      steer_slow_full_rad_ = node["steer_slow_full_rad"].as<double>();
+    if (node["steer_slow_min_scale"])
+      steer_slow_min_scale_ = node["steer_slow_min_scale"].as<double>();
+    if (node["lane_invalid_speed_scale"])
+      lane_invalid_speed_scale_ = node["lane_invalid_speed_scale"].as<double>();
+    if (node["lane_large_error_y"])
+      lane_large_error_y_ = node["lane_large_error_y"].as<double>();
+    if (node["lane_large_error_speed_scale"])
+      lane_large_error_speed_scale_ = node["lane_large_error_speed_scale"].as<double>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
