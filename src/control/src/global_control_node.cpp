@@ -196,60 +196,6 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
 
   const bool use_primary = (primary_count >= std::max(1, lane_min_points_)) && (primary_wsum > 1e-6);
   const bool use_fallback = (fallback_count >= std::max(1, lane_min_points_)) && (fallback_wsum > 1e-6);
-  bool found = use_primary || use_fallback;
-  double best_x = use_primary
-    ? (primary_xsum / primary_wsum)
-    : (use_fallback ? (fallback_xsum / fallback_wsum) : 0.0);
-  double best_y = use_primary
-    ? (primary_ysum / primary_wsum)
-    : (use_fallback ? (fallback_ysum / fallback_wsum) : 0.0);
-  const int used_points = use_primary ? primary_count : (use_fallback ? fallback_count : 0);
-
-  double best_heading = 0.0;
-  double best_fit_rms = std::numeric_limits<double>::infinity();
-  if (found) {
-    double fit_wsum = 0.0;
-    double fit_xsum = 0.0;
-    double fit_ysum = 0.0;
-    double fit_xxsum = 0.0;
-    double fit_xysum = 0.0;
-
-    for (const auto & sample : samples) {
-      if (use_primary && !sample.primary) {
-        continue;
-      }
-      const double w = sample.weight;
-      fit_wsum += w;
-      fit_xsum += w * sample.x;
-      fit_ysum += w * sample.y;
-      fit_xxsum += w * sample.x * sample.x;
-      fit_xysum += w * sample.x * sample.y;
-    }
-
-    const double denom = fit_wsum * fit_xxsum - fit_xsum * fit_xsum;
-    if (fit_wsum > 1e-6 && std::abs(denom) > 1e-6) {
-      const double slope = (fit_wsum * fit_xysum - fit_xsum * fit_ysum) / denom;
-      const double intercept = (fit_ysum - slope * fit_xsum) / fit_wsum;
-      best_heading = std::atan(slope);
-
-      double rss = 0.0;
-      for (const auto & sample : samples) {
-        if (use_primary && !sample.primary) {
-          continue;
-        }
-        const double fit_y = slope * sample.x + intercept;
-        const double err = sample.y - fit_y;
-        rss += sample.weight * err * err;
-      }
-      best_fit_rms = std::sqrt(std::max(0.0, rss / fit_wsum));
-      if (best_fit_rms > lane_max_fit_rms_) {
-        found = false;
-      }
-    } else {
-      found = false;
-    }
-  }
-
   bool prev_valid = false;
   double prev_x = 0.0;
   double prev_y = 0.0;
@@ -262,6 +208,106 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     prev_y = lane_center_y_;
     prev_heading = lane_center_heading_;
     prev_stamp = lane_center_stamp_;
+  }
+
+  bool found = false;
+  double best_x = 0.0;
+  double best_y = 0.0;
+  double best_heading = 0.0;
+  int used_points = 0;
+
+  std::vector<WeightedLaneSample> fit_samples;
+  fit_samples.reserve(samples.size());
+  for (const auto & sample : samples) {
+    if (use_primary) {
+      if (sample.primary) {
+        fit_samples.push_back(sample);
+      }
+    } else if (use_fallback) {
+      fit_samples.push_back(sample);
+    }
+  }
+
+  if (!fit_samples.empty()) {
+    std::sort(
+      fit_samples.begin(), fit_samples.end(),
+      [](const WeightedLaneSample & a, const WeightedLaneSample & b) {
+        return a.y < b.y;
+      });
+
+    const double cluster_gap_y = std::max(0.03, 0.5 * lane_reject_y_jump_);
+    double best_score = std::numeric_limits<double>::infinity();
+
+    auto evaluate_cluster = [&](std::size_t begin, std::size_t end) {
+      const int count = static_cast<int>(end - begin);
+      if (count < std::max(1, lane_min_points_)) {
+        return;
+      }
+
+      double fit_wsum = 0.0;
+      double fit_xsum = 0.0;
+      double fit_ysum = 0.0;
+      double fit_xxsum = 0.0;
+      double fit_xysum = 0.0;
+      for (std::size_t i = begin; i < end; ++i) {
+        const auto & sample = fit_samples[i];
+        const double w = sample.weight;
+        fit_wsum += w;
+        fit_xsum += w * sample.x;
+        fit_ysum += w * sample.y;
+        fit_xxsum += w * sample.x * sample.x;
+        fit_xysum += w * sample.x * sample.y;
+      }
+
+      const double denom = fit_wsum * fit_xxsum - fit_xsum * fit_xsum;
+      if (!(fit_wsum > 1e-6) || std::abs(denom) <= 1e-6) {
+        return;
+      }
+
+      const double slope = (fit_wsum * fit_xysum - fit_xsum * fit_ysum) / denom;
+      const double intercept = (fit_ysum - slope * fit_xsum) / fit_wsum;
+      const double cluster_heading = std::atan(slope);
+
+      double rss = 0.0;
+      for (std::size_t i = begin; i < end; ++i) {
+        const auto & sample = fit_samples[i];
+        const double fit_y = slope * sample.x + intercept;
+        const double err = sample.y - fit_y;
+        rss += sample.weight * err * err;
+      }
+      const double cluster_rms = std::sqrt(std::max(0.0, rss / fit_wsum));
+      if (cluster_rms > lane_max_fit_rms_) {
+        return;
+      }
+
+      const double cluster_x = fit_xsum / fit_wsum;
+      const double cluster_y = fit_ysum / fit_wsum;
+      double score = std::abs(cluster_y);
+      if (prev_valid && prev_stamp.nanoseconds() > 0) {
+        score = std::abs(cluster_y - prev_y) +
+          0.20 * std::abs(normalize_angle(cluster_heading - prev_heading));
+      }
+
+      if (score < best_score) {
+        best_score = score;
+        best_x = cluster_x;
+        best_y = cluster_y;
+        best_heading = cluster_heading;
+        used_points = count;
+        found = true;
+      }
+    };
+
+    std::size_t cluster_begin = 0;
+    for (std::size_t i = 1; i <= fit_samples.size(); ++i) {
+      const bool split =
+        (i == fit_samples.size()) ||
+        (std::abs(fit_samples[i].y - fit_samples[i - 1].y) > cluster_gap_y);
+      if (split) {
+        evaluate_cluster(cluster_begin, i);
+        cluster_begin = i;
+      }
+    }
   }
 
   if (found && prev_valid && prev_stamp.nanoseconds() > 0) {
@@ -286,16 +332,28 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
   }
 
   std::lock_guard<std::mutex> lock(lane_mtx_);
-  has_lane_center_ = found;
   if (found) {
+    has_lane_center_ = true;
     lane_center_x_ = best_x;
     lane_center_y_ = best_y;
     lane_center_heading_ = best_heading;
     lane_center_points_ = used_points;
     lane_center_stamp_ = msg->header.stamp;
   } else {
-    lane_center_heading_ = 0.0;
-    lane_center_points_ = 0;
+    const double keep_age = (prev_stamp.nanoseconds() > 0)
+      ? (rclcpp::Time(msg->header.stamp) - prev_stamp).seconds()
+      : std::numeric_limits<double>::infinity();
+    const bool keep_prev =
+      prev_valid &&
+      std::isfinite(keep_age) &&
+      keep_age >= 0.0 &&
+      keep_age <= lane_timeout_s_;
+
+    if (!keep_prev) {
+      has_lane_center_ = false;
+      lane_center_heading_ = 0.0;
+      lane_center_points_ = 0;
+    }
   }
 }
 
@@ -696,7 +754,9 @@ void GlobalControlNode::on_timer()
   double lane_debug_x = 0.0;
   double lane_debug_y = 0.0;
   double lane_debug_heading = 0.0;
+  double lane_debug_age = -1.0;
   int lane_debug_points = 0;
+  std::string lane_debug_reason = "disabled";
 
   // lane centerline correction (optional)
   if (lane_enable_) {
@@ -720,27 +780,35 @@ void GlobalControlNode::on_timer()
     if (lane_ok) {
       if (lstamp.nanoseconds() == 0) {
         lane_ok = false;
+        lane_debug_reason = "no_stamp";
       } else {
         const double age = (now - lstamp).seconds();
+        lane_debug_age = age;
         if (!std::isfinite(age) || age > lane_timeout_s_) {
           lane_ok = false;
+          lane_debug_reason = "stale";
         }
       }
       if (lane_ok && lx < lane_min_x_) {
         lane_ok = false;
+        lane_debug_reason = "x_min";
       }
       if (lane_ok && lane_max_x_ > 0.0 && lx > lane_max_x_) {
         lane_ok = false;
+        lane_debug_reason = "x_max";
       }
       if (lane_ok && std::abs(ly) > lane_max_abs_y_) {
         lane_ok = false;
+        lane_debug_reason = "y_abs";
       }
       if (lane_ok && lane_points < std::max(1, lane_min_points_)) {
         lane_ok = false;
+        lane_debug_reason = "pts";
       }
     }
 
     if (lane_ok) {
+      lane_debug_reason = "ok";
       double ly_bias = ly + lane_y_bias_;
       const double deadband = std::max(0.0, lane_lateral_deadband_);
       if (std::abs(ly_bias) <= deadband) {
@@ -773,7 +841,7 @@ void GlobalControlNode::on_timer()
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "steer_dbg pp=%.3f lane=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d)",
+      "steer_dbg pp=%.3f lane=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
       raw_steer * g_steergain * steer_sign_,
       lane_steer_lp_,
       steer_cmd,
@@ -783,7 +851,9 @@ void GlobalControlNode::on_timer()
       lane_debug_x,
       lane_debug_y,
       lane_debug_heading,
-      lane_debug_points);
+      lane_debug_points,
+      lane_debug_age,
+      lane_debug_reason.c_str());
   }
 
   // rate limit

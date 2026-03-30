@@ -101,7 +101,7 @@ planning_turn_penalty: 0.0
 # Pure Pursuit 기본 lookahead 거리 [m]
 # 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
 # 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
-lookahead_distance: 0.40
+lookahead_distance: 0.38
 
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
@@ -196,7 +196,7 @@ lane_alpha: 0.35
 
 # lane 데이터 타임아웃 [s]
 # 이 시간보다 오래된 centerline은 stale 데이터로 보고 무효 처리
-lane_timeout_s: 0.12
+lane_timeout_s: 0.22
 
 # lane centerline 대표값으로 사용할 x 범위 최소값 [m]
 # 차량 기준 전방거리 x가 이 값보다 작은 포인트는 무시한다.
@@ -229,12 +229,12 @@ lane_max_abs_y: 0.38
 # lane 데이터 끊겼을 때 보정값 감쇠계수 (0~1)
 # 1.0: 직전 lane 조향을 오래 유지
 # 0.0: lane 데이터가 끊기면 바로 0으로 리셋
-lane_decay: 0.9
+lane_decay: 0.97
 
 # centerline 기울기 기반 heading 보정 gain [rad/rad]
 # centerline의 slope에서 계산한 heading 보정 gain
 # 직선에서 heading이 튀면 이 값 때문에 오조향이 커질 수 있다.
-lane_heading_kp: 0.0
+lane_heading_kp: 0.35
 
 # 작은 중심선 좌우 오차는 무시하는 deadband [m]
 # |y|가 이 값 이하이면 중앙으로 본다.
@@ -243,7 +243,7 @@ lane_lateral_deadband: 0.01
 
 # lane 대표값 자체를 시간적으로 완만하게 반영하는 alpha (0~1)
 # lane 대표값(best_x, best_y, heading)을 급변하지 않게 블렌딩하는 계수
-lane_measurement_alpha: 0.35
+lane_measurement_alpha: 0.45
 
 # 직전 lane 대비 이 정도 lateral 점프가 나면 우선 완만하게 블렌딩 [m]
 # 이전 프레임 대비 y가 조금 튀면 바로 쓰지 않고 부드럽게 섞는다.
@@ -274,7 +274,7 @@ lane_y_bias: -0.0
 # global path(PP) 조향 gain
 # 값 ↑ : global path 추종 힘 증가 (lane 보정 상대 약화)
 # 값 ↓ : lane 보정 상대 강화 (과하면 global 경로 형상 무시 가능)
-g_steergain: 0.8
+g_steergain: 0.95
 
 # 최근접/타겟 인덱스가 갑자기 크게 점프하지 않게 막는 보호 옵션
 strict_path_order: true
