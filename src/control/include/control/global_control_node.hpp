@@ -124,9 +124,6 @@ private:
   double lane_invalid_speed_scale_ = 0.75;
   double lane_large_error_y_ = 0.08;
   double lane_large_error_speed_scale_ = 0.70;
-  double speed_cmd_alpha_ = 0.25;
-  double speed_cmd_max_up_per_s_ = 20.0;
-  double speed_cmd_max_down_per_s_ = 35.0;
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -149,7 +146,6 @@ private:
 
   // 조향 튐 방지 
   double prev_steer_cmd_{0.0};
-  double prev_speed_cmd_{0.0};
   rclcpp::Time last_ctrl_stamp_;
   double prev_Ld{0.4};
   double lane_steer_lp_{0.0};

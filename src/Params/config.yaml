@@ -275,25 +275,16 @@ steer_slow_start_rad: 0.10
 steer_slow_full_rad: 0.28
 
 # steer 기반 감속의 최소 속도 배율 (0~1)
-steer_slow_min_scale: 0.72
+steer_slow_min_scale: 0.60
 
 # lane이 invalid일 때 적용할 속도 배율 (0~1)
-lane_invalid_speed_scale: 0.85
+lane_invalid_speed_scale: 0.75
 
 # |lane_center_y|가 이 값보다 크면 lateral 오차가 큰 것으로 보고 추가 감속
 lane_large_error_y: 0.08
 
 # lateral 오차가 클 때 적용할 속도 배율 (0~1)
-lane_large_error_speed_scale: 0.82
-
-# 속도 명령 저역통과 alpha (0~1)
-speed_cmd_alpha: 0.25
-
-# 속도 명령 상승 rate limit [cmd_unit/s]
-speed_cmd_max_up_per_s: 20.0
-
-# 속도 명령 하강 rate limit [cmd_unit/s]
-speed_cmd_max_down_per_s: 35.0
+lane_large_error_speed_scale: 0.70
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias
