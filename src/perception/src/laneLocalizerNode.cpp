@@ -491,7 +491,7 @@ public:
     }
 
     if (likelihood_sigma <= 1e-6) {
-      likelihood_sigma = 0.22;
+      likelihood_sigma = 0.035;
     }
     int kernel_radius = static_cast<int>(std::ceil((3.0 * likelihood_sigma) / map_res_));
     kernel_radius = std::max(1, kernel_radius);
@@ -1341,7 +1341,6 @@ private:
     particle_filter_.initialize_from_pose(map_x, map_y, map_yaw, rng_);
     pf_state_stamp_ = rclcpp::Time(odom_msg.header.stamp);
     pf_state_stamp_valid_ = true;
-    pf_history_.clear();
     push_pf_snapshot(pf_state_stamp_);
     publish_filter_ = particle_filter_;
     publish_state_stamp_ = pf_state_stamp_;
