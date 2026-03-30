@@ -1612,52 +1612,73 @@ private:
     }
 
     const rclcpp::Time lane_stamp(lane_msg->header.stamp);
+    rclcpp::Time effective_lane_stamp = lane_stamp;
+    bool lane_stamp_clamped = false;
+    if (last_odom_valid_) {
+      const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
+      const double future_dt = (lane_stamp - latest_odom_stamp).seconds();
+      if (future_dt > 0.0 && future_dt <= lane_future_tolerance_s_) {
+        effective_lane_stamp = latest_odom_stamp;
+        lane_stamp_clamped = true;
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          2000,
+          "Lane stamp is %.1f ms ahead of latest odom; clamping to odom time",
+          future_dt * 1000.0);
+      }
+    }
+
     LaneParticleFilter measurement_filter = particle_filter_;
     rclcpp::Time measurement_stamp = pf_state_stamp_;
     rclcpp::Time target_pf_stamp = pf_state_stamp_;
 
-    if (pf_state_stamp_valid_ && lane_stamp < pf_state_stamp_) {
-      if (!lookup_pf_snapshot(lane_stamp, measurement_filter, measurement_stamp)) {
+    if (pf_state_stamp_valid_ && effective_lane_stamp < pf_state_stamp_) {
+      if (!lookup_pf_snapshot(effective_lane_stamp, measurement_filter, measurement_stamp)) {
         RCLCPP_WARN_THROTTLE(
           this->get_logger(),
           *this->get_clock(),
           2000,
           "Skipping late lane update: no PF snapshot for lane_stamp=%.3f (pf_stamp=%.3f)",
-          lane_stamp.seconds(),
+          effective_lane_stamp.seconds(),
           pf_state_stamp_.seconds());
         return;
       }
 
-      if (lane_stamp > measurement_stamp) {
-        if (!predict_filter_to_stamp(measurement_filter, measurement_stamp, lane_stamp)) {
+      if (effective_lane_stamp > measurement_stamp) {
+        if (!predict_filter_to_stamp(
+              measurement_filter, measurement_stamp, effective_lane_stamp))
+        {
           RCLCPP_WARN_THROTTLE(
             this->get_logger(),
             *this->get_clock(),
             2000,
             "Skipping late lane update: missing odom replay from %.3f to %.3f",
             measurement_stamp.seconds(),
-            lane_stamp.seconds());
+            effective_lane_stamp.seconds());
           return;
         }
       }
-      measurement_stamp = lane_stamp;
-    } else if (pf_state_stamp_valid_ && lane_stamp > pf_state_stamp_) {
-      if (!predict_filter_to_stamp(measurement_filter, pf_state_stamp_, lane_stamp)) {
+      measurement_stamp = effective_lane_stamp;
+    } else if (pf_state_stamp_valid_ && effective_lane_stamp > pf_state_stamp_) {
+      if (!predict_filter_to_stamp(
+            measurement_filter, pf_state_stamp_, effective_lane_stamp))
+      {
         RCLCPP_WARN_THROTTLE(
           this->get_logger(),
           *this->get_clock(),
           2000,
           "Skipping lane update: missing odom replay from %.3f to %.3f",
           pf_state_stamp_.seconds(),
-          lane_stamp.seconds());
+          effective_lane_stamp.seconds());
         return;
       }
-      measurement_stamp = lane_stamp;
-      target_pf_stamp = lane_stamp;
+      measurement_stamp = effective_lane_stamp;
+      target_pf_stamp = effective_lane_stamp;
     }
 
     // lane 측정 메타 저장
-    last_lane_stamp_ = lane_stamp;
+    last_lane_stamp_ = effective_lane_stamp;
     last_lane_stamp_valid_ = true;
     last_lane_point_count_ = lane_buffer_.view().points_to_use; // 실제 사용된 포인트 개수
 
@@ -2361,6 +2382,7 @@ private:
   bool last_odom_valid_{false};
   std::deque<nav_msgs::msg::Odometry> odom_buffer_;
   double odom_buffer_horizon_s_{15.0};
+  double lane_future_tolerance_s_{0.06};
   std::deque<PfSnapshot> pf_history_;
   double pf_history_horizon_s_{3.0};
   double pf_snapshot_period_s_{0.03};
