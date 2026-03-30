@@ -385,9 +385,7 @@ int GlobalControlNode::find_nearest_index_windowed(
   if (N <= 0) return 0;
 
   const int clamped_last = std::clamp(last_idx, 0, N - 1);
-  const int begin = strict_path_order_
-    ? clamped_last
-    : std::max(0, clamped_last - back_window);
+  const int begin = std::max(0, clamped_last - back_window);
   const int end   = std::min(N - 1, clamped_last + forward_window);
 
   int best_i = begin;
@@ -405,9 +403,9 @@ int GlobalControlNode::find_nearest_index_windowed(
   }
 
   if (strict_path_order_) {
-    best_i = std::max(best_i, clamped_last);
     const int max_adv = std::max(1, max_index_advance_per_cycle_);
-    best_i = std::min(best_i, clamped_last + max_adv);
+    const int max_back = std::max(0, max_index_backtrack_per_cycle_);
+    best_i = std::clamp(best_i, std::max(0, clamped_last - max_back), clamped_last + max_adv);
   }
 
   return best_i;
@@ -456,9 +454,12 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
 
   if (strict_path_order_) {
     last_target_idx_ = std::clamp(last_target_idx_, 0, N - 1);
-    target_idx = std::max(target_idx, last_target_idx_);
     const int max_adv_tgt = std::max(1, max_target_advance_per_cycle_);
-    target_idx = std::min(target_idx, last_target_idx_ + max_adv_tgt);
+    const int max_back_tgt = std::max(0, max_target_backtrack_per_cycle_);
+    target_idx = std::clamp(
+      target_idx,
+      std::max(0, last_target_idx_ - max_back_tgt),
+      std::min(N - 1, last_target_idx_ + max_adv_tgt));
     last_target_idx_ = target_idx;
   }
 
@@ -1070,8 +1071,12 @@ void GlobalControlNode::LoadParam()
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
       max_index_advance_per_cycle_ = node["max_index_advance_per_cycle"].as<int>();
+    if (node["max_index_backtrack_per_cycle"])
+      max_index_backtrack_per_cycle_ = node["max_index_backtrack_per_cycle"].as<int>();
     if (node["max_target_advance_per_cycle"])
       max_target_advance_per_cycle_ = node["max_target_advance_per_cycle"].as<int>();
+    if (node["max_target_backtrack_per_cycle"])
+      max_target_backtrack_per_cycle_ = node["max_target_backtrack_per_cycle"].as<int>();
 
     if (node["path_topic"])
       path_topic_         = node["path_topic"].as<std::string>();
