@@ -903,10 +903,25 @@ void GlobalControlNode::on_timer()
     }
   }
 
-  double v = 0.0;
+  double target_v = 0.0;
   if (requested_speed > 0.0) {
     const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
-    v = std::clamp(scaled_speed, min_speed_, max_speed_);
+    target_v = std::clamp(scaled_speed, min_speed_, max_speed_);
+  }
+
+  double v = target_v;
+  if (requested_speed <= 0.0) {
+    prev_speed_cmd_ = 0.0;
+  } else {
+    const double alpha = std::clamp(speed_cmd_alpha_, 0.0, 1.0);
+    const double filtered_v = (1.0 - alpha) * prev_speed_cmd_ + alpha * target_v;
+    const double max_up = std::max(0.0, speed_cmd_max_up_per_s_) * dt;
+    const double max_down = std::max(0.0, speed_cmd_max_down_per_s_) * dt;
+    const double lower = prev_speed_cmd_ - max_down;
+    const double upper = prev_speed_cmd_ + max_up;
+    v = std::clamp(filtered_v, lower, upper);
+    v = std::clamp(v, min_speed_, max_speed_);
+    prev_speed_cmd_ = v;
   }
 
   ackermann_msgs::msg::AckermannDriveStamped cmd;
@@ -1024,6 +1039,12 @@ void GlobalControlNode::LoadParam()
       lane_large_error_y_ = node["lane_large_error_y"].as<double>();
     if (node["lane_large_error_speed_scale"])
       lane_large_error_speed_scale_ = node["lane_large_error_speed_scale"].as<double>();
+    if (node["speed_cmd_alpha"])
+      speed_cmd_alpha_ = node["speed_cmd_alpha"].as<double>();
+    if (node["speed_cmd_max_up_per_s"])
+      speed_cmd_max_up_per_s_ = node["speed_cmd_max_up_per_s"].as<double>();
+    if (node["speed_cmd_max_down_per_s"])
+      speed_cmd_max_down_per_s_ = node["speed_cmd_max_down_per_s"].as<double>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
