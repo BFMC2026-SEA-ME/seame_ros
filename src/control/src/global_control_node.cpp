@@ -884,6 +884,7 @@ void GlobalControlNode::on_timer()
     }
   }
   double speed_scale = 1.0;
+  std::string speed_debug_reason = "none";
   if (adaptive_speed_enable_) {
     const double abs_steer = std::abs(steer_cmd);
     if (steer_slow_full_rad_ > steer_slow_start_rad_ && abs_steer > steer_slow_start_rad_) {
@@ -892,13 +893,22 @@ void GlobalControlNode::on_timer()
         (steer_slow_full_rad_ - steer_slow_start_rad_),
         0.0, 1.0);
       const double steer_scale = 1.0 - t * (1.0 - steer_slow_min_scale_);
-      speed_scale = std::min(speed_scale, steer_scale);
+      if (steer_scale < speed_scale) {
+        speed_scale = steer_scale;
+        speed_debug_reason = "steer";
+      }
     }
     if (lane_enable_) {
       if (!lane_debug_ok) {
-        speed_scale = std::min(speed_scale, lane_invalid_speed_scale_);
+        if (lane_invalid_speed_scale_ < speed_scale) {
+          speed_scale = lane_invalid_speed_scale_;
+          speed_debug_reason = "lane_invalid";
+        }
       } else if (std::abs(lane_debug_y) > lane_large_error_y_) {
-        speed_scale = std::min(speed_scale, lane_large_error_speed_scale_);
+        if (lane_large_error_speed_scale_ < speed_scale) {
+          speed_scale = lane_large_error_speed_scale_;
+          speed_debug_reason = "lane_large_y";
+        }
       }
     }
   }
@@ -922,6 +932,17 @@ void GlobalControlNode::on_timer()
     v = std::clamp(filtered_v, lower, upper);
     v = std::clamp(v, min_speed_, max_speed_);
     prev_speed_cmd_ = v;
+  }
+
+  if (steer_debug_) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 200,
+      "speed_dbg req=%.1f scale=%.2f target=%.1f cmd=%.1f reason=%s",
+      requested_speed,
+      speed_scale,
+      target_v,
+      v,
+      speed_debug_reason.c_str());
   }
 
   ackermann_msgs::msg::AckermannDriveStamped cmd;

@@ -269,22 +269,22 @@ lane_max_fit_rms: 0.04
 adaptive_speed_enable: true
 
 # 최종 steer_cmd 절대값이 이 값(rad)을 넘기면 감속 시작
-steer_slow_start_rad: 0.10
+steer_slow_start_rad: 0.16
 
 # 최종 steer_cmd 절대값이 이 값(rad)에 도달하면 steer 기반 최소 배율까지 감속
-steer_slow_full_rad: 0.28
+steer_slow_full_rad: 0.36
 
 # steer 기반 감속의 최소 속도 배율 (0~1)
-steer_slow_min_scale: 0.72
+steer_slow_min_scale: 0.85
 
 # lane이 invalid일 때 적용할 속도 배율 (0~1)
-lane_invalid_speed_scale: 0.85
+lane_invalid_speed_scale: 0.92
 
 # |lane_center_y|가 이 값보다 크면 lateral 오차가 큰 것으로 보고 추가 감속
-lane_large_error_y: 0.08
+lane_large_error_y: 0.10
 
 # lateral 오차가 클 때 적용할 속도 배율 (0~1)
-lane_large_error_speed_scale: 0.82
+lane_large_error_speed_scale: 0.90
 
 # 속도 명령 저역통과 alpha (0~1)
 speed_cmd_alpha: 0.25
