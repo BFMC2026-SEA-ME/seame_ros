@@ -4,13 +4,13 @@
   reliability: best_effort
   durability: volatile
 
-/d455f/d455f/imu:
+/d455f/d455f/color/camera_info:
   history: keep_last
-  depth: 50
+  depth: 1
   reliability: best_effort
   durability: volatile
 
-/wheel_twist:
+/odometry/filtered:
   history: keep_last
   depth: 10
   reliability: reliable
