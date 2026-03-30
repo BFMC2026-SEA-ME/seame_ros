@@ -101,12 +101,12 @@ planning_turn_penalty: 0.0
 # Pure Pursuit 기본 lookahead 거리 [m]
 # 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
 # 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
-lookahead_distance: 0.45
+lookahead_distance: 0.40
 
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
 # 조향이 과민해지므로 최소값을 제한한다.
-min_lookahead: 0.40
+min_lookahead: 0.36
 
 # lookahead 상한 [m]
 # 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
@@ -183,20 +183,20 @@ lane_enable: true
 # lane 보정 P 이득 (delta_lane = +lane_kp * y_center_base)
 # 값 ↑ : centerline에서 벗어났을 때 더 강하게 복귀
 # 값 ↓ : 복귀가 약해지지만 흔들림은 줄 수 있음
-lane_kp: 2.5
+lane_kp: 3.2
 
 # lane 보정 단독 최대 조향각 [rad]
 # lane correction 항만 단독으로 낼 수 있는 조향 상한
 # 값 ↑ : lane correction 영향이 커짐 / 값 ↓ : global path 우선
-lane_max_add: 0.12
+lane_max_add: 0.18
 
 # lane 보정 저역통과필터 alpha (0~1)
 # 값 ↑ : lane 조향 반응 빠름 / 값 ↓ : 더 부드럽지만 늦게 따라감
-lane_alpha: 0.2
+lane_alpha: 0.35
 
 # lane 데이터 타임아웃 [s]
 # 이 시간보다 오래된 centerline은 stale 데이터로 보고 무효 처리
-lane_timeout_s: 0.2
+lane_timeout_s: 0.12
 
 # lane centerline 대표값으로 사용할 x 범위 최소값 [m]
 # 차량 기준 전방거리 x가 이 값보다 작은 포인트는 무시한다.
@@ -211,7 +211,7 @@ lane_max_x: 0.6
 # lane centerline 대표값을 뽑을 목표 전방거리 [m]
 # base_link 기준 이 거리 근처의 centerline 포인트를 우선 사용한다.
 # control이 "어느 거리의 차선을 대표값으로 볼지"를 정하는 값이다.
-lane_target_x: 0.55
+lane_target_x: 0.50
 
 # lane_target_x 주변에서 평균낼 반폭 [m]
 # 값 ↑ : 더 넓은 구간을 평균내므로 부드러워짐
