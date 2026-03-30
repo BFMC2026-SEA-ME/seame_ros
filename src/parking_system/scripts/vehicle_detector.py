@@ -183,7 +183,12 @@ class VehicleDetector(Node):
 
     def check_occupied_base(self, depth_m: np.ndarray, roi):
         xb, zb, valid = self.roi_depth_to_base_xz(depth_m, roi)
-        info = {"median_xb": None, "close_ratio": 0.0, "z_threshold": None}
+        info = {
+            "median_xb": None,
+            "close_ratio": 0.0,
+            "range_ratio": 0.0,
+            "z_threshold": None,
+        }
         if xb is None:
             return False, info
 
@@ -195,6 +200,7 @@ class VehicleDetector(Node):
         info["median_xb"] = float(np.median(valid_xb))
 
         close_mask = (valid_xb >= self.detect_min_xb) & (valid_xb <= self.detect_max_xb)
+        info["range_ratio"] = float(np.sum(close_mask)) / float(valid_xb.size)
         if self.enable_height_filter:
             z_threshold = self.min_object_height_m
 
@@ -260,10 +266,10 @@ class VehicleDetector(Node):
                 lz_str = f"{lz:.2f}m" if lz is not None else "N/A"
                 rz_str = f"{rz:.2f}m" if rz is not None else "N/A"
                 self.get_logger().info(
-                    f"left={left_occupied}({ldist_str}, conf={left_info['close_ratio']:.2f}, "
-                    f"z>{lz_str}) "
-                    f"right={right_occupied}({rdist_str}, conf={right_info['close_ratio']:.2f}, "
-                    f"z>{rz_str}) "
+                    f"left={left_occupied}({ldist_str}, range={left_info['range_ratio']:.2f}, "
+                    f"conf={left_info['close_ratio']:.2f}, z>{lz_str}) "
+                    f"right={right_occupied}({rdist_str}, range={right_info['range_ratio']:.2f}, "
+                    f"conf={right_info['close_ratio']:.2f}, z>{rz_str}) "
                     f"status={status}"
                 )
                 self.last_log_time = now
