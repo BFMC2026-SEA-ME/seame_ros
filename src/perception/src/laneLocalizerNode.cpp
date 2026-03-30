@@ -1484,20 +1484,6 @@ private:
     publish_filter_ = particle_filter_;
     publish_state_stamp_ = pf_state_stamp_;
     publish_state_stamp_valid_ = pf_state_stamp_valid_;
-
-    if (!publish_state_stamp_valid_ || !last_odom_valid_) {
-      return;
-    }
-
-    const rclcpp::Time latest_stamp(last_odom_.header.stamp);
-    if (latest_stamp <= publish_state_stamp_) {
-      return;
-    }
-
-    if (predict_filter_to_stamp(publish_filter_, publish_state_stamp_, latest_stamp)) {
-      publish_state_stamp_ = latest_stamp;
-      publish_state_stamp_valid_ = true;
-    }
   }
 
   void map_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
@@ -1572,17 +1558,17 @@ private:
     }
 
     const rclcpp::Time lane_stamp(lane_msg->header.stamp);
+    bool applied_on_latest_pf = false;
     if (pf_state_stamp_valid_ && lane_stamp < pf_state_stamp_) {
+      applied_on_latest_pf = true;
       RCLCPP_WARN_THROTTLE(
         this->get_logger(),
         *this->get_clock(),
         2000,
-        "Skipping out-of-order lane update: lane_stamp=%.3f < pf_stamp=%.3f",
+        "Late lane update: applying measurement at latest PF state | lane_stamp=%.3f pf_stamp=%.3f",
         lane_stamp.seconds(),
         pf_state_stamp_.seconds());
-      return;
-    }
-    if (pf_state_stamp_valid_ && lane_stamp > pf_state_stamp_) {
+    } else if (pf_state_stamp_valid_ && lane_stamp > pf_state_stamp_) {
       if (!predict_filter_to_stamp(particle_filter_, pf_state_stamp_, lane_stamp)) {
         RCLCPP_WARN_THROTTLE(
           this->get_logger(),
@@ -1596,7 +1582,7 @@ private:
     }
 
     // lane 측정 메타 저장
-    last_lane_stamp_ = lane_stamp;
+    last_lane_stamp_ = applied_on_latest_pf ? pf_state_stamp_ : lane_stamp;
     last_lane_stamp_valid_ = true;
     last_lane_point_count_ = lane_buffer_.view().points_to_use; // 실제 사용된 포인트 개수
 
@@ -1617,7 +1603,8 @@ private:
     if (cfg_.use_odom_yaw_prior && map_odom_valid_) {
       OdomPoseSample odom_pose;
       double odom_yaw = 0.0;
-      bool has_odom_pose = lookup_odom_pose(lane_stamp, odom_pose);
+      const rclcpp::Time yaw_prior_stamp = applied_on_latest_pf ? pf_state_stamp_ : lane_stamp;
+      bool has_odom_pose = lookup_odom_pose(yaw_prior_stamp, odom_pose);
       if (has_odom_pose) {
         odom_yaw = odom_pose.yaw;
       } else if (last_odom_valid_) {
@@ -1637,8 +1624,16 @@ private:
       last_odom_,
       rng_);
     particle_filter_.resample_if_needed(rng_);
-    pf_state_stamp_ = lane_stamp;
+    pf_state_stamp_ = applied_on_latest_pf ? pf_state_stamp_ : lane_stamp;
     pf_state_stamp_valid_ = true;
+    if (last_odom_valid_) {
+      const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
+      if (latest_odom_stamp > pf_state_stamp_) {
+        if (predict_filter_to_stamp(particle_filter_, pf_state_stamp_, latest_odom_stamp)) {
+          pf_state_stamp_ = latest_odom_stamp;
+        }
+      }
+    }
     reset_publish_filter_to_pf_state();
   }
 
@@ -1897,16 +1892,13 @@ private:
       return;
     }
     const rclcpp::Time odom_stamp(odom_msg.header.stamp);
-    if (!publish_state_stamp_valid_) {
-      reset_publish_filter_to_pf_state();
-    } else if (odom_stamp > publish_state_stamp_) {
-      if (predict_filter_to_stamp(publish_filter_, publish_state_stamp_, odom_stamp)) {
-        publish_state_stamp_ = odom_stamp;
-        publish_state_stamp_valid_ = true;
-      } else {
-        reset_publish_filter_to_pf_state();
+    if (pf_state_stamp_valid_ && odom_stamp > pf_state_stamp_) {
+      if (predict_filter_to_stamp(particle_filter_, pf_state_stamp_, odom_stamp)) {
+        pf_state_stamp_ = odom_stamp;
+        pf_state_stamp_valid_ = true;
       }
     }
+    reset_publish_filter_to_pf_state();
     last_odom_ = odom_msg;
 
     if (cfg_.publish_map_odom_tf && map_odom_valid_) {
@@ -2284,7 +2276,7 @@ private:
   nav_msgs::msg::Odometry last_odom_;
   bool last_odom_valid_{false};
   std::deque<nav_msgs::msg::Odometry> odom_buffer_;
-  double odom_buffer_horizon_s_{2.5};
+  double odom_buffer_horizon_s_{15.0};
   rclcpp::Time pf_state_stamp_;
   bool pf_state_stamp_valid_{false};
   rclcpp::Time publish_state_stamp_;
