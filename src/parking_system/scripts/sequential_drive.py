@@ -19,7 +19,7 @@ from nav_msgs.msg import Odometry
 CHECKPOINTS = [
     (4.80, 4.9177),
     (4.00,  4.9177),
-    (3.200, 4.9177),
+    (3.300, 4.9177),
     (2.438, 4.9177),
 ]
 
@@ -27,24 +27,15 @@ TARGET_YAW    = -3.139
 DRIVE_SPEED   =  0.3
 STOP_DURATION =  3.0
 ARRIVE_DIST   =  0.15
+TRACK_Y       =  CHECKPOINTS[0][1]
+LINE_LOOKAHEAD = 1.20
 
 
 class SequentialDrive(Node):
     def __init__(self):
         super().__init__('sequential_drive')
         self.declare_parameter('odom_topic', '/odometry/global')
-        self.declare_parameter('command_topic', '/automobile/command')
-        self.declare_parameter('checkpoint_arrived_topic', '/checkpoint_arrived')
-        self.declare_parameter('checkpoint_arrived_idx_topic', '/checkpoint_arrived_idx')
-        self.declare_parameter('pause_topic', '/parking/sequential_pause')
-        self.declare_parameter('parking_succeeded_topic', '/parking/succeeded')
-
         self.odom_topic = str(self.get_parameter('odom_topic').value)
-        self.command_topic = str(self.get_parameter('command_topic').value)
-        self.checkpoint_arrived_topic = str(self.get_parameter('checkpoint_arrived_topic').value)
-        self.checkpoint_arrived_idx_topic = str(self.get_parameter('checkpoint_arrived_idx_topic').value)
-        self.pause_topic = str(self.get_parameter('pause_topic').value)
-        self.parking_succeeded_topic = str(self.get_parameter('parking_succeeded_topic').value)
 
         # 위치 / yaw
         self.current_x        = 0.0
@@ -62,14 +53,14 @@ class SequentialDrive(Node):
         self.prev_steer_deg  = 0.0
 
         # Publishers
-        self.cmd_pub = self.create_publisher(String, self.command_topic, 10)
-        self.arrived_bool_pub = self.create_publisher(Bool, self.checkpoint_arrived_topic, 10)
-        self.arrived_idx_pub = self.create_publisher(Int32, self.checkpoint_arrived_idx_topic, 10)
+        self.cmd_pub          = self.create_publisher(String, '/automobile/command',     10)
+        self.arrived_bool_pub = self.create_publisher(Bool,   '/checkpoint_arrived',     10)
+        self.arrived_idx_pub  = self.create_publisher(Int32,  '/checkpoint_arrived_idx', 10)
 
         # Subscribers
         self.create_subscription(Odometry, self.odom_topic,                 self.odom_callback,              10)
-        self.create_subscription(Bool, self.pause_topic, self.pause_callback, 10)
-        self.create_subscription(Bool, self.parking_succeeded_topic, self.parking_succeeded_callback, 10)
+        self.create_subscription(Bool,     '/parking/sequential_pause',     self.pause_callback,             10)
+        self.create_subscription(Bool,     '/parking/succeeded',            self.parking_succeeded_callback, 10)
 
         self.create_timer(0.05, self.control_loop)  # 20 Hz
 
@@ -157,15 +148,12 @@ class SequentialDrive(Node):
     # ── 조향 / 속도 ───────────────────────────────────────────────────
 
     def _drive_with_yaw_hold(self):
-        if self.checkpoint_idx < len(CHECKPOINTS):
-            tx, ty = CHECKPOINTS[self.checkpoint_idx]
-        else:
-            tx, ty = CHECKPOINTS[-1]
-
-        bearing  = math.atan2(ty - self.current_y, tx - self.current_x)
-        path_err = self._wrap(bearing    - self.current_yaw)
+        # The checkpoints lie on a straight lane, so steering against a
+        # fixed centerline is more stable than repeatedly aiming at points.
+        lateral_err = self.current_y - TRACK_Y
+        path_err    = math.atan2(lateral_err, LINE_LOOKAHEAD)
         yaw_err  = self._wrap(TARGET_YAW - self.current_yaw)
-        blended  = 0.7 * path_err + 0.3 * yaw_err
+        blended  = 0.6 * path_err + 0.4 * yaw_err
 
         err_deg  = math.degrees(blended)
         rate_deg = math.degrees(self.current_yaw_rate)
