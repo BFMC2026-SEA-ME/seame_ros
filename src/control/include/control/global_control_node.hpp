@@ -117,6 +117,19 @@ private:
   double lane_blend_heading_jump_rad_ = 0.10; // soften medium heading jumps [rad]
   double lane_reject_heading_jump_rad_ = 0.30; // reject large heading jumps [rad]
   double lane_max_fit_rms_    = 0.04; // reject noisy centerline fits [m]
+  bool lane_consistency_enable_ = true;
+  double lane_consistency_min_pp_rad_ = 0.04;
+  double lane_consistency_min_lane_rad_ = 0.03;
+  bool adaptive_speed_enable_ = true;
+  double steer_slow_start_rad_ = 0.10;
+  double steer_slow_full_rad_ = 0.28;
+  double steer_slow_min_scale_ = 0.60;
+  double lane_invalid_speed_scale_ = 0.75;
+  double lane_large_error_y_ = 0.08;
+  double lane_large_error_speed_scale_ = 0.70;
+  double speed_cmd_alpha_ = 0.25;
+  double speed_cmd_max_up_per_s_ = 20.0;
+  double speed_cmd_max_down_per_s_ = 35.0;
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -134,11 +147,14 @@ private:
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
   bool strict_path_order_{true};      // true면 인덱스 역행/과도한 점프 방지
   int max_index_advance_per_cycle_{12}; // 한 제어주기 최대 인덱스 전진량
+  int max_index_backtrack_per_cycle_{4}; // 한 제어주기 최대 최근접 인덱스 후진량
   int last_target_idx_{0};
   int max_target_advance_per_cycle_{20};
+  int max_target_backtrack_per_cycle_{4};
 
   // 조향 튐 방지 
   double prev_steer_cmd_{0.0};
+  double prev_speed_cmd_{0.0};
   rclcpp::Time last_ctrl_stamp_;
   double prev_Ld{0.4};
   double lane_steer_lp_{0.0};

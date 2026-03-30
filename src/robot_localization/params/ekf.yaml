@@ -192,8 +192,8 @@ ekf_filter_node:
                       false, false, false]
         imu0_nodelay: false
         imu0_differential: false
-# [한국어] BNO055의 yaw를 절대값으로 쓰므로 false 권장
-        imu0_relative: false
+# [한국어] 시작 시점 yaw를 odom 축 기준 0으로 맞추려면 true가 더 안전하다.
+        imu0_relative: true
         imu0_queue_size: 5
         imu0_pose_rejection_threshold: 0.8                 # Note the difference in parameter names
         imu0_twist_rejection_threshold: 0.8                #
