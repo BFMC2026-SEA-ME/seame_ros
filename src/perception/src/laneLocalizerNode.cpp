@@ -374,7 +374,7 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
   if (cfg.num_particles <= 0) cfg.num_particles = 700;
   if (cfg.max_lane_points <= 0) cfg.max_lane_points = 80;
   if (cfg.max_worker_threads <= 0) cfg.max_worker_threads = 1;
-  if (cfg.likelihood_sigma <= 1e-6) cfg.likelihood_sigma = 0.22;
+  if (cfg.likelihood_sigma <= 1e-6) cfg.likelihood_sigma = 0.035;
   if (cfg.likelihood_gain < 0.1) cfg.likelihood_gain = 0.1;
   cfg.motion_xy_noise_base = std::max(0.0, cfg.motion_xy_noise_base);
   cfg.motion_xy_noise_per_meter = std::max(0.0, cfg.motion_xy_noise_per_meter);
