@@ -1612,13 +1612,11 @@ private:
 
     const rclcpp::Time lane_stamp(lane_msg->header.stamp);
     rclcpp::Time effective_lane_stamp = lane_stamp;
-    bool lane_stamp_clamped = false;
     if (last_odom_valid_) {
       const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
       const double future_dt = (lane_stamp - latest_odom_stamp).seconds();
       if (future_dt > 0.0 && future_dt <= lane_future_tolerance_s_) {
         effective_lane_stamp = latest_odom_stamp;
-        lane_stamp_clamped = true;
         RCLCPP_WARN_THROTTLE(
           this->get_logger(),
           *this->get_clock(),
@@ -1633,6 +1631,18 @@ private:
     rclcpp::Time target_pf_stamp = pf_state_stamp_;
 
     if (pf_state_stamp_valid_ && effective_lane_stamp < pf_state_stamp_) {
+      const double late_dt = (pf_state_stamp_ - effective_lane_stamp).seconds();
+      if (late_dt > max_lane_replay_lag_s_) {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          2000,
+          "Skipping stale lane update: lag=%.3f s exceeds replay limit %.3f s",
+          late_dt,
+          max_lane_replay_lag_s_);
+        return;
+      }
+
       if (!lookup_pf_snapshot(effective_lane_stamp, measurement_filter, measurement_stamp)) {
         RCLCPP_WARN_THROTTLE(
           this->get_logger(),
@@ -2382,6 +2392,7 @@ private:
   std::deque<nav_msgs::msg::Odometry> odom_buffer_;
   double odom_buffer_horizon_s_{15.0};
   double lane_future_tolerance_s_{0.06};
+  double max_lane_replay_lag_s_{0.20};
   std::deque<PfSnapshot> pf_history_;
   double pf_history_horizon_s_{3.0};
   double pf_snapshot_period_s_{0.03};
