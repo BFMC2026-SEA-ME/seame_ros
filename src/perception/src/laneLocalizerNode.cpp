@@ -2119,6 +2119,9 @@ private:
       }
       const bool pf_confident = (dominance >= cfg_.dominance_thresh) ||
         (has_cluster_stats && cluster_mass >= cfg_.cluster_mass_thresh);
+      const bool pf_bootstrap_ready =
+        (dominance >= std::min(cfg_.dominance_thresh, 0.06)) ||
+        (has_cluster_stats && cluster_mass >= std::min(cfg_.cluster_mass_thresh, 0.55));
 
       // (4) Jump gate vs current map->odom (if already valid)
       bool is_jump = false;
@@ -2135,7 +2138,8 @@ private:
       // - lane 포인트 수가 충분하고(곡선에서 너무 적으면 막음)
       // - PF dominance가 충분하고
       // - 점프면 연속 K프레임일 때만 허용
-      bool allow_update = lane_fresh && lane_enough_points && pf_confident;
+      bool allow_update = lane_fresh && lane_enough_points &&
+        (map_odom_valid_ ? pf_confident : pf_bootstrap_ready);
 
       // 점프 판단 추가조건, 일단 0.7 이상일 때만 점프 판단로직 들어가도록 -> 점프 판단로직이 너무 민감해서 일단 강화
       const bool pf_confident_for_jump = (dominance >= std::max(cfg_.dominance_thresh, 0.70));
