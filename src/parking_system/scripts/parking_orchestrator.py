@@ -16,9 +16,15 @@ import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy
-from nav2_msgs.action import ComputePathToPose
 from nav_msgs.msg import Odometry, Path
 from std_msgs.msg import String, Bool, Int32
+
+try:
+    from nav2_msgs.action import ComputePathToPose
+    NAV2_ACTION_AVAILABLE = True
+except Exception:
+    ComputePathToPose = None
+    NAV2_ACTION_AVAILABLE = False
 
 
 TARGET_YAW  = -3.139  # 좌측(-x) 방향 고정 yaw
@@ -74,6 +80,7 @@ class ParkingOrchestrator(Node):
             'command_topic':            '/automobile/command',
             'path_preview_topic':       '/received_global_plan',
             'compute_path_action_name': 'compute_path_to_pose',
+            'enable_path_preview':      True,
             'nav_server_wait_timeout':  10.0,
             'phase1_forward_extra_x':   0.60,  # 다음 체크포인트 도달 후 추가 전진할 거리 (m)
             'phase1_forward_speed':     0.10,
@@ -94,6 +101,7 @@ class ParkingOrchestrator(Node):
         self.command_topic = self.get_parameter('command_topic').value
         self.path_preview_topic = self.get_parameter('path_preview_topic').value
         self.compute_path_action_name = self.get_parameter('compute_path_action_name').value
+        self.enable_path_preview = bool(self.get_parameter('enable_path_preview').value)
         self.nav_wait_timeout = self.get_parameter('nav_server_wait_timeout').value
         self.phase1_extra_x   = self.get_parameter('phase1_forward_extra_x').value
         self.phase1_speed     = self.get_parameter('phase1_forward_speed').value
@@ -138,7 +146,14 @@ class ParkingOrchestrator(Node):
         preview_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
                                  reliability=ReliabilityPolicy.RELIABLE)
         self.path_preview_pub = self.create_publisher(Path, self.path_preview_topic, preview_qos)
-        self.compute_path_client = ActionClient(self, ComputePathToPose, self.compute_path_action_name)
+
+        self.compute_path_client = None
+        if self.enable_path_preview and NAV2_ACTION_AVAILABLE:
+            self.compute_path_client = ActionClient(self, ComputePathToPose, self.compute_path_action_name)
+        elif not self.enable_path_preview:
+            self.get_logger().info('Path preview disabled by parameter. Using hardcoded parking path.')
+        else:
+            self.get_logger().warn('nav2_msgs not available. Path preview disabled; using hardcoded parking path.')
 
     # ── 콜백 ────────────────────────────────────────────────────────
 
@@ -271,6 +286,11 @@ class ParkingOrchestrator(Node):
         else:
             start_x, start_y = float('nan'), float('nan')
             self.get_logger().warn('⚠️  Current pose unavailable. Planner will use Nav2 current robot pose.')
+
+        if self.compute_path_client is None:
+            self.get_logger().warn('⚠️  Path preview client unavailable, proceeding with parking')
+            self._execute_hardcoded_parking()
+            return
 
         if not self.compute_path_client.wait_for_server(timeout_sec=self.nav_wait_timeout):
             self.get_logger().warn('⚠️  Path planner unavailable, proceeding with parking')

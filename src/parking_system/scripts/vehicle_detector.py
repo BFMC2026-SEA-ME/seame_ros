@@ -42,8 +42,14 @@ class VehicleDetector(Node):
         # Ground rejection
         self.declare_parameter("enable_height_filter", True)
         self.declare_parameter("min_object_height_m", -0.05)
+        self.declare_parameter("enable_adaptive_ground_filter", True)
+        self.declare_parameter("ground_percentile", 25.0)
+        self.declare_parameter("ground_margin_m", 0.05)
         self.enable_height_filter = bool(self.get_parameter("enable_height_filter").value)
         self.min_object_height_m = float(self.get_parameter("min_object_height_m").value)
+        self.enable_adaptive_ground_filter = bool(self.get_parameter("enable_adaptive_ground_filter").value)
+        self.ground_percentile = float(self.get_parameter("ground_percentile").value)
+        self.ground_margin_m = float(self.get_parameter("ground_margin_m").value)
 
         # Depth range
         self.declare_parameter("valid_depth_min", 0.10)
@@ -52,10 +58,10 @@ class VehicleDetector(Node):
         self.valid_depth_max = float(self.get_parameter("valid_depth_max").value)
 
         # camera_link -> base_link extrinsic
-        # defaults aligned to seame_ros/src/Params/lane_filtering.yaml
+        # defaults aligned to real-car parking detector calibration
         self.declare_parameter("cam_tx", -0.032)
         self.declare_parameter("cam_ty", -0.01)
-        self.declare_parameter("cam_tz", 0.27)
+        self.declare_parameter("cam_tz", 0.195)
         self.declare_parameter("cam_pitch", 0.3735005)
         self.cam_tx = float(self.get_parameter("cam_tx").value)
         self.cam_ty = float(self.get_parameter("cam_ty").value)
@@ -108,7 +114,9 @@ class VehicleDetector(Node):
         self.get_logger().info(
             f"detect: x=[{self.detect_min_xb:.2f}, {self.detect_max_xb:.2f}] "
             f"occ_ratio>={self.occupancy_ratio:.2f} "
-            f"height_filter={self.enable_height_filter} z>{self.min_object_height_m:.2f}"
+            f"height_filter={self.enable_height_filter} z>{self.min_object_height_m:.2f} "
+            f"adaptive_ground={self.enable_adaptive_ground_filter} "
+            f"p{self.ground_percentile:.0f}+{self.ground_margin_m:.2f}m"
         )
 
     def caminfo_callback(self, msg: CameraInfo):
@@ -175,7 +183,7 @@ class VehicleDetector(Node):
 
     def check_occupied_base(self, depth_m: np.ndarray, roi):
         xb, zb, valid = self.roi_depth_to_base_xz(depth_m, roi)
-        info = {"median_xb": None, "close_ratio": 0.0}
+        info = {"median_xb": None, "close_ratio": 0.0, "z_threshold": None}
         if xb is None:
             return False, info
 
@@ -188,7 +196,21 @@ class VehicleDetector(Node):
 
         close_mask = (valid_xb >= self.detect_min_xb) & (valid_xb <= self.detect_max_xb)
         if self.enable_height_filter:
-            close_mask &= valid_zb > self.min_object_height_m
+            z_threshold = self.min_object_height_m
+
+            # Estimate floor level in ROI and raise the height gate above it.
+            if self.enable_adaptive_ground_filter:
+                in_range = (valid_xb >= self.detect_min_xb) & (valid_xb <= self.detect_max_xb)
+                ground_samples = valid_zb[in_range]
+                if ground_samples.size < 30:
+                    ground_samples = valid_zb
+
+                if ground_samples.size > 0:
+                    floor_estimate = float(np.percentile(ground_samples, self.ground_percentile))
+                    z_threshold = max(z_threshold, floor_estimate + self.ground_margin_m)
+
+            info["z_threshold"] = z_threshold
+            close_mask &= valid_zb > z_threshold
 
         close_ratio = float(np.sum(close_mask)) / float(valid_xb.size)
         info["close_ratio"] = close_ratio
@@ -231,11 +253,17 @@ class VehicleDetector(Node):
             if (now - self.last_log_time).nanoseconds >= 1_000_000_000:
                 ldist = left_info["median_xb"]
                 rdist = right_info["median_xb"]
+                lz = left_info["z_threshold"]
+                rz = right_info["z_threshold"]
                 ldist_str = f"{ldist:.2f}m" if ldist is not None else "None"
                 rdist_str = f"{rdist:.2f}m" if rdist is not None else "None"
+                lz_str = f"{lz:.2f}m" if lz is not None else "N/A"
+                rz_str = f"{rz:.2f}m" if rz is not None else "N/A"
                 self.get_logger().info(
-                    f"left={left_occupied}({ldist_str}, conf={left_info['close_ratio']:.2f}) "
-                    f"right={right_occupied}({rdist_str}, conf={right_info['close_ratio']:.2f}) "
+                    f"left={left_occupied}({ldist_str}, conf={left_info['close_ratio']:.2f}, "
+                    f"z>{lz_str}) "
+                    f"right={right_occupied}({rdist_str}, conf={right_info['close_ratio']:.2f}, "
+                    f"z>{rz_str}) "
                     f"status={status}"
                 )
                 self.last_log_time = now

@@ -35,7 +35,9 @@ class SequentialDrive(Node):
     def __init__(self):
         super().__init__('sequential_drive')
         self.declare_parameter('odom_topic', '/odometry/global')
+        self.declare_parameter('command_topic', '/automobile/command')
         self.odom_topic = str(self.get_parameter('odom_topic').value)
+        self.command_topic = str(self.get_parameter('command_topic').value)
 
         # 위치 / yaw
         self.current_x        = 0.0
@@ -53,7 +55,7 @@ class SequentialDrive(Node):
         self.prev_steer_deg  = 0.0
 
         # Publishers
-        self.cmd_pub          = self.create_publisher(String, '/automobile/command',     10)
+        self.cmd_pub          = self.create_publisher(String, self.command_topic,         10)
         self.arrived_bool_pub = self.create_publisher(Bool,   '/checkpoint_arrived',     10)
         self.arrived_idx_pub  = self.create_publisher(Int32,  '/checkpoint_arrived_idx', 10)
 
@@ -65,6 +67,7 @@ class SequentialDrive(Node):
         self.create_timer(0.05, self.control_loop)  # 20 Hz
 
         self.get_logger().info('=== Sequential Drive Started ===')
+        self.get_logger().info(f'cmd topic: {self.command_topic}')
         self.get_logger().info(f'Checkpoints: {CHECKPOINTS}, target_yaw: {TARGET_YAW:.3f} rad')
 
     # ── 콜백 ──────────────────────────────────────────────────────────
