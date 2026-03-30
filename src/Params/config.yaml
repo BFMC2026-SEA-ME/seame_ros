@@ -178,7 +178,7 @@ longitudinal_cmd_topic: "/longitudinal_cmd"
 ############################# centerline-based 보정 #####################3
 # lane 보정 사용 여부
 # true면 steer_cmd = global_pp + lane_correction
-lane_enable: true
+lane_enable: false
 
 # lane 보정 P 이득 (delta_lane = +lane_kp * y_center_base)
 # 값 ↑ : centerline에서 벗어났을 때 더 강하게 복귀
