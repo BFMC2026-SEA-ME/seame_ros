@@ -117,6 +117,9 @@ private:
   double lane_blend_heading_jump_rad_ = 0.10; // soften medium heading jumps [rad]
   double lane_reject_heading_jump_rad_ = 0.30; // reject large heading jumps [rad]
   double lane_max_fit_rms_    = 0.04; // reject noisy centerline fits [m]
+  bool lane_consistency_enable_ = true;
+  double lane_consistency_min_pp_rad_ = 0.04;
+  double lane_consistency_min_lane_rad_ = 0.03;
   bool adaptive_speed_enable_ = true;
   double steer_slow_start_rad_ = 0.10;
   double steer_slow_full_rad_ = 0.28;

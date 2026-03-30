@@ -178,7 +178,7 @@ longitudinal_cmd_topic: "/longitudinal_cmd"
 ############################# centerline-based 보정 #####################3
 # lane 보정 사용 여부
 # true면 steer_cmd = global_pp + lane_correction
-lane_enable: false
+lane_enable: true
 
 # lane 보정 P 이득 (delta_lane = +lane_kp * y_center_base)
 # 값 ↑ : centerline에서 벗어났을 때 더 강하게 복귀
@@ -264,6 +264,15 @@ lane_reject_heading_jump_rad: 0.30
 # centerline 포인트를 직선으로 근사했을 때 허용하는 RMS 오차 [m]
 # centerline 점들이 직선으로 잘 맞지 않으면 noisy하다고 보고 거부한다.
 lane_max_fit_rms: 0.04
+
+# pure pursuit와 lane correction이 정면으로 반대일 때 lane을 막는 보호
+lane_consistency_enable: true
+
+# pure pursuit 조향 절대값이 이 값 이상일 때만 consistency gate 적용
+lane_consistency_min_pp_rad: 0.04
+
+# lane correction 절대값이 이 값 이상일 때만 consistency gate 적용
+lane_consistency_min_lane_rad: 0.03
 
 # 조향/차선 상태에 따라 자동 감속할지 여부
 adaptive_speed_enable: true

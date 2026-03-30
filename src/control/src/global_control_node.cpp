@@ -750,7 +750,8 @@ void GlobalControlNode::on_timer()
 
   // 조향각 계산 (Ackermann 모델, pure pursuit)
   double raw_steer = std::atan(car_L * curvature);
-  double steer_cmd = raw_steer * g_steergain * steer_sign_;
+  const double pp_steer = raw_steer * g_steergain * steer_sign_;
+  double steer_cmd = pp_steer;
   bool lane_debug_ok = false;
   double lane_debug_x = 0.0;
   double lane_debug_y = 0.0;
@@ -809,7 +810,6 @@ void GlobalControlNode::on_timer()
     }
 
     if (lane_ok) {
-      lane_debug_reason = "ok";
       double ly_bias = ly + lane_y_bias_;
       const double deadband = std::max(0.0, lane_lateral_deadband_);
       if (std::abs(ly_bias) <= deadband) {
@@ -820,9 +820,23 @@ void GlobalControlNode::on_timer()
 
       double lane_raw = (lane_kp_ * ly_bias + lane_heading_kp_ * lheading) * steer_sign_;
       lane_raw = std::clamp(lane_raw, -lane_max_add_, lane_max_add_);
-      const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
-      lane_steer_lp_ = (1.0 - alpha) * lane_steer_lp_ + alpha * lane_raw;
+      if (lane_consistency_enable_ &&
+          std::abs(pp_steer) >= lane_consistency_min_pp_rad_ &&
+          std::abs(lane_raw) >= lane_consistency_min_lane_rad_ &&
+          (pp_steer * lane_raw < 0.0))
+      {
+        lane_ok = false;
+        lane_debug_reason = "oppose_pp";
+      } else {
+        lane_debug_reason = "ok";
+        const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
+        lane_steer_lp_ = (1.0 - alpha) * lane_steer_lp_ + alpha * lane_raw;
+      }
     } else {
+      lane_debug_reason = lane_debug_reason.empty() ? "invalid" : lane_debug_reason;
+    }
+
+    if (!lane_ok) {
       const double decay = std::clamp(lane_decay_, 0.0, 1.0);
       lane_steer_lp_ *= decay;
     }
@@ -843,7 +857,7 @@ void GlobalControlNode::on_timer()
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
       "steer_dbg pp=%.3f lane=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
-      raw_steer * g_steergain * steer_sign_,
+      pp_steer,
       lane_steer_lp_,
       steer_cmd,
       target_base.x,
@@ -1047,6 +1061,12 @@ void GlobalControlNode::LoadParam()
       lane_reject_heading_jump_rad_ = node["lane_reject_heading_jump_rad"].as<double>();
     if (node["lane_max_fit_rms"])
       lane_max_fit_rms_    = node["lane_max_fit_rms"].as<double>();
+    if (node["lane_consistency_enable"])
+      lane_consistency_enable_ = node["lane_consistency_enable"].as<bool>();
+    if (node["lane_consistency_min_pp_rad"])
+      lane_consistency_min_pp_rad_ = node["lane_consistency_min_pp_rad"].as<double>();
+    if (node["lane_consistency_min_lane_rad"])
+      lane_consistency_min_lane_rad_ = node["lane_consistency_min_lane_rad"].as<double>();
     if (node["adaptive_speed_enable"])
       adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
     if (node["steer_slow_start_rad"])
