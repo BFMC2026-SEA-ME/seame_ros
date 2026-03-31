@@ -117,7 +117,9 @@ struct IpmLaneParams
   double centerline_single_side_edge_tolerance = 0.05;
   double centerline_lane_width_tolerance = 0.10;
   double centerline_temporal_alpha = 0.35;
+  double centerline_spline_ds = 0.03;
   double centerline_model_ref_x = 0.5;
+  double centerline_model_half_window = 0.12;
   int centerline_model_min_points = 6;
   double centerline_max_abs_slope_deg = 25.0;
   double centerline_max_slope_delta_deg = 12.0;
@@ -133,7 +135,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 29> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 31> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -158,7 +160,9 @@ constexpr std::array<ParamDesc<double>, 29> kConfigDoubleParams{{
   {"centerline_single_side_edge_tolerance", &IpmLaneParams::centerline_single_side_edge_tolerance},
   {"centerline_lane_width_tolerance", &IpmLaneParams::centerline_lane_width_tolerance},
   {"centerline_temporal_alpha", &IpmLaneParams::centerline_temporal_alpha},
+  {"centerline_spline_ds", &IpmLaneParams::centerline_spline_ds},
   {"centerline_model_ref_x", &IpmLaneParams::centerline_model_ref_x},
+  {"centerline_model_half_window", &IpmLaneParams::centerline_model_half_window},
   {"centerline_max_abs_slope_deg", &IpmLaneParams::centerline_max_abs_slope_deg},
   {"centerline_max_slope_delta_deg", &IpmLaneParams::centerline_max_slope_delta_deg},
   {"centerline_max_ref_y_delta", &IpmLaneParams::centerline_max_ref_y_delta},
@@ -264,6 +268,14 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.centerline_temporal_alpha < 0.0 || cfg.centerline_temporal_alpha > 1.0) {
     reason = "centerline_temporal_alpha must be in [0,1]";
+    return false;
+  }
+  if (cfg.centerline_spline_ds <= 0.0) {
+    reason = "centerline_spline_ds must be > 0";
+    return false;
+  }
+  if (cfg.centerline_model_half_window <= 0.0) {
+    reason = "centerline_model_half_window must be > 0";
     return false;
   }
   if (cfg.centerline_model_min_points < 2) {
@@ -674,7 +686,9 @@ public:
     centerline_single_side_edge_tolerance_ = cfg.centerline_single_side_edge_tolerance;
     centerline_lane_width_tolerance_ = cfg.centerline_lane_width_tolerance;
     centerline_temporal_alpha_ = std::clamp(cfg.centerline_temporal_alpha, 0.0, 1.0);
+    centerline_spline_ds_ = cfg.centerline_spline_ds;
     centerline_model_ref_x_ = cfg.centerline_model_ref_x;
+    centerline_model_half_window_ = cfg.centerline_model_half_window;
     centerline_model_min_points_ = std::max(2, cfg.centerline_model_min_points);
     centerline_max_abs_slope_rad_ =
       std::max(0.0, cfg.centerline_max_abs_slope_deg) * kPi / 180.0;
@@ -855,168 +869,196 @@ public:
     return points;
   }
 
-  // BEV mask에서 직접 row 단위로 좌/우 차선을 추적해 중심선을 만든다.
-  std::vector<cv::Point3f> centerline_points(const cv::Mat & mask, const IpmGeometry & geom)
+  // 필터링된 lane point 집합에서 중심선을 추정한다.
+  std::vector<cv::Point3f> centerline_points(
+    const std::vector<cv::Point3f> & filtered_points,
+    const IpmGeometry & geom)
   {
     if (!centerline_filter_) {
       prev_centerline_.clear();
       return {};
     }
 
-    if (mask.empty()) {
+    if (filtered_points.empty()) {
+      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+        return prev_centerline_;
+      }
       prev_centerline_.clear();
       return {};
     }
 
-    const auto & lut_x = geom.lut_x();
-    const auto & lut_y = geom.lut_y();
-    if (static_cast<int>(lut_x.size()) != mask.rows || static_cast<int>(lut_y.size()) != mask.cols) {
+    std::vector<cv::Point3f> points;
+    points.reserve(filtered_points.size());
+    for (const auto & pt : filtered_points) {
+      if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) {
+        continue;
+      }
+      if (centerline_use_lower_half_ && pt.x > centerline_min_x_) {
+        continue;
+      }
+      points.push_back(pt);
+    }
+
+    if (points.empty()) {
+      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+        return prev_centerline_;
+      }
       prev_centerline_.clear();
       return {};
     }
 
-    struct RowSegment
+    std::sort(
+      points.begin(), points.end(),
+      [](const cv::Point3f & a, const cv::Point3f & b) {
+        if (a.x == b.x) {
+          return a.y < b.y;
+        }
+        return a.x < b.x;
+      });
+
+    struct EdgeCandidate
     {
-      int width = 0;
-      float y = 0.0f;
-      float width_m = 0.0f;
+      bool valid = false;
+      double y = 0.0;
+      double edge_err = std::numeric_limits<double>::infinity();
+      double score = std::numeric_limits<double>::infinity();
     };
 
-    std::vector<cv::Point3f> centers_desc;
-    centers_desc.reserve(static_cast<std::size_t>(mask.rows));
+    const auto prev_model = fit_centerline_model(prev_centerline_);
+    const bool has_prev_model = prev_model.valid;
+    const auto & lut_x = geom.lut_x();
+    double slice_dx = 0.03;
+    if (lut_x.size() >= 2) {
+      const double row_dx = std::abs(static_cast<double>(lut_x[1] - lut_x[0]));
+      if (row_dx > 1e-6) {
+        slice_dx = std::max(slice_dx, row_dx * 6.0);
+      }
+    }
+    const double x_span = std::max(0.05, static_cast<double>(points.back().x - points.front().x));
+    slice_dx = std::max(slice_dx, x_span / 24.0);
+    const double slice_half_window = 0.5 * slice_dx + 1e-6;
+    const double candidate_edge_gate =
+      std::max(centerline_lane_width_tolerance_, centerline_single_side_edge_tolerance_ * 2.0);
+
+    std::vector<cv::Point3f> centers;
+    centers.reserve(32);
 
     bool has_prev_center = false;
     bool has_prev_left = false;
     bool has_prev_right = false;
-    float prev_center_y = 0.0f;
-    float prev_left_y = 0.0f;
-    float prev_right_y = 0.0f;
+    double prev_center_y = 0.0;
+    double prev_left_y = 0.0;
+    double prev_right_y = 0.0;
 
-    for (int row = mask.rows - 1; row >= 0; --row) {
-      const float base_x = lut_x[static_cast<std::size_t>(row)] + static_cast<float>(cam_x_);
-      if (centerline_use_lower_half_ && base_x > centerline_min_x_) {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    for (double x_bin = static_cast<double>(points.front().x);
+         x_bin <= static_cast<double>(points.back().x) + 0.5 * slice_dx;
+         x_bin += slice_dx)
+    {
+      while (begin < points.size() &&
+             static_cast<double>(points[begin].x) < x_bin - slice_half_window) {
+        ++begin;
+      }
+      if (end < begin) {
+        end = begin;
+      }
+      while (end < points.size() &&
+             static_cast<double>(points[end].x) <= x_bin + slice_half_window) {
+        ++end;
+      }
+      if (end <= begin) {
         continue;
       }
 
-      const uint8_t * row_ptr = mask.ptr<uint8_t>(row);
-      std::vector<RowSegment> left_segments;
-      std::vector<RowSegment> right_segments;
-      left_segments.reserve(4);
-      right_segments.reserve(4);
+      double x_mean = 0.0;
+      for (std::size_t i = begin; i < end; ++i) {
+        x_mean += static_cast<double>(points[i].x);
+      }
+      x_mean /= static_cast<double>(end - begin);
 
-      int start = -1;
-      for (int col = 0; col < mask.cols; ++col) {
-        const bool active = row_ptr[col] != 0;
-        if (active && start < 0) {
-          start = col;
-        }
-        if ((!active || col == mask.cols - 1) && start >= 0) {
-          const int end = active ? col : (col - 1);
-          const int width = end - start + 1;
-          if (width > 0) {
-            const int center_col = start + width / 2;
-            const float seg_y = lut_y[static_cast<std::size_t>(center_col)] +
-              static_cast<float>(cam_y_);
-            const float seg_y_start = lut_y[static_cast<std::size_t>(start)] +
-              static_cast<float>(cam_y_);
-            const float seg_y_end = lut_y[static_cast<std::size_t>(end)] +
-              static_cast<float>(cam_y_);
-            const float seg_width_m = std::abs(seg_y_end - seg_y_start);
-            const double abs_y = std::abs(static_cast<double>(seg_y));
-            if (abs_y >= lane_edge_min_ && abs_y <= lane_edge_max_ &&
-                seg_width_m <= centerline_max_segment_width_) {
-              if (seg_y >= 0.0f) {
-                left_segments.push_back({width, seg_y, seg_width_m});
+      const double model_center_y =
+        has_prev_model ? predict_centerline_y(prev_model, x_mean) : 0.0;
+      const double expected_center_y =
+        has_prev_center ? prev_center_y : model_center_y;
+      const double expected_left_y = expected_center_y + lane_half_width_;
+      const double expected_right_y = expected_center_y - lane_half_width_;
+
+      const auto select_candidate =
+        [&](bool want_left, double expected_edge_y, bool prefer_prev_edge, double prev_edge_y) {
+          EdgeCandidate best;
+          for (int attempt = 0; attempt < 2; ++attempt) {
+            const double side_margin = (attempt == 0) ? 0.02 : lane_half_width_;
+            const double gate =
+              candidate_edge_gate + ((attempt == 0) ? 0.0 : centerline_track_y_window_);
+            for (std::size_t i = begin; i < end; ++i) {
+              const double py = static_cast<double>(points[i].y);
+              if (want_left) {
+                if (py < expected_center_y - side_margin) {
+                  continue;
+                }
               } else {
-                right_segments.push_back({width, seg_y, seg_width_m});
+                if (py > expected_center_y + side_margin) {
+                  continue;
+                }
+              }
+
+              const double edge_err = std::abs(py - expected_edge_y);
+              if (edge_err > gate) {
+                continue;
+              }
+
+              const double continuity_err =
+                prefer_prev_edge ? std::abs(py - prev_edge_y) : 0.0;
+              const double outer_y_penalty =
+                centerline_y_proximity_weight_ *
+                std::max(0.0, std::abs(py - expected_center_y) - lane_half_width_);
+              const double score = edge_err + 0.5 * continuity_err + outer_y_penalty;
+              if (score < best.score) {
+                best.valid = true;
+                best.y = py;
+                best.edge_err = edge_err;
+                best.score = score;
               }
             }
-          }
-          start = -1;
-        }
-      }
-
-      const auto select_segment =
-        [&](const std::vector<RowSegment> & segments,
-            bool prefer_prev,
-            float prev_y,
-            float fallback_y) -> const RowSegment * {
-          const float expected_y = prev_y;
-          const double continuity_gate = std::max(0.06, centerline_track_y_window_ * 1.5);
-          const RowSegment * best = nullptr;
-          double best_score = std::numeric_limits<double>::infinity();
-
-          for (const auto & seg : segments) {
-            const double continuity_err = prefer_prev
-              ? std::abs(static_cast<double>(seg.y - expected_y))
-              : 0.0;
-            if (prefer_prev && continuity_err > continuity_gate) {
-              continue;
-            }
-
-            const double expected_err = std::abs(static_cast<double>(seg.y - fallback_y));
-            const double outer_y_penalty =
-              centerline_y_proximity_weight_ *
-              std::max(0.0, std::abs(static_cast<double>(seg.y)) - lane_half_width_);
-            const double width_bonus = 0.1 * static_cast<double>(seg.width_m);
-            const double score =
-              continuity_err * 2.0 + expected_err + outer_y_penalty - width_bonus;
-            if (score < best_score) {
-              best = &seg;
-              best_score = score;
-            }
-          }
-
-          if (best || !prefer_prev) {
-            return best;
-          }
-
-          for (const auto & seg : segments) {
-            const double expected_err = std::abs(static_cast<double>(seg.y - fallback_y));
-            const double outer_y_penalty =
-              centerline_y_proximity_weight_ *
-              std::max(0.0, std::abs(static_cast<double>(seg.y)) - lane_half_width_);
-            const double width_bonus = 0.1 * static_cast<double>(seg.width_m);
-            const double score = expected_err + outer_y_penalty - width_bonus;
-            if (score < best_score) {
-              best = &seg;
-              best_score = score;
+            if (best.valid) {
+              break;
             }
           }
           return best;
         };
 
-      const RowSegment * left = select_segment(
-        left_segments, has_prev_left, prev_left_y, static_cast<float>(lane_half_width_));
-      const RowSegment * right = select_segment(
-        right_segments, has_prev_right, prev_right_y, static_cast<float>(-lane_half_width_));
+      const EdgeCandidate left = select_candidate(
+        true, expected_left_y, has_prev_left, prev_left_y);
+      const EdgeCandidate right = select_candidate(
+        false, expected_right_y, has_prev_right, prev_right_y);
 
       bool accepted = false;
-      float center_y = 0.0f;
-      if (left && right) {
-        const double lane_width = static_cast<double>(left->y) - static_cast<double>(right->y);
+      bool used_single_side = false;
+      double center_y = expected_center_y;
+
+      if (left.valid && right.valid) {
+        const double lane_width = left.y - right.y;
         if (std::abs(lane_width - (2.0 * lane_half_width_)) <= centerline_lane_width_tolerance_) {
-          center_y = 0.5f * (left->y + right->y);
+          center_y = 0.5 * (left.y + right.y);
           accepted = true;
         }
       }
 
-      if (!accepted && !centerline_require_both_) {
-        const bool allow_single_side = has_prev_center || !centerline_bootstrap_require_both_;
-        const auto is_single_side_candidate_valid = [&](const RowSegment * seg) {
-          if (!seg) {
-            return false;
-          }
-          const double edge_err =
-            std::abs(std::abs(static_cast<double>(seg->y)) - lane_half_width_);
-          return edge_err <= centerline_single_side_edge_tolerance_;
-        };
-        if (allow_single_side && is_single_side_candidate_valid(left)) {
-          center_y = left->y - static_cast<float>(lane_half_width_);
+      const bool allow_single_side =
+        !centerline_require_both_ &&
+        (has_prev_center || has_prev_model || !centerline_bootstrap_require_both_);
+      if (!accepted && allow_single_side) {
+        const double single_side_gate =
+          std::max(centerline_single_side_edge_tolerance_, centerline_track_y_window_);
+        if (left.valid && left.edge_err <= single_side_gate) {
+          center_y = left.y - lane_half_width_;
           accepted = true;
-        } else if (allow_single_side && is_single_side_candidate_valid(right)) {
-          center_y = right->y + static_cast<float>(lane_half_width_);
+          used_single_side = true;
+        } else if (right.valid && right.edge_err <= single_side_gate) {
+          center_y = right.y + lane_half_width_;
           accepted = true;
+          used_single_side = true;
         }
       }
 
@@ -1024,38 +1066,44 @@ public:
         continue;
       }
 
-      if (centerline_track_ && has_prev_center &&
-          std::abs(static_cast<double>(center_y - prev_center_y)) > centerline_track_y_window_) {
-        continue;
+      if (centerline_track_ && (has_prev_center || has_prev_model)) {
+        const double track_ref_y = has_prev_center ? prev_center_y : model_center_y;
+        const double delta_y = center_y - track_ref_y;
+        if (std::abs(delta_y) > centerline_track_y_window_) {
+          if (used_single_side || has_prev_model) {
+            center_y = track_ref_y +
+              std::copysign(centerline_track_y_window_, delta_y);
+          } else {
+            continue;
+          }
+        }
       }
 
-      centers_desc.emplace_back(base_x, center_y, 0.0f);
+      centers.emplace_back(static_cast<float>(x_mean), static_cast<float>(center_y), 0.0f);
       prev_center_y = center_y;
       has_prev_center = true;
 
-      if (left) {
-        prev_left_y = left->y;
+      if (left.valid) {
+        prev_left_y = left.y;
         has_prev_left = true;
       }
-      if (right) {
-        prev_right_y = right->y;
+      if (right.valid) {
+        prev_right_y = right.y;
         has_prev_right = true;
       }
     }
 
-    if (centers_desc.empty()) {
+    if (centers.empty()) {
+      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+        return prev_centerline_;
+      }
       prev_centerline_.clear();
       return {};
     }
 
-    std::vector<cv::Point3f> centers;
-    centers.reserve(centers_desc.size());
-    for (auto it = centers_desc.rbegin(); it != centers_desc.rend(); ++it) {
-      centers.push_back(*it);
-    }
-
     auto smoothed = smooth_spatially(centers);
-    auto gated = gate_with_previous_model(smoothed);
+    auto spline_smoothed = smooth_with_spline(smoothed);
+    auto gated = gate_with_previous_model(spline_smoothed);
     return smooth_temporally(gated);
   }
 
@@ -1064,14 +1112,121 @@ private:
   {
     bool valid = false;
     double slope = 0.0;
+    double intercept = 0.0;
     double y_ref = 0.0;
     double fit_rms = std::numeric_limits<double>::infinity();
   };
 
+  std::vector<cv::Point3f> smooth_with_spline(const std::vector<cv::Point3f> & centers) const
+  {
+    if (centers.size() < 3 || centerline_spline_ds_ <= 1e-4) {
+      return centers;
+    }
+
+    std::vector<cv::Point3f> unique;
+    unique.reserve(centers.size());
+    for (const auto & pt : centers) {
+      if (!unique.empty() && std::abs(static_cast<double>(pt.x - unique.back().x)) < 1e-4) {
+        unique.back().y = 0.5f * (unique.back().y + pt.y);
+      } else {
+        unique.push_back(pt);
+      }
+    }
+    if (unique.size() < 3) {
+      return unique;
+    }
+
+    const std::size_t n = unique.size();
+    std::vector<double> slopes(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+      if (i == 0) {
+        const double dx = static_cast<double>(unique[1].x - unique[0].x);
+        slopes[i] = (std::abs(dx) > 1e-6)
+          ? static_cast<double>(unique[1].y - unique[0].y) / dx
+          : 0.0;
+      } else if (i + 1 == n) {
+        const double dx = static_cast<double>(unique[n - 1].x - unique[n - 2].x);
+        slopes[i] = (std::abs(dx) > 1e-6)
+          ? static_cast<double>(unique[n - 1].y - unique[n - 2].y) / dx
+          : 0.0;
+      } else {
+        const double dx = static_cast<double>(unique[i + 1].x - unique[i - 1].x);
+        slopes[i] = (std::abs(dx) > 1e-6)
+          ? static_cast<double>(unique[i + 1].y - unique[i - 1].y) / dx
+          : 0.0;
+      }
+    }
+
+    std::vector<cv::Point3f> spline;
+    spline.reserve(unique.size() * 2);
+    spline.push_back(unique.front());
+
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+      const double x0 = static_cast<double>(unique[i].x);
+      const double y0 = static_cast<double>(unique[i].y);
+      const double x1 = static_cast<double>(unique[i + 1].x);
+      const double y1 = static_cast<double>(unique[i + 1].y);
+      const double dx = x1 - x0;
+      if (dx <= 1e-6) {
+        continue;
+      }
+
+      const int steps = std::max(1, static_cast<int>(std::ceil(dx / centerline_spline_ds_)));
+      for (int step = 1; step <= steps; ++step) {
+        const double t = static_cast<double>(step) / static_cast<double>(steps);
+        const double t2 = t * t;
+        const double t3 = t2 * t;
+        const double h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+        const double h10 = t3 - 2.0 * t2 + t;
+        const double h01 = -2.0 * t3 + 3.0 * t2;
+        const double h11 = t3 - t2;
+        const double x = x0 + t * dx;
+        const double y =
+          h00 * y0 +
+          h10 * dx * slopes[i] +
+          h01 * y1 +
+          h11 * dx * slopes[i + 1];
+        spline.emplace_back(static_cast<float>(x), static_cast<float>(y), 0.0f);
+      }
+    }
+
+    return spline;
+  }
+
   CenterlineModel fit_centerline_model(const std::vector<cv::Point3f> & centers) const
   {
     CenterlineModel model;
-    if (static_cast<int>(centers.size()) < centerline_model_min_points_) {
+    if (static_cast<int>(centers.size()) < 2) {
+      return model;
+    }
+
+    std::vector<cv::Point3f> local;
+    local.reserve(centers.size());
+    for (const auto & pt : centers) {
+      if (std::abs(static_cast<double>(pt.x) - centerline_model_ref_x_) <= centerline_model_half_window_) {
+        local.push_back(pt);
+      }
+    }
+    if (static_cast<int>(local.size()) < centerline_model_min_points_) {
+      std::vector<cv::Point3f> sorted = centers;
+      std::sort(
+        sorted.begin(), sorted.end(),
+        [&](const cv::Point3f & a, const cv::Point3f & b) {
+          return std::abs(static_cast<double>(a.x) - centerline_model_ref_x_) <
+                 std::abs(static_cast<double>(b.x) - centerline_model_ref_x_);
+        });
+      const std::size_t keep = std::min(
+        sorted.size(), static_cast<std::size_t>(std::max(2, centerline_model_min_points_)));
+      local.assign(
+        sorted.begin(),
+        sorted.begin() + static_cast<std::vector<cv::Point3f>::difference_type>(keep));
+      std::sort(
+        local.begin(), local.end(),
+        [](const cv::Point3f & a, const cv::Point3f & b) {
+          return a.x < b.x;
+        });
+    }
+    if (static_cast<int>(local.size()) < 2) {
       return model;
     }
 
@@ -1079,7 +1234,7 @@ private:
     double sy = 0.0;
     double sxx = 0.0;
     double sxy = 0.0;
-    for (const auto & pt : centers) {
+    for (const auto & pt : local) {
       const double x = static_cast<double>(pt.x);
       const double y = static_cast<double>(pt.y);
       sx += x;
@@ -1088,7 +1243,7 @@ private:
       sxy += x * y;
     }
 
-    const double n = static_cast<double>(centers.size());
+    const double n = static_cast<double>(local.size());
     const double denom = n * sxx - sx * sx;
     if (std::abs(denom) < 1e-6) {
       return model;
@@ -1098,7 +1253,7 @@ private:
     const double intercept = (sy - slope * sx) / n;
 
     double rss = 0.0;
-    for (const auto & pt : centers) {
+    for (const auto & pt : local) {
       const double y_fit = slope * static_cast<double>(pt.x) + intercept;
       const double err = static_cast<double>(pt.y) - y_fit;
       rss += err * err;
@@ -1106,9 +1261,15 @@ private:
 
     model.valid = true;
     model.slope = slope;
+    model.intercept = intercept;
     model.y_ref = slope * centerline_model_ref_x_ + intercept;
     model.fit_rms = std::sqrt(rss / n);
     return model;
+  }
+
+  double predict_centerline_y(const CenterlineModel & model, double x) const
+  {
+    return model.slope * x + model.intercept;
   }
 
   std::vector<cv::Point3f> gate_with_previous_model(const std::vector<cv::Point3f> & centers) const
@@ -1254,7 +1415,9 @@ private:
   double centerline_single_side_edge_tolerance_ = 0.05;
   double centerline_lane_width_tolerance_ = 0.10;
   double centerline_temporal_alpha_ = 0.35;
+  double centerline_spline_ds_ = 0.03;
   double centerline_model_ref_x_ = 0.5;
+  double centerline_model_half_window_ = 0.12;
   int centerline_model_min_points_ = 6;
   double centerline_max_abs_slope_rad_ = 25.0 * kPi / 180.0;
   double centerline_max_slope_delta_rad_ = 12.0 * kPi / 180.0;
@@ -1651,7 +1814,7 @@ private:
       pub_lane_base_->publish(pc_msg);
     }
 
-    const auto centerline = sampler_.centerline_points(mask, geometry_);
+    const auto centerline = sampler_.centerline_points(points, geometry_);
 
     if (params_.trackbar_debug && !mask.empty()) {
       cv::Mat masked_bev;

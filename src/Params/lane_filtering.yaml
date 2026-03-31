@@ -110,7 +110,7 @@
 
     # centerline_use_lower_half:
     # 카메라 가까운 쪽 절반 영역만 centerline 추정에 사용할지 여부
-    centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
+    centerline_use_lower_half: false # 곡선에서는 먼 쪽 row도 centerline 형상에 중요해서 기본값을 false로 둔다.
 
     # centerline_spatial_window:
     # centerline을 row 방향으로 공간 평균낼 반경
@@ -136,29 +136,37 @@
     # 이전 프레임 centerline과 현재 프레임 centerline을 시간적으로 섞는 비율
     centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
 
+    # centerline_spline_ds:
+    # centerline 포인트를 spline으로 다시 샘플링할 때 x 간격 [m]
+    centerline_spline_ds: 0.03
+
     # centerline_model_ref_x:
     # centerline 모델 비교 시 대표값을 읽을 전방거리 [m]
     centerline_model_ref_x: 0.50 # 이전 프레임과 비교할 대표 전방거리 [m]
+
+    # centerline_model_half_window:
+    # centerline 모델을 직선이 아닌 "ref_x 주변 local tangent"로 볼 때 사용할 반폭 [m]
+    centerline_model_half_window: 0.14
 
     # centerline_model_min_points:
     # centerline을 직선 모델로 피팅하기 위한 최소 포인트 수
     centerline_model_min_points: 6 # 모델(기울기) 비교를 수행하기 위한 최소 centerline 포인트 수
 
     # centerline_max_abs_slope_deg:
-    # centerline 자체 기울기가 이보다 크면 비정상으로 본다.
-    centerline_max_abs_slope_deg: 25.0 # 현재 프레임 centerline 자체의 절대 기울기 허용치(deg)
+    # ref_x 주변 local tangent 기울기가 이보다 크면 비정상으로 본다.
+    centerline_max_abs_slope_deg: 40.0 # 곡선 구간을 고려해 기존보다 완화
 
     # centerline_max_slope_delta_deg:
-    # 이전 프레임 대비 heading이 얼마나 급변해도 되는지 [deg]
-    centerline_max_slope_delta_deg: 15.0 # 이전 프레임 대비 중심선 기울기 변화 허용치
+    # 이전 프레임 대비 local tangent heading이 얼마나 급변해도 되는지 [deg]
+    centerline_max_slope_delta_deg: 25.0 # 곡선 진입 시 변화 허용폭 완화
 
     # centerline_max_ref_y_delta:
     # model_ref_x 위치에서 centerline lateral 값이 이전 프레임 대비 얼마나 변해도 되는지 [m]
     centerline_max_ref_y_delta: 0.08 # ref_x에서 중심선 lateral 변화 허용치 [m]
 
     # centerline_fit_rms_max:
-    # centerline을 직선으로 근사했을 때 허용 RMS 오차 [m]
-    centerline_fit_rms_max: 0.04 # 중심선을 직선으로 근사했을 때 허용 RMS 오차 [m]
+    # ref_x 주변 local tangent 직선 근사 RMS 허용치 [m]
+    centerline_fit_rms_max: 0.05 # 곡선에서도 local fit은 통과하도록 약간 완화
 
     # centerline_reuse_previous_on_reject:
     # 현재 centerline이 비정상일 때 이전 프레임 centerline을 재사용할지 여부
