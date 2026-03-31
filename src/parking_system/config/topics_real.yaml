@@ -19,7 +19,7 @@ parking_orchestrator:
     enable_path_preview: false
     checkpoint_reach_dist: 0.20
     detection_wait_timeout: 2.0
-    checkpoint_goal_node_ids: []
+    checkpoint_goal_node_ids: [""]
 
 vehicle_detector:
   ros__parameters:
