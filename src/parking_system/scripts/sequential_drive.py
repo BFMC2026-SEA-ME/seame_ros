@@ -4,7 +4,7 @@ Sequential Drive Node - 체크포인트 순차 주행 제어
 
 - 체크포인트 순서: 현재위치 → (4.80, 4.9177) → (4.00, 4.9177) → (3.219, 4.9177) → (2.438, 4.9177)
 - 각 체크포인트 도달 시 STOP_DURATION 동안 정지 후 다음으로 이동
-- yaw = -3.139 (좌측 방향) 유지
+- 테스트 모드: 조향 0으로 직진, x 좌표 기준으로 체크포인트 도달 판정
 - Parking Orchestrator 연동: pause/resume, checkpoint_arrived
 """
 
@@ -23,13 +23,10 @@ CHECKPOINTS = [
     (2.438, 4.9177),
 ]
 
-TARGET_YAW    = -3.139
 DRIVE_SPEED   =  0.3
 MIN_FORWARD_SPEED = 2.0
 STOP_DURATION =  3.0
 ARRIVE_DIST   =  0.15
-TRACK_Y       =  CHECKPOINTS[0][1]
-LINE_LOOKAHEAD = 1.20
 
 
 class SequentialDrive(Node):
@@ -69,7 +66,7 @@ class SequentialDrive(Node):
 
         self.get_logger().info('=== Sequential Drive Started ===')
         self.get_logger().info(f'cmd topic: {self.command_topic}')
-        self.get_logger().info(f'Checkpoints: {CHECKPOINTS}, target_yaw: {TARGET_YAW:.3f} rad')
+        self.get_logger().info(f'Checkpoints: {CHECKPOINTS} (x-only straight mode)')
 
     # ── 콜백 ──────────────────────────────────────────────────────────
 
@@ -111,8 +108,8 @@ class SequentialDrive(Node):
             self._brake()
             return
 
-        tx, ty = CHECKPOINTS[self.checkpoint_idx]
-        dist   = math.hypot(tx - self.current_x, ty - self.current_y)
+        tx, _ = CHECKPOINTS[self.checkpoint_idx]
+        dist_x = abs(tx - self.current_x)
 
         # ── 정지 중 ──
         if self.is_stopping:
@@ -133,10 +130,10 @@ class SequentialDrive(Node):
             return
 
         # ── 체크포인트 도달 ──
-        if dist <= ARRIVE_DIST:
+        if dist_x <= ARRIVE_DIST:
             self.get_logger().info(
                 f'📍 Checkpoint {self.checkpoint_idx + 1}/{len(CHECKPOINTS)} reached! '
-                f'({self.current_x:.3f}, {self.current_y:.3f}) - Stopping {STOP_DURATION}s'
+                f'x={self.current_x:.3f}, target_x={tx:.3f} - Stopping {STOP_DURATION}s'
             )
             self.is_stopping     = True
             self.stop_start_time = self.get_clock().now()
@@ -147,41 +144,16 @@ class SequentialDrive(Node):
             return
 
         # ── 주행 ──
-        self._drive_with_yaw_hold()
+        self._drive_straight()
 
     # ── 조향 / 속도 ───────────────────────────────────────────────────
 
-    def _drive_with_yaw_hold(self):
-        # The checkpoints lie on a straight lane, so steering against a
-        # fixed centerline is more stable than repeatedly aiming at points.
-        lateral_err = self.current_y - TRACK_Y
-        path_err    = math.atan2(lateral_err, LINE_LOOKAHEAD)
-        yaw_err  = self._wrap(TARGET_YAW - self.current_yaw)
-        blended  = 0.6 * path_err + 0.4 * yaw_err
-
-        err_deg  = math.degrees(blended)
-        rate_deg = math.degrees(self.current_yaw_rate)
-        abs_err  = abs(err_deg)
-
-        if   abs_err < 0.3: gain = 0.0
-        elif abs_err < 1.5: gain = -1.1
-        elif abs_err < 3.0: gain = -1.5
-        else:               gain = -1.8
-
-        target_steer = max(-25.0, min(25.0, gain * err_deg + 0.35 * rate_deg))
-        smoothed     = 0.72 * self.prev_steer_deg + 0.28 * target_steer
-        delta        = max(-0.6, min(0.6, smoothed - self.prev_steer_deg))
-        steer_deg    = self.prev_steer_deg + delta
-        self.prev_steer_deg = steer_deg
-
-        if   abs_err > 3.0: speed = 0.06
-        elif abs_err > 2.0: speed = 0.08
-        elif abs_err > 1.0: speed = 0.10
-        else:               speed = DRIVE_SPEED
-        speed = max(MIN_FORWARD_SPEED, speed)
-
+    def _drive_straight(self):
+        # User test mode: go straight and use only x position for checkpoint reach.
+        steer_deg = 0.0
+        speed = max(MIN_FORWARD_SPEED, DRIVE_SPEED)
         self._send({"action": "2", "steerAngle": float(steer_deg)})
-        self._send({"action": "1", "speed":      float(speed)})
+        self._send({"action": "1", "speed": float(speed)})
 
     def _brake(self):
         self._send({"action": "1", "speed": 0.0})
@@ -196,12 +168,6 @@ class SequentialDrive(Node):
         self.arrived_bool_pub.publish(Bool(data=True))
         self.arrived_idx_pub.publish(Int32(data=int(idx)))
         self.get_logger().info(f'📢 checkpoint_arrived idx={idx}')
-
-    @staticmethod
-    def _wrap(a: float) -> float:
-        while a >  math.pi: a -= 2.0 * math.pi
-        while a < -math.pi: a += 2.0 * math.pi
-        return a
 
     def destroy_node(self):
         self._brake()
