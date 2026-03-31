@@ -6,6 +6,7 @@ parking_sign_trigger:
 parking_orchestrator:
   ros__parameters:
     odom_topic: /odometry/filtered
+    map_pose_topic: /global_pose
     detection_topic: /vehicle_detection
     sign_detected_topic: /parking/sign_detected
     goal_topic: /global_planning/goal_node_id

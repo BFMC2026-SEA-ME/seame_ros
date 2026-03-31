@@ -20,6 +20,7 @@ from enum import Enum
 from typing import Optional
 
 import rclpy
+from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -57,6 +58,7 @@ class ParkingOrchestrator(Node):
 
         self.state = State.IDLE
         self.current_pose = None
+        self.current_map_pose = None
         self.detection_result: Optional[str] = None
         self.stop_wait_start = None
         self.wait_detect_start = None
@@ -84,6 +86,7 @@ class ParkingOrchestrator(Node):
         params = {
             "frame_id": "map",
             "odom_topic": "/odometry/filtered",
+            "map_pose_topic": "/global_pose",
             "detection_topic": "/vehicle_detection",
             "sign_detected_topic": "/parking/sign_detected",
             "goal_topic": "/global_planning/goal_node_id",
@@ -121,6 +124,7 @@ class ParkingOrchestrator(Node):
 
         self.frame = str(self.get_parameter("frame_id").value)
         self.odom_topic = str(self.get_parameter("odom_topic").value)
+        self.map_pose_topic = str(self.get_parameter("map_pose_topic").value)
         self.detection_topic = str(self.get_parameter("detection_topic").value)
         self.sign_detected_topic = str(self.get_parameter("sign_detected_topic").value)
         self.goal_topic = str(self.get_parameter("goal_topic").value)
@@ -191,6 +195,7 @@ class ParkingOrchestrator(Node):
 
     def _init_communication(self):
         self.create_subscription(Odometry, self.odom_topic, self.odom_cb, 10)
+        self.create_subscription(PoseStamped, self.map_pose_topic, self.map_pose_cb, 10)
         self.create_subscription(String, self.detection_topic, self.detect_cb, 10)
         self.create_subscription(Bool, self.sign_detected_topic, self.sign_cb, 10)
         self.create_subscription(Path, self.global_path_topic, self.global_path_cb, 10)
@@ -223,6 +228,9 @@ class ParkingOrchestrator(Node):
 
     def odom_cb(self, msg: Odometry):
         self.current_pose = msg.pose.pose
+
+    def map_pose_cb(self, msg: PoseStamped):
+        self.current_map_pose = msg.pose
 
     def detect_cb(self, msg: String):
         self.detection_result = msg.data
@@ -487,7 +495,8 @@ class ParkingOrchestrator(Node):
         return self._is_checkpoint_reached(idx)
 
     def _is_current_goal_path_reached(self, expected_goal_node: str) -> bool:
-        if self.current_pose is None:
+        pose = self._pose_for_goal_checks()
+        if pose is None:
             return False
         if self.active_goal_node_id and self.active_goal_node_id != expected_goal_node:
             return False
@@ -495,17 +504,18 @@ class ParkingOrchestrator(Node):
             return False
 
         goal_pose = self.latest_global_path.poses[-1].pose.position
-        x = float(self.current_pose.position.x)
-        y = float(self.current_pose.position.y)
+        x = float(pose.position.x)
+        y = float(pose.position.y)
         return math.hypot(goal_pose.x - x, goal_pose.y - y) <= self.goal_reach_dist
 
     def _select_start_checkpoint_index(self) -> int:
-        if self.current_pose is None or self.num_slots <= 0:
+        pose = self._pose_for_goal_checks()
+        if pose is None or self.num_slots <= 0:
             return 0
         best_idx = 0
         best_dist = float("inf")
-        px = float(self.current_pose.position.x)
-        py = float(self.current_pose.position.y)
+        px = float(pose.position.x)
+        py = float(pose.position.y)
         for i in range(self.num_slots):
             cx, cy = self._get_pos(self.checkpoints, i)
             d = math.hypot(px - cx, py - cy)
@@ -515,12 +525,18 @@ class ParkingOrchestrator(Node):
         return best_idx
 
     def _is_checkpoint_reached(self, idx: int) -> bool:
-        if self.current_pose is None or idx < 0 or idx >= self.num_checkpoints:
+        pose = self._pose_for_goal_checks()
+        if pose is None or idx < 0 or idx >= self.num_checkpoints:
             return False
         tx, ty = self._get_pos(self.checkpoints, idx)
-        x = float(self.current_pose.position.x)
-        y = float(self.current_pose.position.y)
+        x = float(pose.position.x)
+        y = float(pose.position.y)
         return math.hypot(tx - x, ty - y) <= self.checkpoint_reach_dist
+
+    def _pose_for_goal_checks(self):
+        if self.current_map_pose is not None:
+            return self.current_map_pose
+        return self.current_pose
 
     @staticmethod
     def _normalized_detection(raw: Optional[str]) -> Optional[str]:
