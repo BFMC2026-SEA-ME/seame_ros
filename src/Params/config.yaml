@@ -199,26 +199,26 @@ lane_timeout_s: 0.22
 # lane centerline 대표값으로 사용할 x 범위 최소값 [m]
 # 차량 기준 전방거리 x가 이 값보다 작은 포인트는 무시한다.
 # 너무 작으면 차량 바로 앞 노이즈를 따라 흔들릴 수 있다.
-lane_min_x: 0.4
+lane_min_x: 0.30
 
 # lane centerline 대표값으로 사용할 x 범위 최대값 [m]
 # 너무 먼 점(원근 왜곡/오검출)을 제외하기 위한 상한
 # 0 이하이면 상한 필터를 사실상 끈다.
-lane_max_x: 0.6
+lane_max_x: 0.85
 
 # lane centerline 대표값을 뽑을 목표 전방거리 [m]
 # base_link 기준 이 거리 근처의 centerline 포인트를 우선 사용한다.
 # control이 "어느 거리의 차선을 대표값으로 볼지"를 정하는 값이다.
-lane_target_x: 0.50
+lane_target_x: 0.55
 
 # lane_target_x 주변에서 평균낼 반폭 [m]
 # 값 ↑ : 더 넓은 구간을 평균내므로 부드러워짐
 # 값 ↓ : 더 국소적인 형태를 따라가지만 노이즈에 민감해짐
-lane_target_window: 0.08
+lane_target_window: 0.14
 
 # lane guard에 사용하기 위한 최소 centerline 포인트 수
 # 이 수보다 적으면 centerline을 신뢰하지 않고 guard를 끈다.
-lane_min_points: 3
+lane_min_points: 5
 
 # 후보 |y| 최대값 [m]
 # centerline 후보가 차량 중심에서 너무 멀면 비정상으로 보고 제거
@@ -259,7 +259,7 @@ lane_reject_heading_jump_rad: 0.30
 
 # centerline 포인트를 직선으로 근사했을 때 허용하는 RMS 오차 [m]
 # centerline 점들이 직선으로 잘 맞지 않으면 noisy하다고 보고 거부한다.
-lane_max_fit_rms: 0.04
+lane_max_fit_rms: 0.05
 
 # centerline 기반 departure guard 활성화
 lane_consistency_enable: true
@@ -285,26 +285,35 @@ lane_departure_reduction_gain: 2.2
 # 값 ↓ : 심하게 벗어날 때 더 강하게 steering을 죽인다.
 lane_departure_hard_cap_ratio: 0.15
 
-# 조향/차선 상태에 따라 자동 감속할지 여부
+# centerline local curvature가 허용하는 steer 위에 더 허용할 여유 [rad]
+# 값 ↓ : 코너 안쪽으로 파고들 때 PP steer를 더 빨리 제한한다.
+lane_curve_cap_margin_rad: 0.03
+
+# 이 정도 lateral 오차부터 curved-centerline steer cap 적용 [m]
+lane_curve_cap_inside_y: 0.012
+
+# path 곡률에 따라 자동 감속/가속할지 여부
 adaptive_speed_enable: true
 
-# 최종 steer_cmd 절대값이 이 값(rad)을 넘기면 감속 시작
-steer_slow_start_rad: 0.16
+# path curvature |kappa|가 이 값(1/m)을 넘기면 감속 시작
+path_curvature_slow_start: 1.1
 
-# 최종 steer_cmd 절대값이 이 값(rad)에 도달하면 steer 기반 최소 배율까지 감속
-steer_slow_full_rad: 0.36
+# path curvature |kappa|가 이 값(1/m)에 도달하면 최소 배율까지 감속
+path_curvature_slow_full: 3.0
 
-# steer 기반 감속의 최소 속도 배율 (0~1)
-steer_slow_min_scale: 0.85
+# 곡률 기반 감속의 최소 속도 배율 (0~1)
+path_curvature_min_scale: 0.70
 
-# lane이 invalid일 때 적용할 속도 배율 (0~1)
+# legacy
+# lane 상태/포인트 수에 따른 감속은 현재 사용하지 않는다.
 lane_invalid_speed_scale: 0.92
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
 lane_large_error_y: 0.06
 
-# lateral 오차가 클 때 적용할 속도 배율 (0~1)
+# legacy
+# lane 상태/포인트 수에 따른 감속은 현재 사용하지 않는다.
 lane_large_error_speed_scale: 0.90
 
 # 속도 명령 저역통과 alpha (0~1)

@@ -124,10 +124,12 @@ private:
   double lane_inside_guard_y_ = 0.02; // soft lateral-error threshold for lane-departure guard
   double lane_departure_reduction_gain_ = 1.8; // amplify steer reduction when lane departure is detected
   double lane_departure_hard_cap_ratio_ = 0.25; // hard departure keeps at most this fraction of PP steer
+  double lane_curve_cap_margin_rad_ = 0.05; // allow small margin over centerline-implied steer
+  double lane_curve_cap_inside_y_ = 0.015; // enable curve-based cap once inside-cutting is noticeable
   bool adaptive_speed_enable_ = true;
-  double steer_slow_start_rad_ = 0.10;
-  double steer_slow_full_rad_ = 0.28;
-  double steer_slow_min_scale_ = 0.60;
+  double path_curvature_slow_start_ = 1.2; // 1/m
+  double path_curvature_slow_full_ = 3.2; // 1/m
+  double path_curvature_min_scale_ = 0.68;
   double lane_invalid_speed_scale_ = 0.75;
   double lane_large_error_y_ = 0.08;
   double lane_large_error_speed_scale_ = 0.70;
@@ -169,6 +171,8 @@ private:
   double lane_center_x_{0.0};
   double lane_center_y_{0.0};
   double lane_center_heading_{0.0};
+  double lane_center_curve_steer_{0.0};
+  bool lane_center_curve_valid_{false};
   int lane_center_points_{0};
   rclcpp::Time lane_center_stamp_;
 

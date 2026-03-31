@@ -1139,21 +1139,39 @@ private:
     const std::size_t n = unique.size();
     std::vector<double> slopes(n, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
+      double sec_prev = 0.0;
+      double sec_next = 0.0;
       if (i == 0) {
         const double dx = static_cast<double>(unique[1].x - unique[0].x);
-        slopes[i] = (std::abs(dx) > 1e-6)
+        sec_next = (std::abs(dx) > 1e-6)
           ? static_cast<double>(unique[1].y - unique[0].y) / dx
           : 0.0;
+        slopes[i] = sec_next;
       } else if (i + 1 == n) {
         const double dx = static_cast<double>(unique[n - 1].x - unique[n - 2].x);
-        slopes[i] = (std::abs(dx) > 1e-6)
+        sec_prev = (std::abs(dx) > 1e-6)
           ? static_cast<double>(unique[n - 1].y - unique[n - 2].y) / dx
           : 0.0;
+        slopes[i] = sec_prev;
       } else {
+        const double dx_prev = static_cast<double>(unique[i].x - unique[i - 1].x);
+        const double dx_next = static_cast<double>(unique[i + 1].x - unique[i].x);
+        sec_prev = (std::abs(dx_prev) > 1e-6)
+          ? static_cast<double>(unique[i].y - unique[i - 1].y) / dx_prev
+          : 0.0;
+        sec_next = (std::abs(dx_next) > 1e-6)
+          ? static_cast<double>(unique[i + 1].y - unique[i].y) / dx_next
+          : 0.0;
         const double dx = static_cast<double>(unique[i + 1].x - unique[i - 1].x);
         slopes[i] = (std::abs(dx) > 1e-6)
           ? static_cast<double>(unique[i + 1].y - unique[i - 1].y) / dx
           : 0.0;
+      }
+
+      const double ref = std::max(std::abs(sec_prev), std::abs(sec_next));
+      if (ref > 1e-6) {
+        const double slope_limit = 1.5 * ref + 0.25;
+        slopes[i] = std::clamp(slopes[i], -slope_limit, slope_limit);
       }
     }
 
@@ -1186,7 +1204,13 @@ private:
           h10 * dx * slopes[i] +
           h01 * y1 +
           h11 * dx * slopes[i + 1];
-        spline.emplace_back(static_cast<float>(x), static_cast<float>(y), 0.0f);
+        const double overshoot_margin = 0.01 + 0.25 * std::abs(y1 - y0);
+        const double y_min = std::min(y0, y1) - overshoot_margin;
+        const double y_max = std::max(y0, y1) + overshoot_margin;
+        spline.emplace_back(
+          static_cast<float>(x),
+          static_cast<float>(std::clamp(y, y_min, y_max)),
+          0.0f);
       }
     }
 
