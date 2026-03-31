@@ -1262,10 +1262,27 @@ public:
       return {};
     }
 
+    auto geometry_pruned = prune_by_local_geometry(centers);
+    if (geometry_pruned.empty()) {
+      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+        return prev_centerline_;
+      }
+      prev_centerline_.clear();
+      return {};
+    }
+
     const bool strong_current_measurement =
       both_side_centers >= std::max(3, single_side_centers);
-    auto smoothed = smooth_spatially(centers);
+    auto smoothed = smooth_spatially(geometry_pruned);
     auto spline_smoothed = smooth_with_spline(smoothed);
+    spline_smoothed = prune_by_local_geometry(spline_smoothed);
+    if (spline_smoothed.empty()) {
+      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+        return prev_centerline_;
+      }
+      prev_centerline_.clear();
+      return {};
+    }
     const bool allow_reuse_previous =
       !clear_single_side_evidence && !had_side_conflict;
     auto gated = strong_current_measurement
@@ -1459,6 +1476,55 @@ private:
     model.y_ref = slope * centerline_model_ref_x_ + intercept;
     model.fit_rms = std::sqrt(rss / n);
     return model;
+  }
+
+  std::vector<cv::Point3f> prune_by_local_geometry(
+    const std::vector<cv::Point3f> & centers) const
+  {
+    if (centers.size() < 2) {
+      return centers;
+    }
+
+    std::vector<cv::Point3f> pruned;
+    pruned.reserve(centers.size());
+    pruned.push_back(centers.front());
+
+    bool prev_heading_valid = false;
+    double prev_heading = 0.0;
+
+    for (std::size_t i = 1; i < centers.size(); ++i) {
+      const auto & prev = pruned.back();
+      const auto & cur = centers[i];
+      const double dx = static_cast<double>(cur.x - prev.x);
+      const double dy = static_cast<double>(cur.y - prev.y);
+      if (dx <= 1e-4) {
+        break;
+      }
+
+      const double heading = std::atan2(dy, dx);
+      if (std::abs(heading) > centerline_max_abs_slope_rad_) {
+        break;
+      }
+
+      if (prev_heading_valid) {
+        const double heading_delta =
+          std::abs(std::atan2(
+            std::sin(heading - prev_heading),
+            std::cos(heading - prev_heading)));
+        if (heading_delta > centerline_max_slope_delta_rad_) {
+          break;
+        }
+      }
+
+      pruned.push_back(cur);
+      prev_heading = heading;
+      prev_heading_valid = true;
+    }
+
+    if (pruned.size() < 2) {
+      return {};
+    }
+    return pruned;
   }
 
   double predict_centerline_y(const CenterlineModel & model, double x) const
