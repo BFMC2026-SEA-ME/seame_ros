@@ -99,7 +99,6 @@ private:
   bool lane_enable_          = true;
   double lane_kp_            = 1.2;
   double lane_max_add_       = 0.15; // [rad]
-  double lane_alpha_         = 0.2;  // low-pass for lane correction
   double lane_timeout_s_     = 0.2;
   double lane_min_x_         = 0.3;
   double lane_max_x_         = 1.2;  // <=0 disables max-x filter
@@ -107,7 +106,6 @@ private:
   double lane_target_window_ = 0.10; // [m] use nearby centerline points around lane_target_x_
   double lane_max_abs_y_     = 0.4;
   int lane_min_points_       = 3;    // minimum centerline samples required for stable lane correction
-  double lane_decay_         = 0.9;  // decay factor when lane data is invalid
   double lane_y_bias_        = 0.0;  // static base_link lateral bias compensation
   double lane_heading_kp_    = 0.6;  // heading correction gain from centerline slope [rad/rad]
   double lane_lateral_deadband_ = 0.01; // suppress tiny centerline offsets [m]
@@ -132,12 +130,10 @@ private:
   double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
   double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
   bool adaptive_speed_enable_ = true;
-  double path_curvature_slow_start_ = 1.2; // 1/m
-  double path_curvature_slow_full_ = 3.2; // 1/m
-  double path_curvature_min_scale_ = 0.68;
-  double lane_invalid_speed_scale_ = 0.75;
+  double target_heading_slow_start_rad_ = 10.0 * M_PI / 180.0;
+  double target_heading_slow_full_rad_ = 30.0 * M_PI / 180.0;
+  double target_heading_min_scale_ = 0.55;
   double lane_large_error_y_ = 0.08;
-  double lane_large_error_speed_scale_ = 0.70;
   double steer_cmd_alpha_ = 0.40;
   double steer_cmd_max_rate_ = 1.20;
   double steer_cmd_flip_rate_ = 0.55;

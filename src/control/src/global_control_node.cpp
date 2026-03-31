@@ -1011,16 +1011,17 @@ void GlobalControlNode::on_timer()
     }
   }
   double speed_scale = 1.0;
-  std::string speed_debug_reason = "path_curvature";
+  std::string speed_debug_reason = "target_heading";
   if (adaptive_speed_enable_) {
-    const double abs_curv = std::abs(curvature);
-    if (path_curvature_slow_full_ > path_curvature_slow_start_ &&
-        abs_curv > path_curvature_slow_start_) {
+    const double target_heading_error =
+      std::abs(std::atan2(target_base.x, std::max(1e-3, target_base.y)));
+    if (target_heading_slow_full_rad_ > target_heading_slow_start_rad_ &&
+        target_heading_error > target_heading_slow_start_rad_) {
       const double t = std::clamp(
-        (abs_curv - path_curvature_slow_start_) /
-        (path_curvature_slow_full_ - path_curvature_slow_start_),
+        (target_heading_error - target_heading_slow_start_rad_) /
+        (target_heading_slow_full_rad_ - target_heading_slow_start_rad_),
         0.0, 1.0);
-      speed_scale = 1.0 - t * (1.0 - path_curvature_min_scale_);
+      speed_scale = 1.0 - t * (1.0 - target_heading_min_scale_);
     }
   }
   if (lane_error_mag > lane_speed_slow_start_y_ &&
@@ -1031,7 +1032,7 @@ void GlobalControlNode::on_timer()
       0.0, 1.0);
     const double lane_speed_scale = 1.0 - t * (1.0 - lane_speed_min_scale_);
     speed_scale = std::min(speed_scale, lane_speed_scale);
-    speed_debug_reason = "path_curvature+lane";
+    speed_debug_reason = "target_heading+lane";
   }
 
   double target_v = 0.0;
@@ -1136,8 +1137,6 @@ void GlobalControlNode::LoadParam()
       lane_kp_            = node["lane_kp"].as<double>();
     if (node["lane_max_add"])
       lane_max_add_       = node["lane_max_add"].as<double>();
-    if (node["lane_alpha"])
-      lane_alpha_         = node["lane_alpha"].as<double>();
     if (node["lane_timeout_s"])
       lane_timeout_s_     = node["lane_timeout_s"].as<double>();
     if (node["lane_min_x"])
@@ -1152,8 +1151,6 @@ void GlobalControlNode::LoadParam()
       lane_max_abs_y_     = node["lane_max_abs_y"].as<double>();
     if (node["lane_min_points"])
       lane_min_points_    = node["lane_min_points"].as<int>();
-    if (node["lane_decay"])
-      lane_decay_         = node["lane_decay"].as<double>();
     if (node["lane_y_bias"])
       lane_y_bias_        = node["lane_y_bias"].as<double>();
     if (node["lane_heading_kp"])
@@ -1202,24 +1199,28 @@ void GlobalControlNode::LoadParam()
       lane_speed_min_scale_ = node["lane_speed_min_scale"].as<double>();
     if (node["adaptive_speed_enable"])
       adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
-    if (node["path_curvature_slow_start"])
-      path_curvature_slow_start_ = node["path_curvature_slow_start"].as<double>();
+    if (node["target_heading_slow_start_deg"])
+      target_heading_slow_start_rad_ =
+        node["target_heading_slow_start_deg"].as<double>() * M_PI / 180.0;
+    else if (node["path_curvature_slow_start"])
+      target_heading_slow_start_rad_ = node["path_curvature_slow_start"].as<double>();
     else if (node["steer_slow_start_rad"])
-      path_curvature_slow_start_ = node["steer_slow_start_rad"].as<double>();
-    if (node["path_curvature_slow_full"])
-      path_curvature_slow_full_ = node["path_curvature_slow_full"].as<double>();
+      target_heading_slow_start_rad_ = node["steer_slow_start_rad"].as<double>();
+    if (node["target_heading_slow_full_deg"])
+      target_heading_slow_full_rad_ =
+        node["target_heading_slow_full_deg"].as<double>() * M_PI / 180.0;
+    else if (node["path_curvature_slow_full"])
+      target_heading_slow_full_rad_ = node["path_curvature_slow_full"].as<double>();
     else if (node["steer_slow_full_rad"])
-      path_curvature_slow_full_ = node["steer_slow_full_rad"].as<double>();
-    if (node["path_curvature_min_scale"])
-      path_curvature_min_scale_ = node["path_curvature_min_scale"].as<double>();
+      target_heading_slow_full_rad_ = node["steer_slow_full_rad"].as<double>();
+    if (node["target_heading_min_scale"])
+      target_heading_min_scale_ = node["target_heading_min_scale"].as<double>();
+    else if (node["path_curvature_min_scale"])
+      target_heading_min_scale_ = node["path_curvature_min_scale"].as<double>();
     else if (node["steer_slow_min_scale"])
-      path_curvature_min_scale_ = node["steer_slow_min_scale"].as<double>();
-    if (node["lane_invalid_speed_scale"])
-      lane_invalid_speed_scale_ = node["lane_invalid_speed_scale"].as<double>();
+      target_heading_min_scale_ = node["steer_slow_min_scale"].as<double>();
     if (node["lane_large_error_y"])
       lane_large_error_y_ = node["lane_large_error_y"].as<double>();
-    if (node["lane_large_error_speed_scale"])
-      lane_large_error_speed_scale_ = node["lane_large_error_speed_scale"].as<double>();
     if (node["steer_cmd_alpha"])
       steer_cmd_alpha_ = node["steer_cmd_alpha"].as<double>();
     if (node["steer_cmd_max_rate"])

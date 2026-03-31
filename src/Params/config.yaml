@@ -188,10 +188,6 @@ lane_kp: 1.4
 # 값 ↑ : 차선 이탈 억제가 강해짐 / 값 ↓ : global path 우선
 lane_max_add: 0.08
 
-# legacy smoothing gain
-# 현재 lane은 additive steering이 아니라 guard 용도라 영향이 작다.
-lane_alpha: 0.35
-
 # lane 데이터 타임아웃 [s]
 # 이 시간보다 오래된 centerline은 stale 데이터로 보고 무효 처리
 lane_timeout_s: 0.22
@@ -223,10 +219,6 @@ lane_min_points: 5
 # 후보 |y| 최대값 [m]
 # centerline 후보가 차량 중심에서 너무 멀면 비정상으로 보고 제거
 lane_max_abs_y: 0.24
-
-# legacy decay factor
-# 현재 lane guard는 invalid이면 바로 해제되므로 영향이 작다.
-lane_decay: 0.97
 
 # centerline heading을 departure guard에 반영하는 gain [rad/rad]
 # 값 ↑ : heading mismatch에도 더 민감하게 PP steer를 제한한다.
@@ -310,18 +302,14 @@ lane_speed_min_scale: 0.60
 # path 곡률에 따라 자동 감속/가속할지 여부
 adaptive_speed_enable: true
 
-# path curvature |kappa|가 이 값(1/m)을 넘기면 감속 시작
-path_curvature_slow_start: 0.9
+# lookahead target과 현재 heading의 각도 오프셋이 이 값 이상이면 감속 시작 [deg]
+target_heading_slow_start_deg: 10.0
 
-# path curvature |kappa|가 이 값(1/m)에 도달하면 최소 배율까지 감속
-path_curvature_slow_full: 2.2
+# lookahead target 각도 오프셋이 이 값에 도달하면 최소 배율까지 감속 [deg]
+target_heading_slow_full_deg: 30.0
 
-# 곡률 기반 감속의 최소 속도 배율 (0~1)
-path_curvature_min_scale: 0.55
-
-# legacy
-# lane 상태/포인트 수에 따른 감속은 현재 사용하지 않는다.
-lane_invalid_speed_scale: 0.92
+# target heading 기반 감속의 최소 속도 배율 (0~1)
+target_heading_min_scale: 0.55
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
@@ -335,10 +323,6 @@ steer_cmd_max_rate: 1.20
 
 # 조향 부호가 바뀔 때 적용하는 더 보수적인 rate limit [rad/s]
 steer_cmd_flip_rate: 0.55
-
-# legacy
-# lane 상태/포인트 수에 따른 감속은 현재 사용하지 않는다.
-lane_large_error_speed_scale: 0.90
 
 # 속도 명령 저역통과 alpha (0~1)
 speed_cmd_alpha: 0.35
