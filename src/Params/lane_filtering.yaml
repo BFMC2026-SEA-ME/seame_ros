@@ -49,7 +49,7 @@
     # bgr_white_min: B,G,R 각 채널이 모두 이 값 이상일 때만 흰색 후보로 인정한다.
     #                HSV threshold 이후에도 남는 밝은 잡광을 추가로 제거하는 역할이다.
     hsv_s_max: 60.0
-    hsv_v_min: 150.0
+    hsv_v_min: 170.0
     bgr_white_min: 130
 
     # downsample_stride:
