@@ -964,6 +964,10 @@ public:
     const double slice_half_window = 0.5 * slice_dx + 1e-6;
     const double candidate_edge_gate =
       std::max(centerline_lane_width_tolerance_, centerline_single_side_edge_tolerance_ * 2.0);
+    const double cluster_gap_y =
+      std::clamp(std::max(0.01, 0.35 * centerline_max_segment_width_), 0.01, 0.05);
+    const double split_break_y =
+      std::max(0.04, 0.75 * centerline_track_y_window_);
 
     std::vector<cv::Point3f> centers;
     centers.reserve(32);
@@ -977,6 +981,15 @@ public:
     double prev_left_y = 0.0;
     double prev_right_y = 0.0;
     bool had_side_conflict = false;
+
+    struct SliceCluster
+    {
+      double y = 0.0;
+      double y_min = 0.0;
+      double y_max = 0.0;
+      double width = 0.0;
+      int count = 0;
+    };
 
     const auto edge_matches_side_prior =
       [&](bool want_left, double edge_y) {
@@ -1022,6 +1035,53 @@ public:
       }
       x_mean /= static_cast<double>(end - begin);
 
+      std::vector<double> slice_y;
+      slice_y.reserve(end - begin);
+      for (std::size_t i = begin; i < end; ++i) {
+        slice_y.push_back(static_cast<double>(points[i].y));
+      }
+      std::sort(slice_y.begin(), slice_y.end());
+
+      std::vector<SliceCluster> clusters;
+      clusters.reserve(slice_y.size());
+      auto append_cluster =
+        [&](std::size_t cbegin, std::size_t cend) {
+          if (cbegin >= cend) {
+            return;
+          }
+          const double y_min = slice_y[cbegin];
+          const double y_max = slice_y[cend - 1];
+          const double width = y_max - y_min;
+          if (centerline_max_segment_width_ > 1e-6 &&
+              width > centerline_max_segment_width_) {
+            return;
+          }
+
+          const std::size_t mid = cbegin + (cend - cbegin) / 2;
+          SliceCluster cluster;
+          cluster.y = slice_y[mid];
+          cluster.y_min = y_min;
+          cluster.y_max = y_max;
+          cluster.width = width;
+          cluster.count = static_cast<int>(cend - cbegin);
+          clusters.push_back(cluster);
+        };
+
+      std::size_t cluster_begin = 0;
+      for (std::size_t i = 1; i <= slice_y.size(); ++i) {
+        const bool boundary =
+          (i == slice_y.size()) ||
+          ((slice_y[i] - slice_y[i - 1]) > cluster_gap_y);
+        if (boundary) {
+          append_cluster(cluster_begin, i);
+          cluster_begin = i;
+        }
+      }
+
+      if (clusters.empty()) {
+        continue;
+      }
+
       const double model_center_y =
         has_prev_model ? predict_centerline_y(prev_model, x_mean) : 0.0;
       const double expected_center_y =
@@ -1036,8 +1096,8 @@ public:
             const double side_margin = (attempt == 0) ? 0.02 : lane_half_width_;
             const double gate =
               candidate_edge_gate + ((attempt == 0) ? 0.0 : centerline_track_y_window_);
-            for (std::size_t i = begin; i < end; ++i) {
-              const double py = static_cast<double>(points[i].y);
+            for (const auto & cluster : clusters) {
+              const double py = cluster.y;
               if (want_left) {
                 if (py <= 0.0) {
                   continue;
@@ -1065,7 +1125,11 @@ public:
               const double outer_y_penalty =
                 centerline_y_proximity_weight_ *
                 std::max(0.0, std::abs(py - expected_center_y) - lane_half_width_);
-              const double score = edge_err + 0.5 * continuity_err + outer_y_penalty;
+              const double width_penalty = 0.35 * cluster.width;
+              const double sparse_penalty = cluster.count <= 1 ? 0.01 : 0.0;
+              const double score =
+                edge_err + 0.5 * continuity_err + outer_y_penalty +
+                width_penalty + sparse_penalty;
               if (score < best.score) {
                 best.valid = true;
                 best.y = py;
@@ -1147,6 +1211,22 @@ public:
               std::copysign(centerline_track_y_window_, delta_y);
           } else if (!used_both_sides) {
             continue;
+          }
+        }
+      }
+
+      if (centers.size() >= 2) {
+        const auto & prev1 = centers[centers.size() - 1];
+        const auto & prev2 = centers[centers.size() - 2];
+        const double dx_prev = static_cast<double>(prev1.x - prev2.x);
+        const double dx_cur = x_mean - static_cast<double>(prev1.x);
+        if (dx_prev > 1e-4 && dx_cur > 0.0) {
+          const double local_slope =
+            static_cast<double>(prev1.y - prev2.y) / dx_prev;
+          const double predicted_center_y =
+            static_cast<double>(prev1.y) + local_slope * dx_cur;
+          if (std::abs(center_y - predicted_center_y) > split_break_y) {
+            break;
           }
         }
       }
