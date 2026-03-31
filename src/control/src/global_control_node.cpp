@@ -805,7 +805,16 @@ void GlobalControlNode::on_timer()
     Ld_adapt = std::clamp(Ld_adapt * lane_ld_scale, min_lookahead_, max_lookahead_);
   }
 
-  Ld_cmd = 0.7 * prev_Ld + 0.3 * Ld_adapt;
+  {
+    const double ld_alpha = std::clamp(lookahead_cmd_alpha_, 0.0, 1.0);
+    const double ld_filtered = (1.0 - ld_alpha) * prev_Ld + ld_alpha * Ld_adapt;
+    const double ld_up = std::max(0.0, lookahead_max_up_per_s_) * dt;
+    const double ld_down = std::max(0.0, lookahead_max_down_per_s_) * dt;
+    const double ld_lower = prev_Ld - ld_down;
+    const double ld_upper = prev_Ld + ld_up;
+    Ld_cmd = std::clamp(ld_filtered, ld_lower, ld_upper);
+    Ld_cmd = std::clamp(Ld_cmd, min_lookahead_, max_lookahead_);
+  }
   prev_Ld = Ld_cmd;
 
   // 2-pass
@@ -1022,14 +1031,21 @@ void GlobalControlNode::on_timer()
       lane_debug_reason.c_str());
   }
 
-  // rate limit
-  const double max_rate = 1.2; // rad/s (튜닝 포인트)
-  const double max_step = max_rate * dt;
-  steer_cmd = std::clamp(steer_cmd, prev_steer_cmd_ - max_step, prev_steer_cmd_ + max_step);
+  {
+    const double steer_alpha = std::clamp(steer_cmd_alpha_, 0.0, 1.0);
+    const double steer_filtered =
+      (1.0 - steer_alpha) * prev_steer_cmd_ + steer_alpha * steer_cmd;
+    const double max_rate = std::max(0.1, steer_cmd_max_rate_);
+    const double max_step = max_rate * dt;
+    steer_cmd = std::clamp(
+      steer_filtered,
+      prev_steer_cmd_ - max_step,
+      prev_steer_cmd_ + max_step);
+  }
 
   // (선택) sign flip guard: 반대방향 급변 더 강하게 제한
   if ((prev_steer_cmd_ > 0.05 && steer_cmd < -0.05) || (prev_steer_cmd_ < -0.05 && steer_cmd > 0.05)) {
-    const double flip_rate = 0.6; // 더 보수적으로
+    const double flip_rate = std::max(0.05, steer_cmd_flip_rate_);
     const double flip_step = flip_rate * dt;
     steer_cmd = std::clamp(steer_cmd, prev_steer_cmd_ - flip_step, prev_steer_cmd_ + flip_step);
   }
@@ -1261,6 +1277,18 @@ void GlobalControlNode::LoadParam()
       lane_large_error_y_ = node["lane_large_error_y"].as<double>();
     if (node["lane_large_error_speed_scale"])
       lane_large_error_speed_scale_ = node["lane_large_error_speed_scale"].as<double>();
+    if (node["steer_cmd_alpha"])
+      steer_cmd_alpha_ = node["steer_cmd_alpha"].as<double>();
+    if (node["steer_cmd_max_rate"])
+      steer_cmd_max_rate_ = node["steer_cmd_max_rate"].as<double>();
+    if (node["steer_cmd_flip_rate"])
+      steer_cmd_flip_rate_ = node["steer_cmd_flip_rate"].as<double>();
+    if (node["lookahead_cmd_alpha"])
+      lookahead_cmd_alpha_ = node["lookahead_cmd_alpha"].as<double>();
+    if (node["lookahead_max_up_per_s"])
+      lookahead_max_up_per_s_ = node["lookahead_max_up_per_s"].as<double>();
+    if (node["lookahead_max_down_per_s"])
+      lookahead_max_down_per_s_ = node["lookahead_max_down_per_s"].as<double>();
     if (node["speed_cmd_alpha"])
       speed_cmd_alpha_ = node["speed_cmd_alpha"].as<double>();
     if (node["speed_cmd_max_up_per_s"])

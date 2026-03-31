@@ -330,6 +330,24 @@ lane_invalid_speed_scale: 0.92
 # PP guard와 추가 감속을 함께 강하게 건다.
 lane_large_error_y: 0.10
 
+# 조향 명령 저역통과 alpha (0~1)
+steer_cmd_alpha: 0.28
+
+# 조향 명령 기본 rate limit [rad/s]
+steer_cmd_max_rate: 0.80
+
+# 조향 부호가 바뀔 때 적용하는 더 보수적인 rate limit [rad/s]
+steer_cmd_flip_rate: 0.35
+
+# adaptive lookahead 명령 저역통과 alpha (0~1)
+lookahead_cmd_alpha: 0.20
+
+# lookahead 증가 최대 속도 [m/s]
+lookahead_max_up_per_s: 0.40
+
+# lookahead 감소 최대 속도 [m/s]
+lookahead_max_down_per_s: 0.80
+
 # legacy
 # lane 상태/포인트 수에 따른 감속은 현재 사용하지 않는다.
 lane_large_error_speed_scale: 0.90
@@ -337,11 +355,11 @@ lane_large_error_speed_scale: 0.90
 # 속도 명령 저역통과 alpha (0~1)
 speed_cmd_alpha: 0.25
 
-# 속도 명령 상승 rate limit [cmd_unit/s]
-speed_cmd_max_up_per_s: 20.0
+# 속도 명령 상승 rate limit [m/s^2]
+speed_cmd_max_up_per_s: 0.40
 
-# 속도 명령 하강 rate limit [cmd_unit/s]
-speed_cmd_max_down_per_s: 35.0
+# 속도 명령 하강 rate limit [m/s^2]
+speed_cmd_max_down_per_s: 0.85
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias
