@@ -136,12 +136,12 @@ private:
   double lane_invalid_speed_scale_ = 0.75;
   double lane_large_error_y_ = 0.08;
   double lane_large_error_speed_scale_ = 0.70;
-  double steer_cmd_alpha_ = 0.30;
-  double steer_cmd_max_rate_ = 0.85;
-  double steer_cmd_flip_rate_ = 0.40;
-  double speed_cmd_alpha_ = 0.25;
-  double speed_cmd_max_up_per_s_ = 0.45;
-  double speed_cmd_max_down_per_s_ = 0.90;
+  double steer_cmd_alpha_ = 0.40;
+  double steer_cmd_max_rate_ = 1.20;
+  double steer_cmd_flip_rate_ = 0.55;
+  double speed_cmd_alpha_ = 0.35;
+  double speed_cmd_max_up_per_s_ = 0.70;
+  double speed_cmd_max_down_per_s_ = 1.20;
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
