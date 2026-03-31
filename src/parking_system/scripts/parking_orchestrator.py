@@ -15,6 +15,7 @@ Flow:
 
 import json
 import math
+import re
 from enum import Enum
 from typing import Optional
 
@@ -61,9 +62,12 @@ class ParkingOrchestrator(Node):
         self.wait_detect_start = None
         self.checkpoint_idx = 0
         self.goal_sent_idx = None
+        self.last_goal_publish_time = None
         self.parking_slot_idx = None
         self.parking_mode_active = False
         self.parking_cycle_completed = False
+        self.latest_global_path: Optional[Path] = None
+        self.active_goal_node_id: Optional[str] = None
 
         self.park_out_timer = None
         self._hardcoded_timer = None
@@ -83,6 +87,8 @@ class ParkingOrchestrator(Node):
             "detection_topic": "/vehicle_detection",
             "sign_detected_topic": "/parking/sign_detected",
             "goal_topic": "/global_planning/goal_node_id",
+            "start_goal_topic": "/global_planning/start_goal",
+            "global_path_topic": "/global_path",
             "longitudinal_cmd_topic": "/longitudinal_cmd",
             "parking_mode_enter_topic": "/parking/mode_enter",
             "parking_mode_exit_topic": "/parking/mode_exit",
@@ -94,10 +100,12 @@ class ParkingOrchestrator(Node):
             "enable_path_preview": False,
             "nav_server_wait_timeout": 10.0,
             "checkpoint_reach_dist": 0.20,
+            "goal_reach_dist": 0.10,
             "checkpoint_stop_sec": 1.0,
             "detection_wait_timeout": 2.0,
             "parking_target_speed": 0.15,
             "parking_speed_publish_hz": 5.0,
+            "goal_republish_sec": 0.5,
             "phase2_ref_right_slot_x": 9.44,
             "phase2_ref_right_slot_y": 0.5655,
             "phase2_ref_right_goal_x": 9.316,
@@ -116,6 +124,8 @@ class ParkingOrchestrator(Node):
         self.detection_topic = str(self.get_parameter("detection_topic").value)
         self.sign_detected_topic = str(self.get_parameter("sign_detected_topic").value)
         self.goal_topic = str(self.get_parameter("goal_topic").value)
+        self.start_goal_topic = str(self.get_parameter("start_goal_topic").value)
+        self.global_path_topic = str(self.get_parameter("global_path_topic").value)
         self.longitudinal_cmd_topic = str(self.get_parameter("longitudinal_cmd_topic").value)
         self.parking_mode_enter_topic = str(self.get_parameter("parking_mode_enter_topic").value)
         self.parking_mode_exit_topic = str(self.get_parameter("parking_mode_exit_topic").value)
@@ -127,10 +137,12 @@ class ParkingOrchestrator(Node):
         self.enable_path_preview = bool(self.get_parameter("enable_path_preview").value)
         self.nav_wait_timeout = float(self.get_parameter("nav_server_wait_timeout").value)
         self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
+        self.goal_reach_dist = float(self.get_parameter("goal_reach_dist").value)
         self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
         self.detection_wait_timeout = float(self.get_parameter("detection_wait_timeout").value)
         self.parking_target_speed = float(self.get_parameter("parking_target_speed").value)
         self.parking_speed_publish_hz = float(self.get_parameter("parking_speed_publish_hz").value)
+        self.goal_republish_sec = float(self.get_parameter("goal_republish_sec").value)
         self.checkpoint_goal_node_ids = [
             str(v).strip()
             for v in list(self.get_parameter("checkpoint_goal_node_ids").value)
@@ -181,6 +193,8 @@ class ParkingOrchestrator(Node):
         self.create_subscription(Odometry, self.odom_topic, self.odom_cb, 10)
         self.create_subscription(String, self.detection_topic, self.detect_cb, 10)
         self.create_subscription(Bool, self.sign_detected_topic, self.sign_cb, 10)
+        self.create_subscription(Path, self.global_path_topic, self.global_path_cb, 10)
+        self.create_subscription(String, self.start_goal_topic, self.start_goal_cb, 10)
 
         self.control_pause_pub = self.create_publisher(Bool, self.control_pause_topic, 10)
         self.mode_enter_pub = self.create_publisher(Bool, self.parking_mode_enter_topic, 10)
@@ -213,6 +227,15 @@ class ParkingOrchestrator(Node):
     def detect_cb(self, msg: String):
         self.detection_result = msg.data
 
+    def global_path_cb(self, msg: Path):
+        self.latest_global_path = msg
+
+    def start_goal_cb(self, msg: String):
+        text = str(msg.data)
+        m = re.search(r"goal\s*=\s*([0-9]+)", text)
+        if m:
+            self.active_goal_node_id = m.group(1)
+
     def sign_cb(self, msg: Bool):
         if not msg.data:
             return
@@ -227,6 +250,7 @@ class ParkingOrchestrator(Node):
         self.wait_detect_start = None
         self.parking_slot_idx = None
         self.goal_sent_idx = None
+        self.last_goal_publish_time = None
         self.checkpoint_idx = self._select_start_checkpoint_index()
 
         self.mode_enter_pub.publish(Bool(data=True))
@@ -263,7 +287,7 @@ class ParkingOrchestrator(Node):
 
         self._publish_checkpoint_goal_if_configured(self.checkpoint_idx)
 
-        if not self._is_checkpoint_reached(self.checkpoint_idx):
+        if not self._is_drive_goal_reached(self.checkpoint_idx):
             return
 
         self.state = State.WAIT_STOP
@@ -427,10 +451,9 @@ class ParkingOrchestrator(Node):
         self.wait_detect_start = None
         self.parking_slot_idx = None
         self.goal_sent_idx = None
+        self.last_goal_publish_time = None
 
     def _publish_checkpoint_goal_if_configured(self, idx: int):
-        if idx == self.goal_sent_idx:
-            return
         if idx < 0 or idx >= len(self.checkpoint_goal_node_ids):
             self.goal_sent_idx = idx
             return
@@ -438,11 +461,43 @@ class ParkingOrchestrator(Node):
         if not goal:
             self.goal_sent_idx = idx
             return
+
+        if idx == self.goal_sent_idx and self.last_goal_publish_time is not None:
+            elapsed = (self.get_clock().now() - self.last_goal_publish_time).nanoseconds / 1e9
+            if elapsed < self.goal_republish_sec:
+                return
+
         msg = String()
         msg.data = goal
         self.goal_pub.publish(msg)
         self.goal_sent_idx = idx
+        self.last_goal_publish_time = self.get_clock().now()
         self.get_logger().info(f"Published parking checkpoint goal node: {goal} (idx={idx})")
+
+    def _goal_for_checkpoint(self, idx: int) -> str:
+        if idx < 0 or idx >= len(self.checkpoint_goal_node_ids):
+            return ""
+        return self.checkpoint_goal_node_ids[idx].strip()
+
+    def _is_drive_goal_reached(self, idx: int) -> bool:
+        # Prefer node-goal based arrival when goal node ids are configured.
+        configured_goal = self._goal_for_checkpoint(idx)
+        if configured_goal:
+            return self._is_current_goal_path_reached(configured_goal)
+        return self._is_checkpoint_reached(idx)
+
+    def _is_current_goal_path_reached(self, expected_goal_node: str) -> bool:
+        if self.current_pose is None:
+            return False
+        if self.active_goal_node_id and self.active_goal_node_id != expected_goal_node:
+            return False
+        if self.latest_global_path is None or not self.latest_global_path.poses:
+            return False
+
+        goal_pose = self.latest_global_path.poses[-1].pose.position
+        x = float(self.current_pose.position.x)
+        y = float(self.current_pose.position.y)
+        return math.hypot(goal_pose.x - x, goal_pose.y - y) <= self.goal_reach_dist
 
     def _select_start_checkpoint_index(self) -> int:
         if self.current_pose is None or self.num_slots <= 0:

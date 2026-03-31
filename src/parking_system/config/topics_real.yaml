@@ -9,6 +9,8 @@ parking_orchestrator:
     detection_topic: /vehicle_detection
     sign_detected_topic: /parking/sign_detected
     goal_topic: /global_planning/goal_node_id
+    start_goal_topic: /global_planning/start_goal
+    global_path_topic: /global_path
     longitudinal_cmd_topic: /longitudinal_cmd
     parking_mode_enter_topic: /parking/mode_enter
     parking_mode_exit_topic: /parking/mode_exit
@@ -19,10 +21,12 @@ parking_orchestrator:
     compute_path_action_name: compute_path_to_pose
     enable_path_preview: false
     checkpoint_reach_dist: 0.20
+    goal_reach_dist: 0.10
     checkpoint_stop_sec: 1.0
     detection_wait_timeout: 2.0
     parking_target_speed: 0.2
     parking_speed_publish_hz: 5.0
+    goal_republish_sec: 0.5
     checkpoint_goal_node_ids: ["47", "51", "56"]
 
 vehicle_detector:
