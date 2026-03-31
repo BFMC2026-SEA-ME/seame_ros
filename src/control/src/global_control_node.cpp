@@ -760,7 +760,7 @@ void GlobalControlNode::on_timer()
   int lane_debug_points = 0;
   std::string lane_debug_reason = "disabled";
 
-  // lane centerline correction (optional)
+  // lane centerline departure guard (optional)
   if (lane_enable_) {
     bool has = false;
     double lx = 0.0;
@@ -818,61 +818,47 @@ void GlobalControlNode::on_timer()
         ly_bias -= std::copysign(deadband, ly_bias);
       }
 
-      double lane_lateral = lane_kp_ * ly_bias * steer_sign_;
-      double lane_heading = lane_heading_kp_ * lheading * steer_sign_;
-      double lane_raw = lane_lateral + lane_heading;
+      const double lane_heading =
+        lane_heading_kp_ * lheading * steer_sign_ * lane_turn_heading_scale_;
+      double lane_guard =
+        (lane_kp_ * ly_bias * steer_sign_) + lane_heading;
+      lane_guard = std::clamp(lane_guard, -lane_max_add_, lane_max_add_);
+
+      steer_cmd = pp_steer;
+      lane_steer_lp_ = 0.0;
 
       if (lane_consistency_enable_) {
         const double abs_pp = std::abs(pp_steer);
-        const bool turning = abs_pp >= lane_consistency_min_pp_rad_;
-        const bool inside_turn =
-          turning &&
-          (std::abs(ly_bias) >= lane_inside_guard_y_) &&
-          (pp_steer * lane_lateral < 0.0);
+        const double abs_guard = std::abs(lane_guard);
+        const bool pp_turning = abs_pp >= lane_consistency_min_pp_rad_;
+        const bool lane_guard_valid = abs_guard >= lane_consistency_min_lane_rad_;
+        const bool away_from_center =
+          pp_turning &&
+          lane_guard_valid &&
+          (pp_steer * lane_guard < 0.0);
 
-        if (turning) {
-          if (inside_turn) {
-            lane_heading = 0.0;
-            if (pp_steer * lane_lateral > 0.0) {
-              lane_lateral = 0.0;
-            }
-          } else {
-            lane_heading *= lane_turn_heading_scale_;
+        if (away_from_center) {
+          const double soft_y = std::max(deadband, lane_inside_guard_y_);
+          const double hard_y = std::max(soft_y + 1e-3, lane_large_error_y_);
+          double severity = 1.0;
+          if (hard_y > soft_y) {
+            severity = std::clamp((std::abs(ly_bias) - soft_y) / (hard_y - soft_y), 0.0, 1.0);
           }
 
-          lane_raw = lane_lateral + lane_heading;
-          const bool same_dir = (pp_steer * lane_raw > 0.0);
-          const double ratio = same_dir
-            ? lane_turn_same_dir_max_ratio_
-            : lane_turn_oppose_dir_max_ratio_;
-          const double turn_limit = std::min(
-            lane_max_add_,
-            std::max(0.0, ratio) * abs_pp);
-          lane_raw = std::clamp(lane_raw, -turn_limit, turn_limit);
-
-          if (inside_turn && same_dir) {
-            lane_raw = 0.0;
-            lane_debug_reason = "inside_guard";
-          }
+          const double reduce_mag = severity * abs_guard;
+          const double constrained_mag = std::max(0.0, abs_pp - reduce_mag);
+          steer_cmd = std::copysign(constrained_mag, pp_steer);
+          lane_steer_lp_ = steer_cmd - pp_steer;
+          lane_debug_reason = severity >= 0.999 ? "limit_hard" : "limit_soft";
+        } else {
+          lane_debug_reason = "ok";
         }
-      }
-
-      lane_raw = std::clamp(lane_raw, -lane_max_add_, lane_max_add_);
-      if (std::abs(lane_raw) < lane_consistency_min_lane_rad_) {
-        lane_debug_reason = lane_debug_reason.empty() ? "small_lane" : lane_debug_reason;
       } else {
-        lane_debug_reason = lane_debug_reason.empty() ? "ok" : lane_debug_reason;
+        lane_debug_reason = "ok";
       }
-
-      const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
-      lane_steer_lp_ = (1.0 - alpha) * lane_steer_lp_ + alpha * lane_raw;
     } else {
+      lane_steer_lp_ = 0.0;
       lane_debug_reason = lane_debug_reason.empty() ? "invalid" : lane_debug_reason;
-    }
-
-    if (!lane_ok) {
-      const double decay = std::clamp(lane_decay_, 0.0, 1.0);
-      lane_steer_lp_ *= decay;
     }
 
     lane_debug_ok = lane_ok;
@@ -880,7 +866,6 @@ void GlobalControlNode::on_timer()
     lane_debug_y = ly;
     lane_debug_heading = lheading;
     lane_debug_points = lane_points;
-    steer_cmd += lane_steer_lp_;
   } else {
     lane_steer_lp_ = 0.0;
   }
@@ -890,7 +875,7 @@ void GlobalControlNode::on_timer()
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "steer_dbg pp=%.3f lane=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
+      "steer_dbg pp=%.3f guard=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
       pp_steer,
       lane_steer_lp_,
       steer_cmd,
@@ -1101,10 +1086,6 @@ void GlobalControlNode::LoadParam()
       lane_consistency_min_pp_rad_ = node["lane_consistency_min_pp_rad"].as<double>();
     if (node["lane_consistency_min_lane_rad"])
       lane_consistency_min_lane_rad_ = node["lane_consistency_min_lane_rad"].as<double>();
-    if (node["lane_turn_same_dir_max_ratio"])
-      lane_turn_same_dir_max_ratio_ = node["lane_turn_same_dir_max_ratio"].as<double>();
-    if (node["lane_turn_oppose_dir_max_ratio"])
-      lane_turn_oppose_dir_max_ratio_ = node["lane_turn_oppose_dir_max_ratio"].as<double>();
     if (node["lane_turn_heading_scale"])
       lane_turn_heading_scale_ = node["lane_turn_heading_scale"].as<double>();
     if (node["lane_inside_guard_y"])
