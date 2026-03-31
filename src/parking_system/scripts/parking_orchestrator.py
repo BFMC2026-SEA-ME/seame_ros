@@ -122,17 +122,17 @@ class ParkingOrchestrator(Node):
 
     def _init_slots(self):
         checkpoints = [
-            4.800,
-            4.9177,
+            4.9340,
+            5.2964,
             TARGET_YAW,
-            4.00,
-            4.9177,
+            4.1549,
+            5.3078,
             TARGET_YAW,
-            3.300,
-            4.9177,
+            3.3258,
+            5.3247,
             TARGET_YAW,
             2.438,
-            4.9177,
+            5.3247,
             TARGET_YAW,
         ]
         right_slots = [
