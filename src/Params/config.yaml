@@ -178,17 +178,17 @@ longitudinal_cmd_topic: "/longitudinal_cmd"
 ############################# centerline-based 보정 #####################3
 # lane 보정 사용 여부
 # true면 steer_cmd = global_pp + lane_correction
-lane_enable: false
+lane_enable: true
 
 # lane 보정 P 이득 (delta_lane = +lane_kp * y_center_base)
 # 값 ↑ : centerline에서 벗어났을 때 더 강하게 복귀
 # 값 ↓ : 복귀가 약해지지만 흔들림은 줄 수 있음
-lane_kp: 3.2
+lane_kp: 1.8
 
 # lane 보정 단독 최대 조향각 [rad]
 # lane correction 항만 단독으로 낼 수 있는 조향 상한
 # 값 ↑ : lane correction 영향이 커짐 / 값 ↓ : global path 우선
-lane_max_add: 0.18
+lane_max_add: 0.10
 
 # lane 보정 저역통과필터 alpha (0~1)
 # 값 ↑ : lane 조향 반응 빠름 / 값 ↓ : 더 부드럽지만 늦게 따라감
@@ -234,7 +234,7 @@ lane_decay: 0.97
 # centerline 기울기 기반 heading 보정 gain [rad/rad]
 # centerline의 slope에서 계산한 heading 보정 gain
 # 직선에서 heading이 튀면 이 값 때문에 오조향이 커질 수 있다.
-lane_heading_kp: 0.15
+lane_heading_kp: 0.05
 
 # 작은 중심선 좌우 오차는 무시하는 deadband [m]
 # |y|가 이 값 이하이면 중앙으로 본다.
@@ -265,7 +265,9 @@ lane_reject_heading_jump_rad: 0.30
 # centerline 점들이 직선으로 잘 맞지 않으면 noisy하다고 보고 거부한다.
 lane_max_fit_rms: 0.04
 
-# pure pursuit와 lane correction이 정면으로 반대일 때 lane을 막는 보호
+# lane correction을 turn-aware guard로 사용할지 여부
+# sharp turn에서는 same-direction lane 증폭을 제한하고,
+# 차가 코너 안쪽으로 파고들면 반대 방향 복귀 보정은 허용한다.
 lane_consistency_enable: true
 
 # pure pursuit 조향 절대값이 이 값 이상일 때만 consistency gate 적용
@@ -273,6 +275,21 @@ lane_consistency_min_pp_rad: 0.04
 
 # lane correction 절대값이 이 값 이상일 때만 consistency gate 적용
 lane_consistency_min_lane_rad: 0.03
+
+# 코너에서 PP와 같은 방향으로 lane correction이 추가될 수 있는 최대 비율
+# 값 ↓ : sharp turn에서 lane이 PP를 덜 증폭시킴
+lane_turn_same_dir_max_ratio: 0.35
+
+# 코너에서 PP와 반대 방향으로 복귀시키는 lane correction 허용 비율
+# 값 ↑ : 안쪽으로 파고들었을 때 lane이 더 강하게 되돌림
+lane_turn_oppose_dir_max_ratio: 0.75
+
+# 코너에서 heading 기반 lane correction을 줄이는 배율
+# 값 ↓ : 곡선에서 heading 항의 과도한 조향 증폭 감소
+lane_turn_heading_scale: 0.25
+
+# 이 정도 lateral 오차부터 "코너 안쪽으로 파고듦"으로 간주 [m]
+lane_inside_guard_y: 0.02
 
 # 조향/차선 상태에 따라 자동 감속할지 여부
 adaptive_speed_enable: true

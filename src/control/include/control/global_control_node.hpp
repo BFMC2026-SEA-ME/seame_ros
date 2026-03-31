@@ -120,6 +120,10 @@ private:
   bool lane_consistency_enable_ = true;
   double lane_consistency_min_pp_rad_ = 0.04;
   double lane_consistency_min_lane_rad_ = 0.03;
+  double lane_turn_same_dir_max_ratio_ = 0.35; // same-direction lane assist is capped during turns
+  double lane_turn_oppose_dir_max_ratio_ = 0.75; // allow stronger recovery when lane opposes PP
+  double lane_turn_heading_scale_ = 0.25; // reduce heading-based lane assist in sharp turns
+  double lane_inside_guard_y_ = 0.02; // treat this lateral error as meaningful inside-turn intrusion
   bool adaptive_speed_enable_ = true;
   double steer_slow_start_rad_ = 0.10;
   double steer_slow_full_rad_ = 0.28;
