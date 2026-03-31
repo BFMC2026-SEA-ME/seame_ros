@@ -121,9 +121,11 @@ private:
   double lane_consistency_min_pp_rad_ = 0.04;
   double lane_consistency_min_lane_rad_ = 0.03;
   double lane_turn_heading_scale_ = 0.25; // scale centerline heading before using it as a guard term
+  double lane_guard_activation_y_ = 0.05; // do not alter PP steer unless lateral error is clearly meaningful
   double lane_inside_guard_y_ = 0.02; // soft lateral-error threshold for lane-departure guard
   double lane_departure_reduction_gain_ = 1.8; // amplify steer reduction when lane departure is detected
   double lane_departure_hard_cap_ratio_ = 0.25; // hard departure keeps at most this fraction of PP steer
+  bool lane_use_curve_cap_ = false; // keep PP dominant by default; curve cap is opt-in
   double lane_curve_cap_margin_rad_ = 0.05; // allow small margin over centerline-implied steer
   double lane_curve_cap_inside_y_ = 0.015; // enable curve-based cap once inside-cutting is noticeable
   double lane_speed_slow_start_y_ = 0.02; // start slowing down when lane error grows

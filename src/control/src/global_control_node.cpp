@@ -878,11 +878,15 @@ void GlobalControlNode::on_timer()
       lane_steer_lp_ = 0.0;
 
       const double lane_lateral = lane_kp_ * ly_bias * steer_sign_;
+      const bool large_lane_error =
+        std::abs(ly_bias) >= std::max(lane_guard_activation_y_, lane_inside_guard_y_);
       const bool strong_lane_support =
         lane_points >= std::max(6, lane_min_points_ + 2);
       const bool lane_heading_stable =
         std::abs(lheading) <= (25.0 * M_PI / 180.0);
       const bool inside_cutting =
+        lane_use_curve_cap_ &&
+        large_lane_error &&
         strong_lane_support &&
         lane_heading_stable &&
         (std::abs(ly_bias) >= lane_curve_cap_inside_y_) &&
@@ -906,11 +910,11 @@ void GlobalControlNode::on_timer()
         const bool pp_turning = abs_pp >= lane_consistency_min_pp_rad_;
         const bool lane_guard_valid = abs_guard >= lane_consistency_min_lane_rad_;
         const bool away_from_center =
+          large_lane_error &&
           strong_lane_support &&
           lane_heading_stable &&
           pp_turning &&
           lane_guard_valid &&
-          (std::abs(ly_bias) >= lane_inside_guard_y_) &&
           (steer_cmd * lane_guard < 0.0);
 
         if (away_from_center) {
@@ -1176,12 +1180,16 @@ void GlobalControlNode::LoadParam()
       lane_consistency_min_lane_rad_ = node["lane_consistency_min_lane_rad"].as<double>();
     if (node["lane_turn_heading_scale"])
       lane_turn_heading_scale_ = node["lane_turn_heading_scale"].as<double>();
+    if (node["lane_guard_activation_y"])
+      lane_guard_activation_y_ = node["lane_guard_activation_y"].as<double>();
     if (node["lane_inside_guard_y"])
       lane_inside_guard_y_ = node["lane_inside_guard_y"].as<double>();
     if (node["lane_departure_reduction_gain"])
       lane_departure_reduction_gain_ = node["lane_departure_reduction_gain"].as<double>();
     if (node["lane_departure_hard_cap_ratio"])
       lane_departure_hard_cap_ratio_ = node["lane_departure_hard_cap_ratio"].as<double>();
+    if (node["lane_use_curve_cap"])
+      lane_use_curve_cap_ = node["lane_use_curve_cap"].as<bool>();
     if (node["lane_curve_cap_margin_rad"])
       lane_curve_cap_margin_rad_ = node["lane_curve_cap_margin_rad"].as<double>();
     if (node["lane_curve_cap_inside_y"])
