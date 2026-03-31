@@ -21,7 +21,7 @@ parking_orchestrator:
     checkpoint_reach_dist: 0.20
     checkpoint_stop_sec: 1.0
     detection_wait_timeout: 2.0
-    parking_target_speed: 0.15
+    parking_target_speed: 0.2
     parking_speed_publish_hz: 5.0
     checkpoint_goal_node_ids: ["47", "51", "56"]
 
