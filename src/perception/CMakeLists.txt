@@ -65,17 +65,17 @@ target_link_libraries(CameraProcessing
   ${cpp_typesupport_target}
 )
 
-add_executable(new_lane_pf_localizer_nomod
+add_executable(lane_pf_localizer
   src/laneLocalizerNode.cpp
 )
 
-target_include_directories(new_lane_pf_localizer_nomod
+target_include_directories(lane_pf_localizer
   PRIVATE
     include
     ${CMAKE_CURRENT_SOURCE_DIR}/..
 )
 
-ament_target_dependencies(new_lane_pf_localizer_nomod
+ament_target_dependencies(lane_pf_localizer
   ament_index_cpp
   seame_msgs
   rclcpp
@@ -87,7 +87,7 @@ ament_target_dependencies(new_lane_pf_localizer_nomod
   yaml-cpp
 )
 
-target_link_libraries(new_lane_pf_localizer_nomod
+target_link_libraries(lane_pf_localizer
   yaml-cpp
 )
 
@@ -123,13 +123,12 @@ ament_export_dependencies(rosidl_default_runtime)
 
 install(TARGETS
   CameraProcessing
-  new_lane_pf_localizer_nomod
+  lane_pf_localizer
   ipm_lane_detection_cpp
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(PROGRAMS
-  scripts/ipm_lane_detection.py
   scripts/checkerboard_extrinsics_calibrator.py
   scripts/lab_map_making.py
   DESTINATION lib/${PROJECT_NAME}

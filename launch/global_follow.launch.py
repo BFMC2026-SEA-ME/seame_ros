@@ -48,7 +48,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode", # planning 모드 선택 
-        default_value="click_node",
+        default_value="default",
         description="Planning mode: default | click_node | local",
         # default : follow global path with lane keep
         # click_node : replan to clicked node
@@ -70,39 +70,6 @@ def generate_launch_description() -> LaunchDescription:
     # 사용할 맵 이미지 파일명.
     map_image_name = "lab_track.pgm"
 
-    # graphml 경로 (repo 우선, 없으면 perception share)
-    graphml_path = None
-    for candidate in (
-        repo_root / "src" / "map" / "lab" / "lab_track_v1.graphml",
-        Path(perception_share) / "maps" / "lab_track_v1.graphml",
-    ):
-        if candidate.exists():
-            graphml_path = candidate
-            break
-
-    # path 파일 경로 
-    # precomputed csv 경로 (repo 우선, 없으면 빈 값)
-    default_path_file = ""
-    for candidate in (
-        repo_root / "src" / "map" / "lab" / "precomputed_path.csv",
-    ):
-        if candidate.exists():
-            default_path_file = str(candidate)
-            break
-
-    # 미리 계산한 global path 파일 : 시작점 고정
-    default_path_file_arg = DeclareLaunchArgument(
-        "default_path_file",
-        default_value=default_path_file,  # 경로 예시 : /path/to/path.csv
-        description="Precomputed path file for default/local mode (csv/txt with x,y[,yaw,node_id,edge_id])",
-    )
-    # 기본 frame_id : map
-    default_path_frame_arg = DeclareLaunchArgument(
-        "default_path_frame",
-        default_value="map",
-        description="Frame id for precomputed path (default/local mode)",
-    )
-
     lane_detection_params = [{
         "use_sim_time": use_sim_time,
         "config_file": lane_filtering_param,
@@ -117,7 +84,7 @@ def generate_launch_description() -> LaunchDescription:
     # Localizer 설정은 src/Params/LanePF.yaml에서 직접 읽는다.
     pf_localizer = Node(
         package="perception",
-        executable="new_lane_pf_localizer_nomod",
+        executable="lane_pf_localizer",
         name="LanePFLocalizer",
         parameters=[{
             "use_sim_time": use_sim_time,
@@ -138,37 +105,27 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[map_making_params],
     )
 
-    # Planning 노드 파라미터
+    config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml"))
+    rviz_config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz"))
+
+    # global_planning은 대부분 config.yaml을 읽고,
+    # launch에서는 모드/경로/TF 오프셋 같은 실험용 override만 남긴다.
     PlanningNode = Node(
         package="planning",
         executable="global_planning",
         name="global_planning_node",
         output="screen",
         parameters=[{
+            "config_file": config_path,
             "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
             "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
             "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
             "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
             "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
-            # global_planning이 내보내는 pose는 raw로 분리 (PF 보정 pose와 충돌 방지)
-            "global_pose_topic": "/global_pose_raw",
-            "start_pose_topic": "/global_pose",
-            "goal_topic": "/global_planning/goal_node_id",
-            "replan_rate_hz": 0.0,
-            "smoothing_method": "bspline",
-            "spline_sample_ds": 0.01,
-            "spline_alpha": 0.5,
-            "graphml_path": str(graphml_path) if graphml_path is not None else "",
             "planning_mode": LaunchConfiguration("planning_mode"),
-            "enable_lane_change_switch": False,
-            "default_path_file": LaunchConfiguration("default_path_file"),
-            "default_path_frame": LaunchConfiguration("default_path_frame"),
             "publish_start_goal_markers": LaunchConfiguration("use_rviz"),
         }],
     )
-
-    config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml"))
-    rviz_config_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz"))
 
     # Control 노드 파라미터 
     controlNode = Node(
@@ -230,8 +187,6 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
         planning_mode_arg,
-        default_path_file_arg,
-        default_path_frame_arg,
         map_making,
         launch_remaining_nodes,
     ])

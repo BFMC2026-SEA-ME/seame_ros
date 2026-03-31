@@ -90,6 +90,10 @@ struct IpmLaneParams
   int downsample_stride = 4;
   int target_points = 200;
   int morph_kernel_size = 3;
+  bool polar_nearest_filter = true;
+  int polar_num_bins = 120;
+  double polar_angle_min_deg = -70.0;
+  double polar_angle_max_deg = 70.0;
   // OpenCV 트랙바로 hsv_s_max / hsv_v_min / bgr_white_min과
   // IPM 영역(x_min / x_max / y_min / y_max)을 실시간 조정할지 여부.
   // false면 기존과 동일하게 YAML/ROS 파라미터 값만 사용하고,
@@ -129,7 +133,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 27> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 29> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -143,6 +147,8 @@ constexpr std::array<ParamDesc<double>, 27> kConfigDoubleParams{{
   {"x_filter_max", &IpmLaneParams::x_filter_max},
   {"hsv_s_max", &IpmLaneParams::hsv_s_max},
   {"hsv_v_min", &IpmLaneParams::hsv_v_min},
+  {"polar_angle_min_deg", &IpmLaneParams::polar_angle_min_deg},
+  {"polar_angle_max_deg", &IpmLaneParams::polar_angle_max_deg},
   {"lane_center_margin", &IpmLaneParams::lane_center_margin},
   {"lane_edge_min", &IpmLaneParams::lane_edge_min},
   {"lane_edge_max", &IpmLaneParams::lane_edge_max},
@@ -159,18 +165,20 @@ constexpr std::array<ParamDesc<double>, 27> kConfigDoubleParams{{
   {"centerline_fit_rms_max", &IpmLaneParams::centerline_fit_rms_max},
 }};
 
-constexpr std::array<ParamDesc<int>, 8> kConfigIntParams{{
+constexpr std::array<ParamDesc<int>, 9> kConfigIntParams{{
   {"bev_width", &IpmLaneParams::bev_width},
   {"bev_height", &IpmLaneParams::bev_height},
   {"bgr_white_min", &IpmLaneParams::bgr_white_min},
   {"downsample_stride", &IpmLaneParams::downsample_stride},
   {"target_points", &IpmLaneParams::target_points},
   {"morph_kernel_size", &IpmLaneParams::morph_kernel_size},
+  {"polar_num_bins", &IpmLaneParams::polar_num_bins},
   {"centerline_spatial_window", &IpmLaneParams::centerline_spatial_window},
   {"centerline_model_min_points", &IpmLaneParams::centerline_model_min_points},
 }};
 
-constexpr std::array<ParamDesc<bool>, 6> kConfigBoolParams{{
+constexpr std::array<ParamDesc<bool>, 7> kConfigBoolParams{{
+  {"polar_nearest_filter", &IpmLaneParams::polar_nearest_filter},
   {"centerline_filter", &IpmLaneParams::centerline_filter},
   {"centerline_require_both", &IpmLaneParams::centerline_require_both},
   {"centerline_bootstrap_require_both", &IpmLaneParams::centerline_bootstrap_require_both},
@@ -200,6 +208,10 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   }
   if (cfg.target_points < 1) {
     reason = "target_points must be >= 1";
+    return false;
+  }
+  if (cfg.polar_num_bins < 1) {
+    reason = "polar_num_bins must be >= 1";
     return false;
   }
   if (cfg.morph_kernel_size < 1) {
@@ -277,6 +289,10 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   if (cfg.hsv_s_max < 0.0 || cfg.hsv_s_max > 255.0 ||
       cfg.hsv_v_min < 0.0 || cfg.hsv_v_min > 255.0) {
     reason = "hsv thresholds must be in [0,255]";
+    return false;
+  }
+  if (cfg.polar_angle_max_deg <= cfg.polar_angle_min_deg) {
+    reason = "polar_angle_max_deg must be > polar_angle_min_deg";
     return false;
   }
   return true;
@@ -627,6 +643,10 @@ public:
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
     cam_y_ = cfg.cam_y;
+    polar_nearest_filter_ = cfg.polar_nearest_filter;
+    polar_num_bins_ = std::max(1, cfg.polar_num_bins);
+    polar_angle_min_rad_ = cfg.polar_angle_min_deg * kPi / 180.0;
+    polar_angle_max_rad_ = cfg.polar_angle_max_deg * kPi / 180.0;
     centerline_filter_ = cfg.centerline_filter;
     lane_half_width_ = cfg.lane_width * 0.5;
     double edge_min = cfg.lane_edge_min;
@@ -733,10 +753,76 @@ public:
       return points;
     }
 
+    if (polar_nearest_filter_) {
+      struct PolarBin
+      {
+        bool valid{false};
+        float range{0.0f};
+        cv::Point3f point;
+      };
+
+      std::vector<PolarBin> bins(static_cast<std::size_t>(polar_num_bins_));
+      int seen = 0;
+      const double angle_span = std::max(1e-6, polar_angle_max_rad_ - polar_angle_min_rad_);
+
+      for (int row = 0; row < mask.rows; ++row) {
+        const uint8_t * row_ptr = mask.ptr<uint8_t>(row);
+
+        const float base_x = lut_x[row] + static_cast<float>(cam_x_);
+        if (base_x < x_filter_min_ || base_x > x_filter_max_) {
+          continue;
+        }
+
+        for (int col = 0; col < mask.cols; ++col) {
+          if (row_ptr[col] == 0) {
+            continue;
+          }
+
+          const float base_y = lut_y[col] + static_cast<float>(cam_y_);
+          const double theta = std::atan2(static_cast<double>(base_y), static_cast<double>(base_x));
+          if (theta < polar_angle_min_rad_ || theta > polar_angle_max_rad_) {
+            continue;
+          }
+
+          ++seen;
+          int bin_idx = static_cast<int>(
+            (theta - polar_angle_min_rad_) / angle_span * static_cast<double>(polar_num_bins_));
+          bin_idx = std::clamp(bin_idx, 0, polar_num_bins_ - 1);
+
+          const float range = std::hypot(base_x, base_y);
+          auto & bin = bins[static_cast<std::size_t>(bin_idx)];
+          if (!bin.valid || range < bin.range) {
+            bin.valid = true;
+            bin.range = range;
+            bin.point = cv::Point3f(base_x, base_y, 0.0f);
+          }
+        }
+      }
+
+      points.reserve(static_cast<std::size_t>(polar_num_bins_));
+      for (const auto & bin : bins) {
+        if (bin.valid) {
+          points.push_back(bin.point);
+        }
+      }
+
+      std::sort(
+        points.begin(), points.end(),
+        [](const cv::Point3f & a, const cv::Point3f & b) {
+          if (a.x == b.x) {
+            return a.y < b.y;
+          }
+          return a.x < b.x;
+        });
+
+      if (seen > 0) {
+        adaptive_stride_ = std::max(1, static_cast<int>(points.size() / std::max(1, target_points_)));
+      }
+      return points;
+    }
+
     const int stride = std::max(1, adaptive_stride_);
     int seen = 0;
-
-    // 대략적인 reserve
     points.reserve((mask.rows * mask.cols) / std::max(8, stride * 8));
 
     for (int row = 0; row < mask.rows; ++row) {
@@ -1148,6 +1234,10 @@ private:
   double x_filter_max_ = 1.0;
   double cam_x_ = -0.032;
   double cam_y_ = 0.0;
+  bool polar_nearest_filter_ = true;
+  int polar_num_bins_ = 120;
+  double polar_angle_min_rad_ = -70.0 * kPi / 180.0;
+  double polar_angle_max_rad_ = 70.0 * kPi / 180.0;
   bool centerline_filter_ = true;
   double lane_half_width_ = 0.175;
   double lane_edge_min_ = 0.13;

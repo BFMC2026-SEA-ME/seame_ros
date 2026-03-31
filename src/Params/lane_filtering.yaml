@@ -1,17 +1,42 @@
 #  ipm_lane_detection_cpp 노드 파라미터 
 /perception:
   ipm_lane_detector:
+    # lane_width:
+    # 실제 차선 폭 [m]. centerline을 만들 때 좌우 lane edge 기준 폭으로 사용한다.
     lane_width: 0.35
+
+    # cam_height:
+    # 카메라 광학 중심의 높이 [m]. IPM homography 계산에 직접 들어간다.
     cam_height: 0.27
+
+    # cam_pitch:
+    # 카메라 pitch [rad]. 바닥면을 BEV로 펴는 각도에 사용된다.
     cam_pitch: 0.3735005
+
+    # cam_x:
+    # 카메라 기준으로 얻은 lane point를 base_link 기준 앞으로 얼마나 옮길지 [m].
     cam_x: -0.032 # 좌표 오프셋 값 (카메라 중심에서 base_link 까지의 거리)
+
+    # cam_y:
+    # 카메라 기준으로 얻은 lane point를 base_link 기준 좌우로 얼마나 옮길지 [m].
     cam_y: -0.01 # 좌표 오프셋 y (카메라가 차량 중심에서 좌/우 이동 시 조정)
+
+    # x_min / x_max / y_min / y_max:
+    # IPM에서 사용할 실제 바닥 영역 [m].
+    # x는 전방, y는 좌우이다.
     x_min: 0.24
     x_max: 1.0
     y_min: -0.3 # 오른쪽
     y_max: 0.3 # 왼쪽
+
+    # bev_width / bev_height:
+    # IPM 결과 이미지 크기 [px]. 너무 크면 느려지고, 너무 작으면 디테일이 줄어든다.
     bev_width: 240
     bev_height: 180
+
+    # x_filter_min / x_filter_max:
+    # 최종 lane point를 퍼블리시할 때 유효한 전방거리 범위 [m].
+    # 너무 가까운 점이나 너무 먼 점을 버리는 필터다.
     x_filter_min: 0.24  # 최소 유효 x값. 이보다 가까운 점은 노이즈로 간주하고 제거한다.(포인트)
     x_filter_max: 1.0 # 최대 유효 x값. 이보다 먼 점은 노이즈로 간주하고 제거한다.(포인트)
 
@@ -27,32 +52,116 @@
     hsv_v_min: 150.0
     bgr_white_min: 130
 
+    # downsample_stride:
+    # 마스크에서 몇 픽셀마다 포인트를 추출할지 결정하는 기본 stride.
+    # 값이 크면 point 수는 줄고 속도는 빨라진다.
     downsample_stride: 4
+
+    # target_points:
+    # adaptive stride가 맞추려는 목표 포인트 수.
     target_points: 160
+
+    # polar_nearest_filter:
+    # true면 lane_points_base를 라이다처럼 각도 bin별 가장 가까운 점만 남긴다.
+    polar_nearest_filter: true
+
+    # polar_num_bins:
+    # 차량 기준 theta 방향을 몇 개 bin으로 나눌지 결정한다.
+    polar_num_bins: 120
+
+    # polar_angle_min_deg / polar_angle_max_deg:
+    # polar nearest filter를 적용할 각도 범위 [deg].
+    polar_angle_min_deg: -70.0
+    polar_angle_max_deg: 70.0
+
+    # morph_kernel_size:
+    # 차선 마스크 morphology 커널 크기.
+    # 값이 크면 끊긴 픽셀이 메워질 수 있지만 lane이 두꺼워질 수 있다.
     morph_kernel_size: 1 # 3이 디폴트인데, 차선 상태가 1로도 괜찮으면 이거 유지 
+
+    # centerline_filter:
+    # true면 lane point뿐 아니라 centerline도 생성한다.
     centerline_filter: true
     # trackbar_debug 는 config가 아니라 ROS parameter로만 관리한다.
 
     # lane edge 기준점(차선검출)
+    # lane_edge_min / lane_edge_max:
+    # 각 row에서 lane edge 후보로 인정할 |y| 범위 [m].
+    # centerline 생성 시 "차선 경계가 이쯤 있을 것"이라는 prior 역할을 한다.
     lane_edge_min: 0.10
     lane_edge_max: 0.21
+
+    # centerline_require_both:
+    # true면 좌우 lane이 둘 다 보일 때만 centerline 생성
+    # false면 한쪽 lane만 보여도 추정 허용
     centerline_require_both: false
+
+    # centerline_bootstrap_require_both:
+    # 첫 centerline seed는 좌우가 둘 다 있어야 시작할지 여부
     centerline_bootstrap_require_both: true # 첫 centerline seed는 좌/우 차선이 둘 다 확인될 때만 시작
+
+    # centerline_track:
+    # 이전 row / 이전 프레임 centerline과의 연속성을 강제할지 여부
     centerline_track: true
+
+    # centerline_track_y_window:
+    # 연속 추적 시 허용할 centerline y 변화량 [m]
     centerline_track_y_window: 0.12
+
+    # centerline_use_lower_half:
+    # 카메라 가까운 쪽 절반 영역만 centerline 추정에 사용할지 여부
     centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
+
+    # centerline_spatial_window:
+    # centerline을 row 방향으로 공간 평균낼 반경
     centerline_spatial_window: 1 # row별 centerline y를 이웃 row와 평균내는 반경(0이면 비활성)
+
+    # centerline_max_segment_width:
+    # 한 row에서 lane segment가 이보다 두꺼우면 lane edge 후보로 보지 않는다 [m]
     centerline_max_segment_width: 0.1 # 한 row에서 차선 후보 segment가 이보다 두꺼우면 노이즈로 간주 [m]
+
+    # centerline_y_proximity_weight:
+    # lane 바깥쪽으로 멀수록 후보 score에 패널티를 주는 가중치
     centerline_y_proximity_weight: 0.2 # lane 바깥쪽으로 먼 후보를 약하게 더 불리하게 두는 가중치
+
+    # centerline_single_side_edge_tolerance:
+    # 한쪽 lane만으로 centerline을 만들 때 기대 lane edge 위치와의 허용 오차 [m]
     centerline_single_side_edge_tolerance: 0.05 # 한쪽 차선만으로 centerline을 만들 때 기대 lane edge와의 허용 오차 [m]
+
+    # centerline_lane_width_tolerance:
+    # 좌우 lane 폭이 기대 lane_width와 얼마나 달라도 허용할지 [m]
     centerline_lane_width_tolerance: 0.10 # 좌우 차선 폭이 기대 lane_width와 이 값 이상 다르면 해당 row 무시
+
+    # centerline_temporal_alpha:
+    # 이전 프레임 centerline과 현재 프레임 centerline을 시간적으로 섞는 비율
     centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
+
+    # centerline_model_ref_x:
+    # centerline 모델 비교 시 대표값을 읽을 전방거리 [m]
     centerline_model_ref_x: 0.50 # 이전 프레임과 비교할 대표 전방거리 [m]
+
+    # centerline_model_min_points:
+    # centerline을 직선 모델로 피팅하기 위한 최소 포인트 수
     centerline_model_min_points: 6 # 모델(기울기) 비교를 수행하기 위한 최소 centerline 포인트 수
+
+    # centerline_max_abs_slope_deg:
+    # centerline 자체 기울기가 이보다 크면 비정상으로 본다.
     centerline_max_abs_slope_deg: 25.0 # 현재 프레임 centerline 자체의 절대 기울기 허용치(deg)
+
+    # centerline_max_slope_delta_deg:
+    # 이전 프레임 대비 heading이 얼마나 급변해도 되는지 [deg]
     centerline_max_slope_delta_deg: 15.0 # 이전 프레임 대비 중심선 기울기 변화 허용치
+
+    # centerline_max_ref_y_delta:
+    # model_ref_x 위치에서 centerline lateral 값이 이전 프레임 대비 얼마나 변해도 되는지 [m]
     centerline_max_ref_y_delta: 0.08 # ref_x에서 중심선 lateral 변화 허용치 [m]
+
+    # centerline_fit_rms_max:
+    # centerline을 직선으로 근사했을 때 허용 RMS 오차 [m]
     centerline_fit_rms_max: 0.04 # 중심선을 직선으로 근사했을 때 허용 RMS 오차 [m]
+
+    # centerline_reuse_previous_on_reject:
+    # 현재 centerline이 비정상일 때 이전 프레임 centerline을 재사용할지 여부
     centerline_reuse_previous_on_reject: true # 현재 프레임이 튀면 이전 중심선을 유지
 
     

@@ -1,0 +1,17 @@
+/d455f/d455f/color/image_raw:
+  history: keep_last
+  depth: 1
+  reliability: best_effort
+  durability: volatile
+
+/d455f/d455f/color/camera_info:
+  history: keep_last
+  depth: 1
+  reliability: best_effort
+  durability: volatile
+
+/odometry/filtered:
+  history: keep_last
+  depth: 10
+  reliability: reliable
+  durability: volatile

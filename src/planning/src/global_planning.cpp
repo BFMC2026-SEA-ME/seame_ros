@@ -12,6 +12,7 @@
 #include <tinyxml2.h>
 #include <tf2_ros/static_transform_broadcaster.h>
 #include <ament_index_cpp/get_package_share_directory.hpp>
+#include <yaml-cpp/yaml.h>
 
 #include <cmath>
 #include <cctype>
@@ -278,6 +279,32 @@ static std::string resolve_graphml_path_default()
   return std::string("lab_track_v1.graphml");
 }
 
+static std::string resolve_repo_relative_path(
+  const std::string& config_file_path,
+  const std::string& raw_path)
+{
+  namespace fs = std::filesystem;
+
+  if (raw_path.empty()) {
+    return raw_path;
+  }
+
+  fs::path path(raw_path);
+  if (path.is_absolute() || fs::exists(path)) {
+    return path.lexically_normal().string();
+  }
+
+  fs::path config_path(config_file_path);
+  if (!config_path.empty()) {
+    const fs::path repo_root =
+      config_path.parent_path().parent_path().parent_path();
+    const fs::path repo_candidate = repo_root / path;
+    return repo_candidate.lexically_normal().string();
+  }
+
+  return path.lexically_normal().string();
+}
+
 // ============================
 // GraphML Loader + Planner Node
 // ============================
@@ -287,37 +314,21 @@ public:
   GlobalPlanningNode()
   : Node("global_planning")
   {
+    config_file_ = declare_parameter("config_file", config_file_);
+    load_config();
+
+    if (graphml_path_.empty()) {
+      graphml_path_ = resolve_graphml_path_default();
+    }
+
     planning_mode_str_ = declare_parameter("planning_mode", planning_mode_str_);
-    default_path_file_ = declare_parameter("default_path_file", default_path_file_);
-    default_path_frame_ = declare_parameter("default_path_frame", default_path_frame_);
-    graphml_path_ = declare_parameter("graphml_path", resolve_graphml_path_default());
-    start_node_id_ = declare_parameter("start_node_id", start_node_id_);
-    goal_node_id_ = declare_parameter("goal_node_id", goal_node_id_);
-    start_pose_topic_ = declare_parameter("start_pose_topic", start_pose_topic_);
-    goal_topic_ = declare_parameter("goal_topic", goal_topic_);
-    local_path_topic_ = declare_parameter("local_path_topic", local_path_topic_);
-    lane_change_started_topic_ = declare_parameter("lane_change_started_topic", lane_change_started_topic_);
-    lane_return_completed_topic_ = declare_parameter("lane_return_completed_topic", lane_return_completed_topic_);
-    enable_lane_change_switch_ = declare_parameter("enable_lane_change_switch", enable_lane_change_switch_);
-    replan_rate_hz_ = declare_parameter("replan_rate_hz", replan_rate_hz_);
-    smoothing_iterations_ = declare_parameter("smoothing_iterations", smoothing_iterations_);
-    smoothing_method_ = declare_parameter("smoothing_method", smoothing_method_);
-    spline_sample_ds_ = declare_parameter("spline_sample_ds", spline_sample_ds_);
-    spline_alpha_ = declare_parameter("spline_alpha", spline_alpha_);
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
     map_odom_y_offset_ = declare_parameter("map_odom_y_offset", map_odom_y_offset_);
     map_odom_yaw_offset_ = declare_parameter("map_odom_yaw_offset", map_odom_yaw_offset_);
-    map_frame_ = declare_parameter("map_frame", map_frame_);
-    odom_frame_ = declare_parameter("odom_frame", odom_frame_);
-    odom_topic_ = declare_parameter("odom_topic", odom_topic_);
-    global_pose_topic_ = declare_parameter("global_pose_topic", global_pose_topic_);
     publish_start_goal_markers_ = declare_parameter("publish_start_goal_markers",
                                                    publish_start_goal_markers_);
-    max_turn_deg_ = declare_parameter("max_turn_deg", max_turn_deg_);
-    forbid_backtrack_ = declare_parameter("forbid_backtrack", forbid_backtrack_);
-    turn_penalty_ = declare_parameter("turn_penalty", turn_penalty_);
 
     if (publish_map_odom_tf_) {
       static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(this);
@@ -449,6 +460,92 @@ private:
     this->set_parameter(rclcpp::Parameter("planning_mode", planning_mode_str_));
   }
 
+  void load_config()
+  {
+    try {
+      const YAML::Node node = YAML::LoadFile(config_file_);
+
+      auto load_string = [&](std::string & value,
+                             std::initializer_list<const char *> keys) {
+        for (const char * key : keys) {
+          if (node[key]) {
+            value = node[key].as<std::string>();
+            return;
+          }
+        }
+      };
+      auto load_bool = [&](bool & value, std::initializer_list<const char *> keys) {
+        for (const char * key : keys) {
+          if (node[key]) {
+            value = node[key].as<bool>();
+            return;
+          }
+        }
+      };
+      auto load_int = [&](int & value, std::initializer_list<const char *> keys) {
+        for (const char * key : keys) {
+          if (node[key]) {
+            value = node[key].as<int>();
+            return;
+          }
+        }
+      };
+      auto load_double = [&](double & value, std::initializer_list<const char *> keys) {
+        for (const char * key : keys) {
+          if (node[key]) {
+            value = node[key].as<double>();
+            return;
+          }
+        }
+      };
+
+      load_string(start_node_id_, {"planning_start_node_id", "start_node_id"});
+      load_string(goal_node_id_, {"planning_goal_node_id", "goal_node_id"});
+      load_string(graphml_path_, {"planning_graphml_path", "graphml_path"});
+      load_string(default_path_file_, {"planning_default_path_file", "default_path_file"});
+      load_string(default_path_frame_, {"planning_default_path_frame", "default_path_frame"});
+      load_string(start_pose_topic_, {"planning_start_pose_topic", "start_pose_topic"});
+      load_string(goal_topic_, {"planning_goal_topic", "goal_topic"});
+      load_string(local_path_topic_, {"planning_local_path_topic", "local_path_topic"});
+      load_string(
+        lane_change_started_topic_,
+        {"planning_lane_change_started_topic", "lane_change_started_topic"});
+      load_string(
+        lane_return_completed_topic_,
+        {"planning_lane_return_completed_topic", "lane_return_completed_topic"});
+      load_bool(
+        enable_lane_change_switch_,
+        {"planning_enable_lane_change_switch", "enable_lane_change_switch"});
+      load_double(replan_rate_hz_, {"planning_replan_rate_hz", "replan_rate_hz"});
+      load_int(
+        smoothing_iterations_,
+        {"planning_smoothing_iterations", "smoothing_iterations"});
+      load_string(smoothing_method_, {"planning_smoothing_method", "smoothing_method"});
+      load_double(spline_sample_ds_, {"planning_spline_sample_ds", "spline_sample_ds"});
+      load_double(spline_alpha_, {"planning_spline_alpha", "spline_alpha"});
+      load_string(map_frame_, {"planning_map_frame", "map_frame"});
+      load_string(odom_frame_, {"planning_odom_frame", "odom_frame"});
+      load_string(odom_topic_, {"planning_odom_topic", "odom_topic"});
+      load_string(
+        global_pose_topic_,
+        {"planning_global_pose_topic", "global_pose_topic"});
+      load_double(max_turn_deg_, {"planning_max_turn_deg", "max_turn_deg"});
+      load_bool(forbid_backtrack_, {"planning_forbid_backtrack", "forbid_backtrack"});
+      load_double(turn_penalty_, {"planning_turn_penalty", "turn_penalty"});
+
+      graphml_path_ = resolve_repo_relative_path(config_file_, graphml_path_);
+      default_path_file_ = resolve_repo_relative_path(config_file_, default_path_file_);
+
+      RCLCPP_INFO(
+        get_logger(), "Loaded GlobalPlanning config from %s", config_file_.c_str());
+    } catch (const std::exception & e) {
+      RCLCPP_WARN(
+        get_logger(),
+        "Failed to load planning config: %s (use built-in defaults, path=%s)",
+        e.what(), config_file_.c_str());
+    }
+  }
+
   // ---------------------------
   // Robust GraphML load (never throw)
   // ---------------------------
@@ -457,7 +554,9 @@ private:
     using namespace tinyxml2;
 
     if (path.empty()) {
-      RCLCPP_ERROR(get_logger(), "GraphML path is empty. Set parameter 'graphml_path'.");
+      RCLCPP_ERROR(
+        get_logger(),
+        "GraphML path is empty. Set 'planning_graphml_path' in config.yaml or pass graphml_path.");
       return false;
     }
 
@@ -674,7 +773,9 @@ private:
     using namespace tinyxml2;
 
     if (path.empty()) {
-      RCLCPP_WARN(get_logger(), "graphml_path is empty. cannot remap default path ids from graph.");
+      RCLCPP_WARN(
+        get_logger(),
+        "graphml_path is empty. cannot remap default path ids from graph.");
       return false;
     }
 
@@ -1043,7 +1144,10 @@ private:
   bool load_default_path_safe(const std::string& path)
   {
     if (path.empty()) {
-      RCLCPP_ERROR(get_logger(), "default_path_file is empty (planning_mode=default/local).");
+      RCLCPP_ERROR(
+        get_logger(),
+        "default_path_file is empty (planning_mode=default/local). "
+        "Set 'planning_default_path_file' in config.yaml.");
       return false;
     }
 
@@ -1995,6 +2099,7 @@ private:
   std::string default_path_file_{};
   std::string default_path_frame_{FRAME_ID};
   std::string graphml_path_{};
+  std::string config_file_{"src/Params/config.yaml"};
   bool map_odom_published_{false};
   std::string last_planned_start_;
   std::string last_planned_goal_;

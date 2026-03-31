@@ -1,0 +1,1 @@
+./record_from_file.sh topics.txt qos.yaml my_bag
