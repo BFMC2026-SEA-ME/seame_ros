@@ -46,12 +46,15 @@ private:
     double map_x, double map_y,
     int last_idx,
     int back_window,
-    int forward_window) const;
+    int forward_window,
+    int extra_adv_limit = 0) const;
 
   bool compute_lookahead_target_base_windowed(
     const nav_msgs::msg::Path & path_map,
     double map_x, double map_y, double map_yaw,
     double lookahead_dist,
+    int extra_adv_limit,
+    int extra_tgt_limit,
     Point2D & target_base,
     geometry_msgs::msg::Point & target_map_out,
     double & actual_ld);
@@ -65,6 +68,7 @@ private:
     double & actual_ld) const;
 
   static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q);
+  bool predict_pose_if_needed(double pose_age, double & x, double & y, double & yaw) const;
 
   void publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id);
   void publish_robot_pose_marker_map(double x, double y, double yaw, const std::string & frame_id);
@@ -140,6 +144,18 @@ private:
   double speed_cmd_alpha_ = 0.35;
   double speed_cmd_max_up_per_s_ = 0.70;
   double speed_cmd_max_down_per_s_ = 1.20;
+  double pose_aging_threshold_s_ = 0.08;
+  double pose_stale_threshold_s_ = 0.20;
+  double pose_stop_threshold_s_ = 0.35;
+  bool pose_prediction_enable_ = true;
+  double pose_prediction_max_horizon_s_ = 0.12;
+  double pose_prediction_min_speed_mps_ = 0.05;
+  bool pose_age_relax_index_limit_enable_ = true;
+  double pose_age_relax_gain_ = 2.0;
+  int pose_age_relax_extra_adv_max_ = 40;
+  int pose_age_relax_extra_tgt_max_ = 80;
+  bool pose_stale_limit_speed_enable_ = true;
+  double pose_stale_limit_speed_mps_ = 0.5;
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;

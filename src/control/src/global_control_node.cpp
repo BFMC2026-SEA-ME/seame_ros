@@ -434,7 +434,8 @@ int GlobalControlNode::find_nearest_index_windowed(
   double map_x, double map_y,
   int last_idx,
   int back_window,
-  int forward_window) const
+  int forward_window,
+  int extra_adv_limit) const
 {
   const int N = static_cast<int>(path_map.poses.size());
   if (N <= 0) return 0;
@@ -458,7 +459,8 @@ int GlobalControlNode::find_nearest_index_windowed(
   }
 
   if (strict_path_order_) {
-    const int max_adv = std::max(1, max_index_advance_per_cycle_);
+    const int max_adv =
+      std::max(1, max_index_advance_per_cycle_ + std::max(0, extra_adv_limit));
     const int max_back = std::max(0, max_index_backtrack_per_cycle_);
     best_i = std::clamp(best_i, std::max(0, clamped_last - max_back), clamped_last + max_adv);
   }
@@ -471,6 +473,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
   const nav_msgs::msg::Path & path_map,
   double map_x, double map_y, double map_yaw,
   double lookahead_dist,
+  int extra_adv_limit,
+  int extra_tgt_limit,
   Point2D & target_base,
   geometry_msgs::msg::Point & target_map_out,
   double & actual_ld)
@@ -487,7 +491,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
   constexpr int kFwd  = 100; // 경로가 촘촘하면 줄여도 됨 
 
   // 주변 탐색 후 가까운 점 인덱스 찾기 (앞방향 누적거리 바탕으로 탐색 범위 조절)
-  last_nearest_idx_ = find_nearest_index_windowed(path_map, map_x, map_y, last_nearest_idx_, kBack, kFwd);
+  last_nearest_idx_ = find_nearest_index_windowed(
+    path_map, map_x, map_y, last_nearest_idx_, kBack, kFwd, extra_adv_limit);
 
   // 누적거리로 lookahead index 찾기 (nearest부터 앞으로만)
   double acc = 0.0;
@@ -509,7 +514,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
 
   if (strict_path_order_) {
     last_target_idx_ = std::clamp(last_target_idx_, 0, N - 1);
-    const int max_adv_tgt = std::max(1, max_target_advance_per_cycle_);
+    const int max_adv_tgt =
+      std::max(1, max_target_advance_per_cycle_ + std::max(0, extra_tgt_limit));
     const int max_back_tgt = std::max(0, max_target_backtrack_per_cycle_);
     target_idx = std::clamp(
       target_idx,
@@ -614,6 +620,40 @@ bool GlobalControlNode::compute_lookahead_target_base(
   return true;
 }
 
+bool GlobalControlNode::predict_pose_if_needed(
+  double pose_age,
+  double & x,
+  double & y,
+  double & yaw) const
+{
+  if (!pose_prediction_enable_ || !std::isfinite(pose_age) ||
+      pose_age <= pose_aging_threshold_s_) {
+    return false;
+  }
+
+  const double pred_dt =
+    std::clamp(pose_age, 0.0, std::max(0.0, pose_prediction_max_horizon_s_));
+  if (pred_dt <= 1e-4) {
+    return false;
+  }
+
+  const double v = prev_speed_cmd_;
+  if (!std::isfinite(v) ||
+      std::abs(v) < std::max(0.0, pose_prediction_min_speed_mps_)) {
+    return false;
+  }
+
+  const double wheelbase = std::max(1e-3, car_L);
+  const double steer = std::clamp(prev_steer_cmd_, -max_angular_z_, max_angular_z_);
+  const double yaw_rate = (v / wheelbase) * std::tan(steer);
+  const double mid_yaw = yaw + 0.5 * yaw_rate * pred_dt;
+
+  x += v * pred_dt * std::cos(mid_yaw);
+  y += v * pred_dt * std::sin(mid_yaw);
+  yaw = normalize_angle(yaw + yaw_rate * pred_dt);
+  return true;
+}
+
 void GlobalControlNode::publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id)
 {
   if (!target_marker_pub_) return;
@@ -687,11 +727,76 @@ void GlobalControlNode::on_timer()
 
   const auto & path = latest_path_.value();
   const auto & pose = latest_pose_.value();
+  if (!pose.header.frame_id.empty() && !path.header.frame_id.empty() &&
+      pose.header.frame_id != path.header.frame_id) {
+    RCLCPP_ERROR_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Pose/path frame mismatch: pose='%s' path='%s'",
+      pose.header.frame_id.c_str(),
+      path.header.frame_id.c_str());
+    return;
+  }
+
+  const auto publish_safe_stop =
+    [&]() {
+      ackermann_msgs::msg::AckermannDriveStamped cmd;
+      cmd.header.stamp = now;
+      cmd.drive.speed = 0.0;
+      cmd.drive.steering_angle = 0.0;
+      cmd_pub_->publish(cmd);
+      prev_speed_cmd_ = 0.0;
+      prev_steer_cmd_ = 0.0;
+      lane_steer_lp_ = 0.0;
+    };
+
+  if (pose.header.stamp.sec == 0 && pose.header.stamp.nanosec == 0) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Stopping control: pose stamp is invalid");
+    publish_safe_stop();
+    return;
+  }
+
+  const double raw_pose_age = (now - rclcpp::Time(pose.header.stamp)).seconds();
+  if (!std::isfinite(raw_pose_age)) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Stopping control: pose age is invalid");
+    publish_safe_stop();
+    return;
+  }
+
+  const double pose_age = std::max(0.0, raw_pose_age);
+  if (pose_age > pose_stop_threshold_s_) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 1000,
+      "Stopping control: pose stale age=%.3f s exceeds stop threshold %.3f s",
+      pose_age,
+      pose_stop_threshold_s_);
+    publish_safe_stop();
+    return;
+  }
+
+  const bool pose_aging = pose_age > pose_aging_threshold_s_;
+  const bool pose_stale = pose_age > pose_stale_threshold_s_;
+  int extra_adv_limit = 0;
+  int extra_tgt_limit = 0;
+  if (pose_age_relax_index_limit_enable_ && pose_aging) {
+    const double excess = pose_age - pose_aging_threshold_s_;
+    const int extra = static_cast<int>(std::lround(
+      excess * std::max(0.0, pose_age_relax_gain_) * std::max(1.0, control_rate_hz_)));
+    extra_adv_limit = std::clamp(extra, 0, std::max(0, pose_age_relax_extra_adv_max_));
+    extra_tgt_limit = std::clamp(extra * 2, 0, std::max(0, pose_age_relax_extra_tgt_max_));
+  }
 
   // pose is already in map frame (/global_pose)
-  const double x = pose.pose.position.x;
-  const double y = pose.pose.position.y;
-  const double yaw = yaw_from_quat(pose.pose.orientation);
+  const double pose_x = pose.pose.position.x;
+  const double pose_y = pose.pose.position.y;
+  const double pose_yaw = yaw_from_quat(pose.pose.orientation);
+  double x = pose_x;
+  double y = pose_y;
+  double yaw = pose_yaw;
+  const bool prediction_active = predict_pose_if_needed(pose_age, x, y, yaw);
 
   const double ctrl_x = x + std::cos(yaw) * control_point_x_offset_;
   const double ctrl_y = y + std::sin(yaw) * control_point_x_offset_;
@@ -738,7 +843,7 @@ void GlobalControlNode::on_timer()
     }
 
     const auto & goal = path.poses.back().pose.position;
-    const double dist_to_goal = std::hypot(x - goal.x, y - goal.y);
+    const double dist_to_goal = std::hypot(pose_x - goal.x, pose_y - goal.y);
     if (allow_goal_stop && dist_to_goal <= goal_stop_dist_)
     {
       goal_reached_ = true;
@@ -761,7 +866,7 @@ void GlobalControlNode::on_timer()
       goal_pt.z = goal.z;
       if (publish_markers_) {
         publish_target_marker_map(goal_pt, frame_id);
-        publish_robot_pose_marker_map(x, y, yaw, frame_id);
+        publish_robot_pose_marker_map(pose_x, pose_y, pose_yaw, frame_id);
       }
       return;
     }
@@ -772,8 +877,10 @@ void GlobalControlNode::on_timer()
   double actual_ld = 0.0;
 
   double Ld_cmd = lookahead_distance_;
-  if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                            target_base, target_map, actual_ld))
+  if (!compute_lookahead_target_base_windowed(
+        path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+        extra_adv_limit, extra_tgt_limit,
+        target_base, target_map, actual_ld))
   {
     if (strict_path_order_) return;
     if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
@@ -786,7 +893,7 @@ void GlobalControlNode::on_timer()
     : (path.header.frame_id.empty() ? "map" : path.header.frame_id);
   if (publish_markers_) {
     publish_target_marker_map(target_map, frame_id);
-    publish_robot_pose_marker_map(x, y, yaw, frame_id);
+    publish_robot_pose_marker_map(pose_x, pose_y, pose_yaw, frame_id);
   }
 
 
@@ -1056,6 +1163,25 @@ void GlobalControlNode::on_timer()
     prev_speed_cmd_ = v;
   }
 
+  if (pose_stale && pose_stale_limit_speed_enable_) {
+    v = std::min(v, std::max(0.0, pose_stale_limit_speed_mps_));
+    prev_speed_cmd_ = v;
+    speed_debug_reason += "+pose_stale";
+  }
+
+  if (control_debug_logs_ || steer_debug_) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 500,
+      "pose_dbg age=%.3f pred=%d stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d)",
+      pose_age,
+      prediction_active ? 1 : 0,
+      pose_stale ? 1 : 0,
+      extra_adv_limit,
+      extra_tgt_limit,
+      last_nearest_idx_,
+      last_target_idx_);
+  }
+
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
@@ -1233,6 +1359,30 @@ void GlobalControlNode::LoadParam()
       speed_cmd_max_up_per_s_ = node["speed_cmd_max_up_per_s"].as<double>();
     if (node["speed_cmd_max_down_per_s"])
       speed_cmd_max_down_per_s_ = node["speed_cmd_max_down_per_s"].as<double>();
+    if (node["pose_aging_threshold_s"])
+      pose_aging_threshold_s_ = node["pose_aging_threshold_s"].as<double>();
+    if (node["pose_stale_threshold_s"])
+      pose_stale_threshold_s_ = node["pose_stale_threshold_s"].as<double>();
+    if (node["pose_stop_threshold_s"])
+      pose_stop_threshold_s_ = node["pose_stop_threshold_s"].as<double>();
+    if (node["pose_prediction_enable"])
+      pose_prediction_enable_ = node["pose_prediction_enable"].as<bool>();
+    if (node["pose_prediction_max_horizon_s"])
+      pose_prediction_max_horizon_s_ = node["pose_prediction_max_horizon_s"].as<double>();
+    if (node["pose_prediction_min_speed_mps"])
+      pose_prediction_min_speed_mps_ = node["pose_prediction_min_speed_mps"].as<double>();
+    if (node["pose_age_relax_index_limit_enable"])
+      pose_age_relax_index_limit_enable_ = node["pose_age_relax_index_limit_enable"].as<bool>();
+    if (node["pose_age_relax_gain"])
+      pose_age_relax_gain_ = node["pose_age_relax_gain"].as<double>();
+    if (node["pose_age_relax_extra_adv_max"])
+      pose_age_relax_extra_adv_max_ = node["pose_age_relax_extra_adv_max"].as<int>();
+    if (node["pose_age_relax_extra_tgt_max"])
+      pose_age_relax_extra_tgt_max_ = node["pose_age_relax_extra_tgt_max"].as<int>();
+    if (node["pose_stale_limit_speed_enable"])
+      pose_stale_limit_speed_enable_ = node["pose_stale_limit_speed_enable"].as<bool>();
+    if (node["pose_stale_limit_speed_mps"])
+      pose_stale_limit_speed_mps_ = node["pose_stale_limit_speed_mps"].as<double>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
