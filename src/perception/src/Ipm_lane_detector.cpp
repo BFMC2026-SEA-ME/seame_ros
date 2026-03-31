@@ -942,6 +942,8 @@ public:
 
     std::vector<cv::Point3f> centers;
     centers.reserve(32);
+    int both_side_centers = 0;
+    int single_side_centers = 0;
 
     bool has_prev_center = false;
     bool has_prev_left = false;
@@ -1035,6 +1037,7 @@ public:
 
       bool accepted = false;
       bool used_single_side = false;
+      bool used_both_sides = false;
       double center_y = expected_center_y;
 
       if (left.valid && right.valid) {
@@ -1042,6 +1045,7 @@ public:
         if (std::abs(lane_width - (2.0 * lane_half_width_)) <= centerline_lane_width_tolerance_) {
           center_y = 0.5 * (left.y + right.y);
           accepted = true;
+          used_both_sides = true;
         }
       }
 
@@ -1070,16 +1074,24 @@ public:
         const double track_ref_y = has_prev_center ? prev_center_y : model_center_y;
         const double delta_y = center_y - track_ref_y;
         if (std::abs(delta_y) > centerline_track_y_window_) {
-          if (used_single_side || has_prev_model) {
+          if (used_single_side) {
             center_y = track_ref_y +
               std::copysign(centerline_track_y_window_, delta_y);
-          } else {
+          } else if (!used_both_sides && has_prev_model) {
+            center_y = track_ref_y +
+              std::copysign(centerline_track_y_window_, delta_y);
+          } else if (!used_both_sides) {
             continue;
           }
         }
       }
 
       centers.emplace_back(static_cast<float>(x_mean), static_cast<float>(center_y), 0.0f);
+      if (used_single_side) {
+        ++single_side_centers;
+      } else {
+        ++both_side_centers;
+      }
       prev_center_y = center_y;
       has_prev_center = true;
 
@@ -1101,10 +1113,17 @@ public:
       return {};
     }
 
+    const bool strong_current_measurement =
+      both_side_centers >= std::max(3, single_side_centers);
     auto smoothed = smooth_spatially(centers);
     auto spline_smoothed = smooth_with_spline(smoothed);
-    auto gated = gate_with_previous_model(spline_smoothed);
-    return smooth_temporally(gated);
+    auto gated = strong_current_measurement
+      ? spline_smoothed
+      : gate_with_previous_model(spline_smoothed);
+    const double temporal_alpha = strong_current_measurement
+      ? std::max(centerline_temporal_alpha_, 0.75)
+      : centerline_temporal_alpha_;
+    return smooth_temporally(gated, temporal_alpha);
   }
 
 private:
@@ -1364,14 +1383,17 @@ private:
     return smoothed;
   }
 
-  std::vector<cv::Point3f> smooth_temporally(const std::vector<cv::Point3f> & centers)
+  std::vector<cv::Point3f> smooth_temporally(
+    const std::vector<cv::Point3f> & centers,
+    double temporal_alpha)
   {
     if (centers.empty()) {
       prev_centerline_.clear();
       return centers;
     }
 
-    if (prev_centerline_.empty() || centerline_temporal_alpha_ >= 1.0) {
+    const double alpha = std::clamp(temporal_alpha, 0.0, 1.0);
+    if (prev_centerline_.empty() || alpha >= 1.0) {
       prev_centerline_ = centers;
       return centers;
     }
@@ -1403,9 +1425,9 @@ private:
         continue;
       }
 
-      const float alpha = static_cast<float>(centerline_temporal_alpha_);
-      smoothed[i].x = (1.0f - alpha) * prev.x + alpha * cur.x;
-      smoothed[i].y = (1.0f - alpha) * prev.y + alpha * cur.y;
+      const float alpha_f = static_cast<float>(alpha);
+      smoothed[i].x = (1.0f - alpha_f) * prev.x + alpha_f * cur.x;
+      smoothed[i].y = (1.0f - alpha_f) * prev.y + alpha_f * cur.y;
     }
 
     prev_centerline_ = smoothed;
