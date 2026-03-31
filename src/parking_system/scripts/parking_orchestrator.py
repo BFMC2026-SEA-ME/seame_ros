@@ -259,7 +259,7 @@ class ParkingOrchestrator(Node):
         self._request_path_preview_and_park()
 
     def _run_phase1_extra_forward(self):
-        speed = max(0.05, float(self.phase1_speed))
+        speed = max(0.10, float(self.phase1_speed))
         duration = max(0.0, float(self.phase1_extra_x)) / speed
         self.pause_pub.publish(Bool(data=True))   # sequential_drive pause
         if duration <= 0.0:

@@ -25,6 +25,7 @@ CHECKPOINTS = [
 
 TARGET_YAW    = -3.139
 DRIVE_SPEED   =  0.3
+MIN_FORWARD_SPEED = 0.1
 STOP_DURATION =  3.0
 ARRIVE_DIST   =  0.15
 TRACK_Y       =  CHECKPOINTS[0][1]
@@ -177,6 +178,7 @@ class SequentialDrive(Node):
         elif abs_err > 2.0: speed = 0.08
         elif abs_err > 1.0: speed = 0.10
         else:               speed = DRIVE_SPEED
+        speed = max(MIN_FORWARD_SPEED, speed)
 
         self._send({"action": "2", "steerAngle": float(steer_deg)})
         self._send({"action": "1", "speed":      float(speed)})
