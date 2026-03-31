@@ -182,11 +182,11 @@ lane_enable: true
 
 # lane departure guard 기본 강도
 # 값 ↑ : centerline에서 멀어지는 PP steer를 더 빠르게 줄인다.
-lane_kp: 2.4
+lane_kp: 1.8
 
 # lane guard가 한 번에 깎아낼 수 있는 기준 steer 크기 [rad]
 # 값 ↑ : 차선 이탈 억제가 강해짐 / 값 ↓ : global path 우선
-lane_max_add: 0.16
+lane_max_add: 0.10
 
 # legacy smoothing gain
 # 현재 lane은 additive steering이 아니라 guard 용도라 영향이 작다.
@@ -230,7 +230,7 @@ lane_decay: 0.97
 
 # centerline heading을 departure guard에 반영하는 gain [rad/rad]
 # 값 ↑ : heading mismatch에도 더 민감하게 PP steer를 제한한다.
-lane_heading_kp: 0.08
+lane_heading_kp: 0.04
 
 # 작은 중심선 좌우 오차는 무시하는 deadband [m]
 # |y|가 이 값 이하이면 중앙으로 본다.
@@ -265,44 +265,44 @@ lane_max_fit_rms: 0.05
 lane_consistency_enable: true
 
 # pure pursuit 조향 절대값이 이 값 이상일 때만 lane guard 적용
-lane_consistency_min_pp_rad: 0.04
+lane_consistency_min_pp_rad: 0.06
 
 # centerline에서 계산한 guard 값이 이 값 이상일 때만 lane guard 적용
-lane_consistency_min_lane_rad: 0.015
+lane_consistency_min_lane_rad: 0.03
 
 # centerline heading을 steer guard에 반영할 때 쓰는 축소 배율
 # heading은 lateral offset보다 noisy할 수 있어서 보수적으로 반영한다.
 lane_turn_heading_scale: 0.25
 
 # 이 정도 lateral 오차부터 PP departure guard를 시작 [m]
-lane_inside_guard_y: 0.01
+lane_inside_guard_y: 0.02
 
 # departure guard가 활성화됐을 때 reduction을 얼마나 증폭할지
 # 값 ↑ : 차선 밖으로 더 가려는 steer를 더 강하게 깎는다.
-lane_departure_reduction_gain: 2.2
+lane_departure_reduction_gain: 1.0
 
 # hard departure 구간에서 유지할 수 있는 PP steer 비율 상한
 # 값 ↓ : 심하게 벗어날 때 더 강하게 steering을 죽인다.
-lane_departure_hard_cap_ratio: 0.15
+lane_departure_hard_cap_ratio: 0.55
 
 # centerline local curvature가 허용하는 steer 위에 더 허용할 여유 [rad]
 # 값 ↓ : 코너 안쪽으로 파고들 때 PP steer를 더 빨리 제한한다.
-lane_curve_cap_margin_rad: 0.03
+lane_curve_cap_margin_rad: 0.05
 
 # 이 정도 lateral 오차부터 curved-centerline steer cap 적용 [m]
-lane_curve_cap_inside_y: 0.012
+lane_curve_cap_inside_y: 0.025
 
 # path 곡률에 따라 자동 감속/가속할지 여부
 adaptive_speed_enable: true
 
 # path curvature |kappa|가 이 값(1/m)을 넘기면 감속 시작
-path_curvature_slow_start: 1.1
+path_curvature_slow_start: 0.9
 
 # path curvature |kappa|가 이 값(1/m)에 도달하면 최소 배율까지 감속
-path_curvature_slow_full: 3.0
+path_curvature_slow_full: 2.2
 
 # 곡률 기반 감속의 최소 속도 배율 (0~1)
-path_curvature_min_scale: 0.70
+path_curvature_min_scale: 0.55
 
 # legacy
 # lane 상태/포인트 수에 따른 감속은 현재 사용하지 않는다.
@@ -310,7 +310,7 @@ lane_invalid_speed_scale: 0.92
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
-lane_large_error_y: 0.06
+lane_large_error_y: 0.10
 
 # legacy
 # lane 상태/포인트 수에 따른 감속은 현재 사용하지 않는다.

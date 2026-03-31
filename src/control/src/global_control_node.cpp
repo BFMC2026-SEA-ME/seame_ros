@@ -26,6 +26,7 @@ GlobalControlNode::GlobalControlNode()
 : rclcpp::Node("global_control_node")
 {
   config_file_ = declare_parameter("config_file", config_file_);
+  control_debug_logs_ = declare_parameter("control_debug_logs", control_debug_logs_);
   LoadParam();
 
   // 런치/디버깅에서 자주 바꾸는 최소 파라미터만 ROS param override로 남긴다.
@@ -68,10 +69,13 @@ GlobalControlNode::GlobalControlNode()
   timer_ = create_wall_timer(std::chrono::duration<double>(period),
     std::bind(&GlobalControlNode::on_timer, this));
 
-  RCLCPP_INFO(get_logger(),
-    "GlobalControl node ready | path=%s pose=%s long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
-    path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
-    lookahead_distance_, car_L, base_speed_);
+  if (control_debug_logs_) {
+    RCLCPP_INFO(
+      get_logger(),
+      "GlobalControl node ready | path=%s pose=%s long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
+      path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
+      lookahead_distance_, car_L, base_speed_);
+  }
 }
 
 void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
@@ -884,14 +888,22 @@ void GlobalControlNode::on_timer()
       lane_steer_lp_ = 0.0;
 
       const double lane_lateral = lane_kp_ * ly_bias * steer_sign_;
+      const bool strong_lane_support =
+        lane_points >= std::max(6, lane_min_points_ + 2);
+      const bool lane_heading_stable =
+        std::abs(lheading) <= (25.0 * M_PI / 180.0);
       const bool inside_cutting =
+        strong_lane_support &&
+        lane_heading_stable &&
         (std::abs(ly_bias) >= lane_curve_cap_inside_y_) &&
         (pp_steer * lane_lateral < 0.0);
 
       if (lcurve_valid && inside_cutting && (pp_steer * lcurve_steer > 0.0)) {
-        const double curve_cap =
+        double curve_cap =
           std::min(max_angular_z_, std::abs(lcurve_steer) + lane_curve_cap_margin_rad_);
-        if (std::abs(steer_cmd) > curve_cap) {
+        // Keep PP dominant: centerline may trim an aggressive turn, but should not replace it.
+        curve_cap = std::max(curve_cap, 0.75 * std::abs(pp_steer));
+        if ((std::abs(steer_cmd) - curve_cap) > 0.03) {
           steer_cmd = std::copysign(curve_cap, pp_steer);
           lane_steer_lp_ = steer_cmd - pp_steer;
           lane_debug_reason = "curve_cap";
@@ -904,8 +916,11 @@ void GlobalControlNode::on_timer()
         const bool pp_turning = abs_pp >= lane_consistency_min_pp_rad_;
         const bool lane_guard_valid = abs_guard >= lane_consistency_min_lane_rad_;
         const bool away_from_center =
+          strong_lane_support &&
+          lane_heading_stable &&
           pp_turning &&
           lane_guard_valid &&
+          (std::abs(ly_bias) >= lane_inside_guard_y_) &&
           (steer_cmd * lane_guard < 0.0);
 
         if (away_from_center) {
@@ -916,11 +931,12 @@ void GlobalControlNode::on_timer()
             severity = std::clamp((std::abs(ly_bias) - soft_y) / (hard_y - soft_y), 0.0, 1.0);
           }
 
-          const double reduction_gain = std::max(0.0, lane_departure_reduction_gain_);
+          const double reduction_gain = 0.5 * std::max(0.0, lane_departure_reduction_gain_);
           const double reduce_mag = severity * abs_guard * reduction_gain;
-          double constrained_mag = std::max(0.0, abs_pp - reduce_mag);
+          double constrained_mag = std::max(0.75 * abs_pp, abs_pp - reduce_mag);
           if (severity >= 0.999) {
-            const double hard_cap = std::max(0.0, lane_departure_hard_cap_ratio_) * abs_pp;
+            const double hard_cap =
+              std::max(0.55, lane_departure_hard_cap_ratio_) * abs_pp;
             constrained_mag = std::min(constrained_mag, hard_cap);
           }
           steer_cmd = std::copysign(constrained_mag, steer_cmd);
@@ -996,7 +1012,7 @@ void GlobalControlNode::on_timer()
   double speed_scale = 1.0;
   std::string speed_debug_reason = "path_curvature";
   if (adaptive_speed_enable_) {
-    const double abs_curv = std::abs(curv_est);
+    const double abs_curv = std::abs(curvature);
     if (path_curvature_slow_full_ > path_curvature_slow_start_ &&
         abs_curv > path_curvature_slow_start_) {
       const double t = std::clamp(
@@ -1045,6 +1061,7 @@ void GlobalControlNode::on_timer()
   cmd.drive.steering_angle = steer_cmd;
   cmd_pub_->publish(cmd);
 
+  control_debug_logs_ = get_parameter("control_debug_logs").as_bool();
   steer_debug_ = get_parameter("steer_debug").as_bool();
 
 }
@@ -1054,9 +1071,13 @@ void GlobalControlNode::LoadParam()
   try
   {
     YAML::Node node = YAML::LoadFile(config_file_);
-    std::cout << "Loading GlobalControl Parameter from YAML File: "
-              << config_file_ << std::endl;
+    if (control_debug_logs_) {
+      std::cout << "Loading GlobalControl Parameter from YAML File: "
+                << config_file_ << std::endl;
+    }
 
+    if (node["control_debug_logs"])
+      control_debug_logs_ = node["control_debug_logs"].as<bool>();
     if (node["lookahead_distance"])
       lookahead_distance_ = node["lookahead_distance"].as<double>();
     if (node["min_lookahead"])
@@ -1211,7 +1232,9 @@ void GlobalControlNode::LoadParam()
     if (node["control_rate_hz"])
       control_rate_hz_    = node["control_rate_hz"].as<double>();
 
-    std::cout << "Success to Load GlobalControl Parameter!" << std::endl;
+    if (control_debug_logs_) {
+      std::cout << "Success to Load GlobalControl Parameter!" << std::endl;
+    }
   }
   catch (const std::exception & e)
   {
