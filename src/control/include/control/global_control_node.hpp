@@ -122,6 +122,8 @@ private:
   double lane_consistency_min_lane_rad_ = 0.03;
   double lane_turn_heading_scale_ = 0.25; // scale centerline heading before using it as a guard term
   double lane_inside_guard_y_ = 0.02; // soft lateral-error threshold for lane-departure guard
+  double lane_departure_reduction_gain_ = 1.8; // amplify steer reduction when lane departure is detected
+  double lane_departure_hard_cap_ratio_ = 0.25; // hard departure keeps at most this fraction of PP steer
   bool adaptive_speed_enable_ = true;
   double steer_slow_start_rad_ = 0.10;
   double steer_slow_full_rad_ = 0.28;

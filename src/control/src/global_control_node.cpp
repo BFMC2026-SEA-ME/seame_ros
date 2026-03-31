@@ -845,8 +845,13 @@ void GlobalControlNode::on_timer()
             severity = std::clamp((std::abs(ly_bias) - soft_y) / (hard_y - soft_y), 0.0, 1.0);
           }
 
-          const double reduce_mag = severity * abs_guard;
-          const double constrained_mag = std::max(0.0, abs_pp - reduce_mag);
+          const double reduction_gain = std::max(0.0, lane_departure_reduction_gain_);
+          const double reduce_mag = severity * abs_guard * reduction_gain;
+          double constrained_mag = std::max(0.0, abs_pp - reduce_mag);
+          if (severity >= 0.999) {
+            const double hard_cap = std::max(0.0, lane_departure_hard_cap_ratio_) * abs_pp;
+            constrained_mag = std::min(constrained_mag, hard_cap);
+          }
           steer_cmd = std::copysign(constrained_mag, pp_steer);
           lane_steer_lp_ = steer_cmd - pp_steer;
           lane_debug_reason = severity >= 0.999 ? "limit_hard" : "limit_soft";
@@ -1090,6 +1095,10 @@ void GlobalControlNode::LoadParam()
       lane_turn_heading_scale_ = node["lane_turn_heading_scale"].as<double>();
     if (node["lane_inside_guard_y"])
       lane_inside_guard_y_ = node["lane_inside_guard_y"].as<double>();
+    if (node["lane_departure_reduction_gain"])
+      lane_departure_reduction_gain_ = node["lane_departure_reduction_gain"].as<double>();
+    if (node["lane_departure_hard_cap_ratio"])
+      lane_departure_hard_cap_ratio_ = node["lane_departure_hard_cap_ratio"].as<double>();
     if (node["adaptive_speed_enable"])
       adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
     if (node["steer_slow_start_rad"])
