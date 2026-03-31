@@ -292,6 +292,24 @@ lane_curve_cap_margin_rad: 0.05
 # 이 정도 lateral 오차부터 curved-centerline steer cap 적용 [m]
 lane_curve_cap_inside_y: 0.025
 
+# lane 오차가 커질 때 PP lookahead를 줄이기 시작하는 lateral error [m]
+lane_ld_shrink_start_y: 0.015
+
+# 이 lateral error에서 lane 기반 lookahead 축소를 최대로 적용 [m]
+lane_ld_shrink_full_y: 0.08
+
+# lane 오차가 커도 adaptive lookahead가 유지할 최소 비율
+lane_ld_min_scale: 0.65
+
+# lane 오차가 커질 때 추가 감속을 시작하는 lateral error [m]
+lane_speed_slow_start_y: 0.02
+
+# 이 lateral error에서 lane 기반 감속을 최대로 적용 [m]
+lane_speed_slow_full_y: 0.10
+
+# lane 오차 기반 감속의 최소 속도 배율
+lane_speed_min_scale: 0.60
+
 # path 곡률에 따라 자동 감속/가속할지 여부
 adaptive_speed_enable: true
 
