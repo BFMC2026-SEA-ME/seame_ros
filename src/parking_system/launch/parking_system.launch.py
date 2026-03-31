@@ -20,14 +20,6 @@ def generate_launch_description() -> LaunchDescription:
         description="If true, run simulation topic profile. If false, run real-car profile.",
     )
 
-    sequential_sim = Node(
-        package="parking_system",
-        executable="sequential_drive.py",
-        name="sequential_drive",
-        output="screen",
-        parameters=[sim_config],
-        condition=IfCondition(LaunchConfiguration("use_sim_topics")),
-    )
     orchestrator_sim = Node(
         package="parking_system",
         executable="parking_orchestrator.py",
@@ -45,14 +37,6 @@ def generate_launch_description() -> LaunchDescription:
         condition=IfCondition(LaunchConfiguration("use_sim_topics")),
     )
 
-    sequential_real = Node(
-        package="parking_system",
-        executable="sequential_drive.py",
-        name="sequential_drive",
-        output="screen",
-        parameters=[real_config],
-        condition=UnlessCondition(LaunchConfiguration("use_sim_topics")),
-    )
     orchestrator_real = Node(
         package="parking_system",
         executable="parking_orchestrator.py",
@@ -69,6 +53,22 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[real_config],
         condition=UnlessCondition(LaunchConfiguration("use_sim_topics")),
     )
+    sign_trigger_sim = Node(
+        package="parking_system",
+        executable="parking_sign_trigger.py",
+        name="parking_sign_trigger",
+        output="screen",
+        parameters=[sim_config],
+        condition=IfCondition(LaunchConfiguration("use_sim_topics")),
+    )
+    sign_trigger_real = Node(
+        package="parking_system",
+        executable="parking_sign_trigger.py",
+        name="parking_sign_trigger",
+        output="screen",
+        parameters=[real_config],
+        condition=UnlessCondition(LaunchConfiguration("use_sim_topics")),
+    )
     adapter_real = Node(
         package="parking_system",
         executable="legacy_command_to_ackermann.py",
@@ -80,11 +80,11 @@ def generate_launch_description() -> LaunchDescription:
 
     return LaunchDescription([
         use_sim_topics_arg,
-        sequential_sim,
         orchestrator_sim,
         detector_sim,
-        sequential_real,
         orchestrator_real,
         detector_real,
+        sign_trigger_sim,
+        sign_trigger_real,
         adapter_real,
     ])

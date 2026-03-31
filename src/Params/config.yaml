@@ -42,6 +42,12 @@ planning_lane_change_started_topic: "/lane_change_started"
 # local 모드에서 차선 복귀 완료 이벤트를 받을 토픽
 planning_lane_return_completed_topic: "/lane_return_completed"
 
+# parking 모드 진입 이벤트 토픽
+planning_parking_mode_enter_topic: "/parking/mode_enter"
+
+# parking 모드 종료(복귀) 이벤트 토픽
+planning_parking_mode_exit_topic: "/parking/mode_exit"
+
 # true면 lane-change 토픽에 따라 global/local path를 전환한다.
 # false면 이 토픽들을 받아도 경로 스위칭은 하지 않는다.
 planning_enable_lane_change_switch: false
@@ -166,6 +172,9 @@ pose_topic: "/global_pose"
 
 # Ackermann 조향 명령 publish 토픽
 cmd_topic: "/ackermann_cmd"
+
+# 외부 모드(예: parking)에서 global_control를 잠시 멈추는 토픽
+control_pause_topic: "/parking/control_pause"
 
 # lane centerline steering correction
 # center_line_points는 base_link 프레임 기준 사용한다.

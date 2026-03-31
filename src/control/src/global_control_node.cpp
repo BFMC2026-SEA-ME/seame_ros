@@ -33,6 +33,7 @@ GlobalControlNode::GlobalControlNode()
   steer_debug_ = declare_parameter("steer_debug", steer_debug_);
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
+  pause_topic_ = declare_parameter("pause_topic", pause_topic_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -54,6 +55,9 @@ GlobalControlNode::GlobalControlNode()
   longitudinal_cmd_sub_ = create_subscription<seame_msgs::msg::LongitudinalCommand>(
     longitudinal_cmd_topic_, cmd_qos,
     std::bind(&GlobalControlNode::on_longitudinal_cmd, this, std::placeholders::_1));
+  pause_sub_ = create_subscription<std_msgs::msg::Bool>(
+    pause_topic_, cmd_qos,
+    std::bind(&GlobalControlNode::on_external_pause, this, std::placeholders::_1));
 
   cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
 
@@ -364,6 +368,15 @@ void GlobalControlNode::on_longitudinal_cmd(
   latest_longitudinal_cmd_ = *msg;
 }
 
+void GlobalControlNode::on_external_pause(const std_msgs::msg::Bool::SharedPtr msg)
+{
+  if (!msg) return;
+  external_pause_ = msg->data;
+  if (!external_pause_) {
+    pause_stop_sent_ = false;
+  }
+}
+
 double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q)
 {
   // yaw only
@@ -620,6 +633,19 @@ void GlobalControlNode::publish_robot_pose_marker_map(
 
 void GlobalControlNode::on_timer()
 {
+  if (external_pause_) {
+    if (!pause_stop_sent_) {
+      ackermann_msgs::msg::AckermannDriveStamped cmd;
+      cmd.header.stamp = this->now();
+      cmd.drive.speed = 0.0;
+      cmd.drive.steering_angle = 0.0;
+      cmd_pub_->publish(cmd);
+      pause_stop_sent_ = true;
+    }
+    return;
+  }
+  pause_stop_sent_ = false;
+
   if (!latest_path_.has_value() || !latest_pose_.has_value()) return;
 
   const auto now = this->now();
@@ -1019,6 +1045,8 @@ void GlobalControlNode::LoadParam()
       centerline_topic_   = node["center_line_topic"].as<std::string>();
     if (node["longitudinal_cmd_topic"])
       longitudinal_cmd_topic_ = node["longitudinal_cmd_topic"].as<std::string>();
+    if (node["control_pause_topic"])
+      pause_topic_ = node["control_pause_topic"].as<std::string>();
     if (node["lane_enable"])
       lane_enable_        = node["lane_enable"].as<bool>();
     if (node["lane_kp"])

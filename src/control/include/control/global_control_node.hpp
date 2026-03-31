@@ -8,6 +8,7 @@
 #include <geometry_msgs/msg/quaternion.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <seame_msgs/msg/longitudinal_command.hpp>
 
 #include <yaml-cpp/yaml.h>
@@ -38,6 +39,7 @@ private:
   void on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
   void on_centerline(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void on_longitudinal_cmd(const seame_msgs::msg::LongitudinalCommand::SharedPtr msg);
+  void on_external_pause(const std_msgs::msg::Bool::SharedPtr msg);
   void on_timer();
 
   // ===== Pure pursuit helpers =====
@@ -79,6 +81,7 @@ private:
   std::string cmd_topic_  = "/ackermann_cmd";
   std::string centerline_topic_ = "/center_line_points";
   std::string longitudinal_cmd_topic_ = "/longitudinal_cmd";
+  std::string pause_topic_ = "/parking/control_pause";
   std::string config_file_ = "src/Params/config.yaml";
 
   // --- pure pursuit params ---
@@ -142,6 +145,8 @@ private:
   double goal_stop_dist_     = 0.30; // [m]
   int goal_stop_index_window_{20};   // end 구간으로 진입했을 때만 정지 허용
   bool goal_reached_         = false;
+  bool external_pause_{false};
+  bool pause_stop_sent_{false};
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
@@ -180,6 +185,7 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr centerline_sub_;
   rclcpp::Subscription<seame_msgs::msg::LongitudinalCommand>::SharedPtr longitudinal_cmd_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr pause_sub_;
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;

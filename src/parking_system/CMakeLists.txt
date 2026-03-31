@@ -11,6 +11,7 @@ find_package(rclpy REQUIRED)
 install(PROGRAMS
   scripts/sequential_drive.py
   scripts/parking_orchestrator.py
+  scripts/parking_sign_trigger.py
   scripts/vehicle_detector.py
   scripts/legacy_command_to_ackermann.py
   DESTINATION lib/${PROJECT_NAME}

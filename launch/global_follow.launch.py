@@ -49,10 +49,11 @@ def generate_launch_description() -> LaunchDescription:
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode", # planning 모드 선택 
         default_value="default",
-        description="Planning mode: default | click_node | local",
+        description="Planning mode: default | click_node | local | parking",
         # default : follow global path with lane keep
         # click_node : replan to clicked node
         # local : local A* without global path
+        # parking : runtime enter/exit by /parking/mode_enter, /parking/mode_exit
     )
     use_sim_time = LaunchConfiguration("use_sim_time")
 

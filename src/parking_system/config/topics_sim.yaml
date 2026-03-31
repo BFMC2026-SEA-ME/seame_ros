@@ -1,22 +1,25 @@
-sequential_drive:
+parking_sign_trigger:
   ros__parameters:
-    odom_topic: /odometry/global
-    command_topic: /automobile/command
-    checkpoint_arrived_topic: /checkpoint_arrived
-    checkpoint_arrived_idx_topic: /checkpoint_arrived_idx
-    pause_topic: /parking/sequential_pause
-    parking_succeeded_topic: /parking/succeeded
+    input_topic: /parking/sign
+    output_topic: /parking/sign_detected
 
 parking_orchestrator:
   ros__parameters:
     odom_topic: /odometry/global
     detection_topic: /vehicle_detection
-    checkpoint_arrived_idx_topic: /checkpoint_arrived_idx
-    pause_topic: /parking/sequential_pause
+    sign_detected_topic: /parking/sign_detected
+    goal_topic: /global_planning/goal_node_id
+    parking_mode_enter_topic: /parking/mode_enter
+    parking_mode_exit_topic: /parking/mode_exit
+    control_pause_topic: /parking/control_pause
     succeeded_topic: /parking/succeeded
     command_topic: /automobile/command
     path_preview_topic: /received_global_plan
     compute_path_action_name: compute_path_to_pose
+    enable_path_preview: false
+    checkpoint_reach_dist: 0.20
+    detection_wait_timeout: 2.0
+    checkpoint_goal_node_ids: []
 
 vehicle_detector:
   ros__parameters:
