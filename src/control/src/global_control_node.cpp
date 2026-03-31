@@ -110,7 +110,6 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   // 경로가 실제로 바뀐 경우에만 초기화
   last_nearest_idx_ = 0 ; // path가 업데이트되면 최근접 인덱스 초기화 (점프 방지)
   last_target_idx_ = 0;
-  prev_Ld = lookahead_distance_; // 경로 갱신시 Ld도 초기화 (점프 방지)
   lane_steer_lp_ = 0.0;
 }
 
@@ -772,7 +771,6 @@ void GlobalControlNode::on_timer()
   geometry_msgs::msg::Point target_map{};
   double actual_ld = 0.0;
 
-  // 1-pass (기본 Ld)
   double Ld_cmd = lookahead_distance_;
   if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
                                             target_base, target_map, actual_ld))
@@ -780,63 +778,6 @@ void GlobalControlNode::on_timer()
     if (strict_path_order_) return;
     if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
                                        target_base, target_map, actual_ld)) return;
-  }
-  Point2D target_base_1 = target_base;
-  geometry_msgs::msg::Point target_map_1 = target_map;
-  double actual_ld_1 = actual_ld;
-
-  // curvature estimate
-  const double L1 = std::max(1e-3, actual_ld);
-  const double curv_est = (2.0 * target_base.x) / (L1 * L1);
-
-  // adaptive Ld
-  const double k_ld = 1.2;
-  double Ld_adapt = std::clamp(
-    max_lookahead_ / (1.0 + k_ld * std::abs(curv_est)),
-    min_lookahead_, max_lookahead_);
-
-  if (lane_error_mag > lane_ld_shrink_start_y_ &&
-      lane_ld_shrink_full_y_ > lane_ld_shrink_start_y_) {
-    const double t = std::clamp(
-      (lane_error_mag - lane_ld_shrink_start_y_) /
-      (lane_ld_shrink_full_y_ - lane_ld_shrink_start_y_),
-      0.0, 1.0);
-    const double lane_ld_scale = 1.0 - t * (1.0 - lane_ld_min_scale_);
-    Ld_adapt = std::clamp(Ld_adapt * lane_ld_scale, min_lookahead_, max_lookahead_);
-  }
-
-  {
-    const double ld_alpha = std::clamp(lookahead_cmd_alpha_, 0.0, 1.0);
-    const double ld_filtered = (1.0 - ld_alpha) * prev_Ld + ld_alpha * Ld_adapt;
-    const double ld_up = std::max(0.0, lookahead_max_up_per_s_) * dt;
-    const double ld_down = std::max(0.0, lookahead_max_down_per_s_) * dt;
-    const double ld_lower = prev_Ld - ld_down;
-    const double ld_upper = prev_Ld + ld_up;
-    Ld_cmd = std::clamp(ld_filtered, ld_lower, ld_upper);
-    Ld_cmd = std::clamp(Ld_cmd, min_lookahead_, max_lookahead_);
-  }
-  prev_Ld = Ld_cmd;
-
-  // 2-pass
-  if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                              target_base, target_map, actual_ld))
-  {
-    if (!strict_path_order_) {
-      // windowed 실패 → global search로라도 한번 더 시도
-      if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                        target_base, target_map, actual_ld))
-      {
-        // 그래도 실패하면 1-pass 유지
-        target_base = target_base_1;
-        target_map  = target_map_1;
-        actual_ld   = actual_ld_1;
-      }
-    } else {
-      // strict 모드에서는 경로 순서를 깨지 않도록 1-pass 유지
-      target_base = target_base_1;
-      target_map  = target_map_1;
-      actual_ld   = actual_ld_1;
-    }
   }
 
   // marker in map frame
@@ -1245,12 +1186,6 @@ void GlobalControlNode::LoadParam()
       lane_curve_cap_margin_rad_ = node["lane_curve_cap_margin_rad"].as<double>();
     if (node["lane_curve_cap_inside_y"])
       lane_curve_cap_inside_y_ = node["lane_curve_cap_inside_y"].as<double>();
-    if (node["lane_ld_shrink_start_y"])
-      lane_ld_shrink_start_y_ = node["lane_ld_shrink_start_y"].as<double>();
-    if (node["lane_ld_shrink_full_y"])
-      lane_ld_shrink_full_y_ = node["lane_ld_shrink_full_y"].as<double>();
-    if (node["lane_ld_min_scale"])
-      lane_ld_min_scale_ = node["lane_ld_min_scale"].as<double>();
     if (node["lane_speed_slow_start_y"])
       lane_speed_slow_start_y_ = node["lane_speed_slow_start_y"].as<double>();
     if (node["lane_speed_slow_full_y"])
@@ -1283,12 +1218,6 @@ void GlobalControlNode::LoadParam()
       steer_cmd_max_rate_ = node["steer_cmd_max_rate"].as<double>();
     if (node["steer_cmd_flip_rate"])
       steer_cmd_flip_rate_ = node["steer_cmd_flip_rate"].as<double>();
-    if (node["lookahead_cmd_alpha"])
-      lookahead_cmd_alpha_ = node["lookahead_cmd_alpha"].as<double>();
-    if (node["lookahead_max_up_per_s"])
-      lookahead_max_up_per_s_ = node["lookahead_max_up_per_s"].as<double>();
-    if (node["lookahead_max_down_per_s"])
-      lookahead_max_down_per_s_ = node["lookahead_max_down_per_s"].as<double>();
     if (node["speed_cmd_alpha"])
       speed_cmd_alpha_ = node["speed_cmd_alpha"].as<double>();
     if (node["speed_cmd_max_up_per_s"])

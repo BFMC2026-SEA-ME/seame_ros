@@ -126,9 +126,6 @@ private:
   double lane_departure_hard_cap_ratio_ = 0.25; // hard departure keeps at most this fraction of PP steer
   double lane_curve_cap_margin_rad_ = 0.05; // allow small margin over centerline-implied steer
   double lane_curve_cap_inside_y_ = 0.015; // enable curve-based cap once inside-cutting is noticeable
-  double lane_ld_shrink_start_y_ = 0.015; // start shrinking PP lookahead when centerline error grows
-  double lane_ld_shrink_full_y_ = 0.08; // full lookahead shrink by this lateral error
-  double lane_ld_min_scale_ = 0.65; // minimum fraction of adaptive lookahead under lane error
   double lane_speed_slow_start_y_ = 0.02; // start slowing down when lane error grows
   double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
   double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
@@ -142,9 +139,6 @@ private:
   double steer_cmd_alpha_ = 0.30;
   double steer_cmd_max_rate_ = 0.85;
   double steer_cmd_flip_rate_ = 0.40;
-  double lookahead_cmd_alpha_ = 0.22;
-  double lookahead_max_up_per_s_ = 0.45;
-  double lookahead_max_down_per_s_ = 0.90;
   double speed_cmd_alpha_ = 0.25;
   double speed_cmd_max_up_per_s_ = 0.45;
   double speed_cmd_max_down_per_s_ = 0.90;
@@ -175,7 +169,6 @@ private:
   double prev_steer_cmd_{0.0};
   double prev_speed_cmd_{0.0};
   rclcpp::Time last_ctrl_stamp_;
-  double prev_Ld{0.4};
   double lane_steer_lp_{0.0};
 
   // lane centerline state
