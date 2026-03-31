@@ -34,6 +34,8 @@ GlobalControlNode::GlobalControlNode()
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   pause_topic_ = declare_parameter("pause_topic", pause_topic_);
+  longitudinal_cmd_timeout_s_ =
+    declare_parameter("longitudinal_cmd_timeout_s", longitudinal_cmd_timeout_s_);
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -366,6 +368,7 @@ void GlobalControlNode::on_longitudinal_cmd(
 {
   if (!msg) return;
   latest_longitudinal_cmd_ = *msg;
+  latest_longitudinal_cmd_stamp_ = this->now();
 }
 
 void GlobalControlNode::on_external_pause(const std_msgs::msg::Bool::SharedPtr msg)
@@ -911,9 +914,18 @@ void GlobalControlNode::on_timer()
 
   prev_steer_cmd_ = steer_cmd;
 
-  // 속도: 기본은 base_speed_, longitudinal command가 있으면 target_speed로 override
+  // 속도: 기본은 base_speed_, fresh longitudinal command가 있으면 target_speed로 override
   double requested_speed = base_speed_;
-  if (latest_longitudinal_cmd_.has_value()) {
+  bool use_longitudinal_cmd = false;
+  if (latest_longitudinal_cmd_.has_value() && latest_longitudinal_cmd_stamp_.has_value()) {
+    const double age = (now - latest_longitudinal_cmd_stamp_.value()).seconds();
+    if (longitudinal_cmd_timeout_s_ <= 0.0 || (age >= 0.0 && age <= longitudinal_cmd_timeout_s_)) {
+      use_longitudinal_cmd = true;
+    }
+  }
+
+  bool parking_reason_override = false;
+  if (use_longitudinal_cmd) {
     const auto & long_cmd = latest_longitudinal_cmd_.value();
     if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
       requested_speed = 0.0;
@@ -923,6 +935,8 @@ void GlobalControlNode::on_timer()
         requested_speed = target;
       }
     }
+    parking_reason_override =
+      (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
   }
   double speed_scale = 1.0;
   std::string speed_debug_reason = "none";
@@ -955,9 +969,10 @@ void GlobalControlNode::on_timer()
   }
 
   double target_v = 0.0;
+  const double speed_floor = parking_reason_override ? 0.0 : min_speed_;
   if (requested_speed > 0.0) {
     const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
-    target_v = std::clamp(scaled_speed, min_speed_, max_speed_);
+    target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
   }
 
   double v = target_v;
@@ -971,7 +986,7 @@ void GlobalControlNode::on_timer()
     const double lower = prev_speed_cmd_ - max_down;
     const double upper = prev_speed_cmd_ + max_up;
     v = std::clamp(filtered_v, lower, upper);
-    v = std::clamp(v, min_speed_, max_speed_);
+    v = std::clamp(v, speed_floor, max_speed_);
     prev_speed_cmd_ = v;
   }
 
@@ -1045,6 +1060,8 @@ void GlobalControlNode::LoadParam()
       centerline_topic_   = node["center_line_topic"].as<std::string>();
     if (node["longitudinal_cmd_topic"])
       longitudinal_cmd_topic_ = node["longitudinal_cmd_topic"].as<std::string>();
+    if (node["longitudinal_cmd_timeout_s"])
+      longitudinal_cmd_timeout_s_ = node["longitudinal_cmd_timeout_s"].as<double>();
     if (node["control_pause_topic"])
       pause_topic_ = node["control_pause_topic"].as<std::string>();
     if (node["lane_enable"])

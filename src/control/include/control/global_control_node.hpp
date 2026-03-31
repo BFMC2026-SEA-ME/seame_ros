@@ -81,6 +81,7 @@ private:
   std::string cmd_topic_  = "/ackermann_cmd";
   std::string centerline_topic_ = "/center_line_points";
   std::string longitudinal_cmd_topic_ = "/longitudinal_cmd";
+  double longitudinal_cmd_timeout_s_ = 0.8;
   std::string pause_topic_ = "/parking/control_pause";
   std::string config_file_ = "src/Params/config.yaml";
 
@@ -177,6 +178,7 @@ private:
   std::optional<nav_msgs::msg::Path> latest_path_;
   std::optional<geometry_msgs::msg::PoseStamped> latest_pose_;
   std::optional<seame_msgs::msg::LongitudinalCommand> latest_longitudinal_cmd_;
+  std::optional<rclcpp::Time> latest_longitudinal_cmd_stamp_;
   std::uint64_t last_path_signature_{0ULL};
   bool has_path_signature_{false};
 

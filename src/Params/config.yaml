@@ -183,6 +183,10 @@ center_line_topic: "/center_line_points"
 # longitudinal speed 명령을 받을 토픽
 longitudinal_cmd_topic: "/longitudinal_cmd"
 
+# longitudinal speed 명령 유효 시간 [s]
+# 이 시간 이상 새 명령이 없으면 base_speed로 복귀한다.
+longitudinal_cmd_timeout_s: 0.8
+
 
 ############################# centerline-based 보정 #####################3
 # lane 보정 사용 여부

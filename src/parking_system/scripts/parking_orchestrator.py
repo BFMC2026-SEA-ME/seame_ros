@@ -4,12 +4,13 @@ Parking Orchestrator
 
 Flow:
 1) Wait /parking/sign_detected=true
-2) Enter parking mode (/parking/mode_enter)
+2) Enter parking mode (/parking/mode_enter), force parking cruise speed
 3) Drive by global_planning/global_control to checkpoint (monitor odom)
-4) Pause global_control at checkpoint and check obstacle detector result
-5) Occupied -> resume and move to next checkpoint
-6) Empty -> run hardcoded parking/park-out by direct command output
-7) Exit parking mode (/parking/mode_exit) and resume normal driving
+4) Pause global_control for 1s at checkpoint
+5) Check obstacle detector result
+6) Occupied -> resume and move to next checkpoint
+7) Empty -> run hardcoded parking/park-out by direct command output
+8) Exit parking mode (/parking/mode_exit) and resume normal driving
 """
 
 import json
@@ -23,6 +24,7 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, String
+from seame_msgs.msg import LongitudinalCommand
 
 try:
     from nav2_msgs.action import ComputePathToPose
@@ -39,10 +41,11 @@ TARGET_YAW = -3.139
 class State(Enum):
     IDLE = 0
     DRIVE = 1
-    WAIT_DETECT = 2
-    PARK_IN = 3
-    PARK_OUT = 4
-    MISSION_DONE = 5
+    WAIT_STOP = 2
+    WAIT_DETECT = 3
+    PARK_IN = 4
+    PARK_OUT = 5
+    MISSION_DONE = 6
 
 
 class ParkingOrchestrator(Node):
@@ -54,6 +57,7 @@ class ParkingOrchestrator(Node):
         self.state = State.IDLE
         self.current_pose = None
         self.detection_result: Optional[str] = None
+        self.stop_wait_start = None
         self.wait_detect_start = None
         self.checkpoint_idx = 0
         self.goal_sent_idx = None
@@ -66,6 +70,10 @@ class ParkingOrchestrator(Node):
 
         self._init_communication()
         self.timer = self.create_timer(0.1, self.state_machine)
+        self.speed_timer = self.create_timer(
+            1.0 / max(1.0, self.parking_speed_publish_hz),
+            self._publish_parking_speed_if_needed,
+        )
         self.get_logger().info("=== Parking Orchestrator Started ===")
 
     def _init_parameters(self):
@@ -75,6 +83,7 @@ class ParkingOrchestrator(Node):
             "detection_topic": "/vehicle_detection",
             "sign_detected_topic": "/parking/sign_detected",
             "goal_topic": "/global_planning/goal_node_id",
+            "longitudinal_cmd_topic": "/longitudinal_cmd",
             "parking_mode_enter_topic": "/parking/mode_enter",
             "parking_mode_exit_topic": "/parking/mode_exit",
             "control_pause_topic": "/parking/control_pause",
@@ -85,12 +94,19 @@ class ParkingOrchestrator(Node):
             "enable_path_preview": False,
             "nav_server_wait_timeout": 10.0,
             "checkpoint_reach_dist": 0.20,
+            "checkpoint_stop_sec": 1.0,
             "detection_wait_timeout": 2.0,
+            "parking_target_speed": 0.15,
+            "parking_speed_publish_hz": 5.0,
             "phase2_ref_right_slot_x": 9.44,
             "phase2_ref_right_slot_y": 0.5655,
             "phase2_ref_right_goal_x": 9.316,
             "phase2_ref_right_goal_y": 0.559,
-            "checkpoint_goal_node_ids": [],
+            # NOTE:
+            # Do not use [] as default here. In ROS 2 Humble + rclpy, an empty list
+            # can be inferred as BYTE_ARRAY, which later conflicts with STRING_ARRAY
+            # overrides from YAML (e.g. ["47", "51", "56"]).
+            "checkpoint_goal_node_ids": [""],
         }
         for k, v in params.items():
             self.declare_parameter(k, v)
@@ -100,6 +116,7 @@ class ParkingOrchestrator(Node):
         self.detection_topic = str(self.get_parameter("detection_topic").value)
         self.sign_detected_topic = str(self.get_parameter("sign_detected_topic").value)
         self.goal_topic = str(self.get_parameter("goal_topic").value)
+        self.longitudinal_cmd_topic = str(self.get_parameter("longitudinal_cmd_topic").value)
         self.parking_mode_enter_topic = str(self.get_parameter("parking_mode_enter_topic").value)
         self.parking_mode_exit_topic = str(self.get_parameter("parking_mode_exit_topic").value)
         self.control_pause_topic = str(self.get_parameter("control_pause_topic").value)
@@ -110,9 +127,14 @@ class ParkingOrchestrator(Node):
         self.enable_path_preview = bool(self.get_parameter("enable_path_preview").value)
         self.nav_wait_timeout = float(self.get_parameter("nav_server_wait_timeout").value)
         self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
+        self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
         self.detection_wait_timeout = float(self.get_parameter("detection_wait_timeout").value)
+        self.parking_target_speed = float(self.get_parameter("parking_target_speed").value)
+        self.parking_speed_publish_hz = float(self.get_parameter("parking_speed_publish_hz").value)
         self.checkpoint_goal_node_ids = [
-            str(v) for v in list(self.get_parameter("checkpoint_goal_node_ids").value)
+            str(v).strip()
+            for v in list(self.get_parameter("checkpoint_goal_node_ids").value)
+            if str(v).strip()
         ]
 
         ref_x = float(self.get_parameter("phase2_ref_right_slot_x").value)
@@ -165,6 +187,9 @@ class ParkingOrchestrator(Node):
         self.mode_exit_pub = self.create_publisher(Bool, self.parking_mode_exit_topic, 10)
         self.succeeded_pub = self.create_publisher(Bool, self.succeeded_topic, 10)
         self.goal_pub = self.create_publisher(String, self.goal_topic, 10)
+        self.longitudinal_cmd_pub = self.create_publisher(
+            LongitudinalCommand, self.longitudinal_cmd_topic, 10
+        )
         self.auto_cmd_pub = self.create_publisher(String, self.command_topic, 10)
 
         preview_qos = QoSProfile(
@@ -206,6 +231,7 @@ class ParkingOrchestrator(Node):
 
         self.mode_enter_pub.publish(Bool(data=True))
         self.control_pause_pub.publish(Bool(data=False))
+        self._publish_parking_speed_cmd()
         self._publish_checkpoint_goal_if_configured(self.checkpoint_idx)
 
         self.get_logger().info(
@@ -218,6 +244,10 @@ class ParkingOrchestrator(Node):
 
         if self.state == State.DRIVE:
             self._state_drive()
+            return
+
+        if self.state == State.WAIT_STOP:
+            self._state_wait_stop()
             return
 
         if self.state == State.WAIT_DETECT:
@@ -236,11 +266,26 @@ class ParkingOrchestrator(Node):
         if not self._is_checkpoint_reached(self.checkpoint_idx):
             return
 
+        self.state = State.WAIT_STOP
+        self.stop_wait_start = self.get_clock().now()
+        self.control_pause_pub.publish(Bool(data=True))
+        self.get_logger().info(
+            f"Checkpoint idx={self.checkpoint_idx} reached -> WAIT_STOP ({self.checkpoint_stop_sec:.1f}s)"
+        )
+
+    def _state_wait_stop(self):
+        if self.stop_wait_start is None:
+            self.stop_wait_start = self.get_clock().now()
+            return
+        elapsed = (self.get_clock().now() - self.stop_wait_start).nanoseconds / 1e9
+        if elapsed < self.checkpoint_stop_sec:
+            return
+
         self.state = State.WAIT_DETECT
         self.wait_detect_start = self.get_clock().now()
+        self.stop_wait_start = None
         self.detection_result = None
-        self.control_pause_pub.publish(Bool(data=True))
-        self.get_logger().info(f"Checkpoint idx={self.checkpoint_idx} reached -> WAIT_DETECT")
+        self.get_logger().info(f"Checkpoint idx={self.checkpoint_idx} stop complete -> WAIT_DETECT")
 
     def _state_wait_detect(self):
         det = self._normalized_detection(self.detection_result)
@@ -261,9 +306,11 @@ class ParkingOrchestrator(Node):
         self.get_logger().info(f"Checkpoint idx={self.checkpoint_idx}: occupied ({det}) -> next checkpoint")
         self.checkpoint_idx += 1
         self.state = State.DRIVE
+        self.stop_wait_start = None
         self.wait_detect_start = None
         self.detection_result = None
         self.control_pause_pub.publish(Bool(data=False))
+        self._publish_parking_speed_cmd()
         self._publish_checkpoint_goal_if_configured(self.checkpoint_idx)
 
     def _start_parking_sequence(self):
@@ -376,6 +423,7 @@ class ParkingOrchestrator(Node):
         self.state = State.MISSION_DONE
 
     def _reset_parking_state(self):
+        self.stop_wait_start = None
         self.wait_detect_start = None
         self.parking_slot_idx = None
         self.goal_sent_idx = None
@@ -425,6 +473,23 @@ class ParkingOrchestrator(Node):
             return None
         txt = str(raw).strip().lower()
         return txt if txt else None
+
+    def _publish_parking_speed_cmd(self):
+        msg = LongitudinalCommand()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.command = LongitudinalCommand.COMMAND_CRUISE
+        msg.reason = LongitudinalCommand.REASON_PARKING
+        msg.highway_mode = False
+        msg.target_speed = float(self.parking_target_speed)
+        self.longitudinal_cmd_pub.publish(msg)
+
+    def _publish_parking_speed_if_needed(self):
+        if not self.parking_mode_active:
+            return
+        # parking maneuver 단계에서는 global_control를 pause 시키므로 speed override 불필요
+        if self.state in (State.PARK_IN, State.PARK_OUT, State.MISSION_DONE, State.IDLE):
+            return
+        self._publish_parking_speed_cmd()
 
     def _run_sequence(self, steps, on_complete=None):
         def run_step(i):
