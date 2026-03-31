@@ -916,6 +916,31 @@ public:
         return a.x < b.x;
       });
 
+    const double side_prior_min_abs_y =
+      std::max(0.0, lane_edge_min_ - centerline_single_side_edge_tolerance_);
+    const double side_prior_max_abs_y =
+      std::max(side_prior_min_abs_y, lane_edge_max_ + centerline_single_side_edge_tolerance_);
+    const double single_side_center_limit =
+      lane_half_width_ + centerline_lane_width_tolerance_;
+    const int side_evidence_min_points = std::max(3, centerline_model_min_points_ / 2);
+
+    int left_edge_like_points = 0;
+    int right_edge_like_points = 0;
+    for (const auto & pt : points) {
+      if (static_cast<double>(pt.y) >= side_prior_min_abs_y) {
+        ++left_edge_like_points;
+      }
+      if (static_cast<double>(pt.y) <= -side_prior_min_abs_y) {
+        ++right_edge_like_points;
+      }
+    }
+
+    const bool clear_single_side_evidence =
+      (left_edge_like_points >= side_evidence_min_points &&
+       right_edge_like_points < side_evidence_min_points) ||
+      (right_edge_like_points >= side_evidence_min_points &&
+       left_edge_like_points < side_evidence_min_points);
+
     struct EdgeCandidate
     {
       bool valid = false;
@@ -951,6 +976,24 @@ public:
     double prev_center_y = 0.0;
     double prev_left_y = 0.0;
     double prev_right_y = 0.0;
+    bool had_side_conflict = false;
+
+    const auto edge_matches_side_prior =
+      [&](bool want_left, double edge_y) {
+        if (!std::isfinite(edge_y)) {
+          return false;
+        }
+        if (want_left) {
+          if (edge_y <= 0.0) {
+            return false;
+          }
+        } else if (edge_y >= 0.0) {
+          return false;
+        }
+
+        const double abs_y = std::abs(edge_y);
+        return abs_y >= side_prior_min_abs_y && abs_y <= side_prior_max_abs_y;
+      };
 
     std::size_t begin = 0;
     std::size_t end = 0;
@@ -995,6 +1038,13 @@ public:
               candidate_edge_gate + ((attempt == 0) ? 0.0 : centerline_track_y_window_);
             for (std::size_t i = begin; i < end; ++i) {
               const double py = static_cast<double>(points[i].y);
+              if (want_left) {
+                if (py <= 0.0) {
+                  continue;
+                }
+              } else if (py >= 0.0) {
+                continue;
+              }
               if (want_left) {
                 if (py < expected_center_y - side_margin) {
                   continue;
@@ -1056,13 +1106,28 @@ public:
         const double single_side_gate =
           std::max(centerline_single_side_edge_tolerance_, centerline_track_y_window_);
         if (left.valid && left.edge_err <= single_side_gate) {
-          center_y = left.y - lane_half_width_;
-          accepted = true;
-          used_single_side = true;
-        } else if (right.valid && right.edge_err <= single_side_gate) {
-          center_y = right.y + lane_half_width_;
-          accepted = true;
-          used_single_side = true;
+          const double inferred_center_y = left.y - lane_half_width_;
+          if (edge_matches_side_prior(true, left.y) &&
+              std::abs(inferred_center_y) <= single_side_center_limit)
+          {
+            center_y = inferred_center_y;
+            accepted = true;
+            used_single_side = true;
+          } else {
+            had_side_conflict = true;
+          }
+        }
+        if (!accepted && right.valid && right.edge_err <= single_side_gate) {
+          const double inferred_center_y = right.y + lane_half_width_;
+          if (edge_matches_side_prior(false, right.y) &&
+              std::abs(inferred_center_y) <= single_side_center_limit)
+          {
+            center_y = inferred_center_y;
+            accepted = true;
+            used_single_side = true;
+          } else {
+            had_side_conflict = true;
+          }
         }
       }
 
@@ -1106,6 +1171,10 @@ public:
     }
 
     if (centers.empty()) {
+      if (clear_single_side_evidence || had_side_conflict) {
+        prev_centerline_.clear();
+        return {};
+      }
       if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
         return prev_centerline_;
       }
@@ -1117,9 +1186,11 @@ public:
       both_side_centers >= std::max(3, single_side_centers);
     auto smoothed = smooth_spatially(centers);
     auto spline_smoothed = smooth_with_spline(smoothed);
+    const bool allow_reuse_previous =
+      !clear_single_side_evidence && !had_side_conflict;
     auto gated = strong_current_measurement
       ? spline_smoothed
-      : gate_with_previous_model(spline_smoothed);
+      : gate_with_previous_model(spline_smoothed, allow_reuse_previous);
     const double temporal_alpha = strong_current_measurement
       ? std::max(centerline_temporal_alpha_, 0.75)
       : centerline_temporal_alpha_;
@@ -1315,7 +1386,9 @@ private:
     return model.slope * x + model.intercept;
   }
 
-  std::vector<cv::Point3f> gate_with_previous_model(const std::vector<cv::Point3f> & centers) const
+  std::vector<cv::Point3f> gate_with_previous_model(
+    const std::vector<cv::Point3f> & centers,
+    bool allow_reuse_previous) const
   {
     if (centers.empty()) {
       return centers;
@@ -1323,7 +1396,7 @@ private:
 
     const auto current_model = fit_centerline_model(centers);
     if (!current_model.valid || current_model.fit_rms > centerline_fit_rms_max_) {
-      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+      if (allow_reuse_previous && centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
         return prev_centerline_;
       }
       return {};
@@ -1331,7 +1404,7 @@ private:
 
     const double cur_angle = std::atan(current_model.slope);
     if (std::abs(cur_angle) > centerline_max_abs_slope_rad_) {
-      if (centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
+      if (allow_reuse_previous && centerline_reuse_previous_on_reject_ && !prev_centerline_.empty()) {
         return prev_centerline_;
       }
       return {};
@@ -1352,7 +1425,7 @@ private:
 
     if (slope_delta > centerline_max_slope_delta_rad_ ||
         ref_y_delta > centerline_max_ref_y_delta_) {
-      if (centerline_reuse_previous_on_reject_) {
+      if (allow_reuse_previous && centerline_reuse_previous_on_reject_) {
         return prev_centerline_;
       }
       return {};

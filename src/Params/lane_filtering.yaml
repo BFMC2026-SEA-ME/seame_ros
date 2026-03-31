@@ -88,6 +88,7 @@
     # lane_edge_min / lane_edge_max:
     # 각 row에서 lane edge 후보로 인정할 |y| 범위 [m].
     # centerline 생성 시 "차선 경계가 이쯤 있을 것"이라는 prior 역할을 한다.
+    # 특히 한쪽 차선만 보일 때 좌/우 차선 구분과 single-side centerline 제한에 직접 사용된다.
     lane_edge_min: 0.10
     lane_edge_max: 0.21
 
