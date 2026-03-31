@@ -1169,7 +1169,7 @@ void GlobalControlNode::on_timer()
     speed_debug_reason += "+pose_stale";
   }
 
-  if (control_debug_logs_ || steer_debug_) {
+  if (control_debug_logs_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 500,
       "pose_dbg age=%.3f pred=%d stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d)",
