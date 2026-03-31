@@ -111,7 +111,7 @@
 
     # centerline_use_lower_half:
     # 카메라 가까운 쪽 절반 영역만 centerline 추정에 사용할지 여부
-    centerline_use_lower_half: false # 곡선에서는 먼 쪽 row도 centerline 형상에 중요해서 기본값을 false로 둔다.
+    centerline_use_lower_half: true # 상단(far) 영역 노이즈 연결을 줄이기 위해 가까운 절반만 centerline에 사용
 
     # centerline_spatial_window:
     # centerline을 row 방향으로 공간 평균낼 반경
