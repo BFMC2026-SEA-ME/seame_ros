@@ -71,6 +71,11 @@ struct IpmLaneParams
   // 샘플링과 필터링 관련 파라미터
   double x_filter_min = 0.15;
   double x_filter_max = 1.0;
+  bool vehicle_mask_enable = false;
+  double vehicle_mask_x_min = 0.0;
+  double vehicle_mask_x_max = 0.0;
+  double vehicle_mask_y_min = 0.0;
+  double vehicle_mask_y_max = 0.0;
 
   // 흰색 차선을 분리하기 위한 threshold 파라미터.
   // hsv_s_max:
@@ -135,7 +140,7 @@ struct ParamDesc
   T IpmLaneParams::* member;
 };
 
-constexpr std::array<ParamDesc<double>, 31> kConfigDoubleParams{{
+constexpr std::array<ParamDesc<double>, 35> kConfigDoubleParams{{
   {"lane_width", &IpmLaneParams::lane_width},
   {"cam_height", &IpmLaneParams::cam_height},
   {"cam_pitch", &IpmLaneParams::cam_pitch},
@@ -147,6 +152,10 @@ constexpr std::array<ParamDesc<double>, 31> kConfigDoubleParams{{
   {"y_max", &IpmLaneParams::y_max},
   {"x_filter_min", &IpmLaneParams::x_filter_min},
   {"x_filter_max", &IpmLaneParams::x_filter_max},
+  {"vehicle_mask_x_min", &IpmLaneParams::vehicle_mask_x_min},
+  {"vehicle_mask_x_max", &IpmLaneParams::vehicle_mask_x_max},
+  {"vehicle_mask_y_min", &IpmLaneParams::vehicle_mask_y_min},
+  {"vehicle_mask_y_max", &IpmLaneParams::vehicle_mask_y_max},
   {"hsv_s_max", &IpmLaneParams::hsv_s_max},
   {"hsv_v_min", &IpmLaneParams::hsv_v_min},
   {"polar_angle_min_deg", &IpmLaneParams::polar_angle_min_deg},
@@ -181,8 +190,9 @@ constexpr std::array<ParamDesc<int>, 9> kConfigIntParams{{
   {"centerline_model_min_points", &IpmLaneParams::centerline_model_min_points},
 }};
 
-constexpr std::array<ParamDesc<bool>, 7> kConfigBoolParams{{
+constexpr std::array<ParamDesc<bool>, 8> kConfigBoolParams{{
   {"polar_nearest_filter", &IpmLaneParams::polar_nearest_filter},
+  {"vehicle_mask_enable", &IpmLaneParams::vehicle_mask_enable},
   {"centerline_filter", &IpmLaneParams::centerline_filter},
   {"centerline_require_both", &IpmLaneParams::centerline_require_both},
   {"centerline_bootstrap_require_both", &IpmLaneParams::centerline_bootstrap_require_both},
@@ -213,6 +223,16 @@ static bool validate_params(const IpmLaneParams & cfg, std::string & reason)
   if (cfg.target_points < 1) {
     reason = "target_points must be >= 1";
     return false;
+  }
+  if (cfg.vehicle_mask_enable) {
+    if (cfg.vehicle_mask_x_max <= cfg.vehicle_mask_x_min) {
+      reason = "vehicle_mask_x_max must be > vehicle_mask_x_min when vehicle_mask_enable is true";
+      return false;
+    }
+    if (cfg.vehicle_mask_y_max <= cfg.vehicle_mask_y_min) {
+      reason = "vehicle_mask_y_max must be > vehicle_mask_y_min when vehicle_mask_enable is true";
+      return false;
+    }
   }
   if (cfg.polar_num_bins < 1) {
     reason = "polar_num_bins must be >= 1";
@@ -655,6 +675,11 @@ public:
     x_filter_max_ = cfg.x_filter_max;
     cam_x_ = cfg.cam_x;
     cam_y_ = cfg.cam_y;
+    vehicle_mask_enable_ = cfg.vehicle_mask_enable;
+    vehicle_mask_x_min_ = cfg.vehicle_mask_x_min;
+    vehicle_mask_x_max_ = cfg.vehicle_mask_x_max;
+    vehicle_mask_y_min_ = cfg.vehicle_mask_y_min;
+    vehicle_mask_y_max_ = cfg.vehicle_mask_y_max;
     polar_nearest_filter_ = cfg.polar_nearest_filter;
     polar_num_bins_ = std::max(1, cfg.polar_num_bins);
     polar_angle_min_rad_ = cfg.polar_angle_min_deg * kPi / 180.0;
@@ -793,6 +818,9 @@ public:
           }
 
           const float base_y = lut_y[col] + static_cast<float>(cam_y_);
+          if (is_vehicle_masked(base_x, base_y)) {
+            continue;
+          }
           const double theta = std::atan2(static_cast<double>(base_y), static_cast<double>(base_x));
           if (theta < polar_angle_min_rad_ || theta > polar_angle_max_rad_) {
             continue;
@@ -852,12 +880,17 @@ public:
           continue;
         }
 
+        const float base_y = lut_y[col] + static_cast<float>(cam_y_);
+        if (is_vehicle_masked(base_x, base_y)) {
+          continue;
+        }
+
         ++seen;
         if ((seen - 1) % stride != 0) {
           continue;
         }
 
-        points.emplace_back(base_x, lut_y[col] + static_cast<float>(cam_y_), 0.0f);
+        points.emplace_back(base_x, base_y, 0.0f);
       }
     }
 
@@ -1653,6 +1686,18 @@ private:
     return smoothed;
   }
 
+  bool is_vehicle_masked(float x, float y) const
+  {
+    if (!vehicle_mask_enable_) {
+      return false;
+    }
+    return
+      x >= static_cast<float>(vehicle_mask_x_min_) &&
+      x <= static_cast<float>(vehicle_mask_x_max_) &&
+      y >= static_cast<float>(vehicle_mask_y_min_) &&
+      y <= static_cast<float>(vehicle_mask_y_max_);
+  }
+
   int base_stride_ = 4;
   int target_points_ = 200;
   int adaptive_stride_ = 4;
@@ -1660,6 +1705,11 @@ private:
   double x_filter_max_ = 1.0;
   double cam_x_ = -0.032;
   double cam_y_ = 0.0;
+  bool vehicle_mask_enable_ = false;
+  double vehicle_mask_x_min_ = 0.0;
+  double vehicle_mask_x_max_ = 0.0;
+  double vehicle_mask_y_min_ = 0.0;
+  double vehicle_mask_y_max_ = 0.0;
   bool polar_nearest_filter_ = true;
   int polar_num_bins_ = 120;
   double polar_angle_min_rad_ = -70.0 * kPi / 180.0;

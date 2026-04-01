@@ -620,40 +620,6 @@ bool GlobalControlNode::compute_lookahead_target_base(
   return true;
 }
 
-bool GlobalControlNode::predict_pose_if_needed(
-  double pose_age,
-  double & x,
-  double & y,
-  double & yaw) const
-{
-  if (!pose_prediction_enable_ || !std::isfinite(pose_age) ||
-      pose_age <= pose_aging_threshold_s_) {
-    return false;
-  }
-
-  const double pred_dt =
-    std::clamp(pose_age, 0.0, std::max(0.0, pose_prediction_max_horizon_s_));
-  if (pred_dt <= 1e-4) {
-    return false;
-  }
-
-  const double v = prev_speed_cmd_;
-  if (!std::isfinite(v) ||
-      std::abs(v) < std::max(0.0, pose_prediction_min_speed_mps_)) {
-    return false;
-  }
-
-  const double wheelbase = std::max(1e-3, car_L);
-  const double steer = std::clamp(prev_steer_cmd_, -max_angular_z_, max_angular_z_);
-  const double yaw_rate = (v / wheelbase) * std::tan(steer);
-  const double mid_yaw = yaw + 0.5 * yaw_rate * pred_dt;
-
-  x += v * pred_dt * std::cos(mid_yaw);
-  y += v * pred_dt * std::sin(mid_yaw);
-  yaw = normalize_angle(yaw + yaw_rate * pred_dt);
-  return true;
-}
-
 void GlobalControlNode::publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id)
 {
   if (!target_marker_pub_) return;
@@ -793,13 +759,8 @@ void GlobalControlNode::on_timer()
   const double pose_x = pose.pose.position.x;
   const double pose_y = pose.pose.position.y;
   const double pose_yaw = yaw_from_quat(pose.pose.orientation);
-  double x = pose_x;
-  double y = pose_y;
-  double yaw = pose_yaw;
-  const bool prediction_active = predict_pose_if_needed(pose_age, x, y, yaw);
-
-  const double ctrl_x = x + std::cos(yaw) * control_point_x_offset_;
-  const double ctrl_y = y + std::sin(yaw) * control_point_x_offset_;
+  const double ctrl_x = pose_x + std::cos(pose_yaw) * control_point_x_offset_;
+  const double ctrl_y = pose_y + std::sin(pose_yaw) * control_point_x_offset_;
 
   bool lane_state_valid = false;
   double lane_state_y = 0.0;
@@ -1172,9 +1133,8 @@ void GlobalControlNode::on_timer()
   if (control_debug_logs_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 500,
-      "pose_dbg age=%.3f pred=%d stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d)",
+      "pose_dbg age=%.3f stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d)",
       pose_age,
-      prediction_active ? 1 : 0,
       pose_stale ? 1 : 0,
       extra_adv_limit,
       extra_tgt_limit,
@@ -1365,12 +1325,6 @@ void GlobalControlNode::LoadParam()
       pose_stale_threshold_s_ = node["pose_stale_threshold_s"].as<double>();
     if (node["pose_stop_threshold_s"])
       pose_stop_threshold_s_ = node["pose_stop_threshold_s"].as<double>();
-    if (node["pose_prediction_enable"])
-      pose_prediction_enable_ = node["pose_prediction_enable"].as<bool>();
-    if (node["pose_prediction_max_horizon_s"])
-      pose_prediction_max_horizon_s_ = node["pose_prediction_max_horizon_s"].as<double>();
-    if (node["pose_prediction_min_speed_mps"])
-      pose_prediction_min_speed_mps_ = node["pose_prediction_min_speed_mps"].as<double>();
     if (node["pose_age_relax_index_limit_enable"])
       pose_age_relax_index_limit_enable_ = node["pose_age_relax_index_limit_enable"].as<bool>();
     if (node["pose_age_relax_gain"])

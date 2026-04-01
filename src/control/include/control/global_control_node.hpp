@@ -68,7 +68,6 @@ private:
     double & actual_ld) const;
 
   static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q);
-  bool predict_pose_if_needed(double pose_age, double & x, double & y, double & yaw) const;
 
   void publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id);
   void publish_robot_pose_marker_map(double x, double y, double yaw, const std::string & frame_id);
@@ -147,9 +146,6 @@ private:
   double pose_aging_threshold_s_ = 0.08;
   double pose_stale_threshold_s_ = 0.20;
   double pose_stop_threshold_s_ = 0.35;
-  bool pose_prediction_enable_ = true;
-  double pose_prediction_max_horizon_s_ = 0.12;
-  double pose_prediction_min_speed_mps_ = 0.05;
   bool pose_age_relax_index_limit_enable_ = true;
   double pose_age_relax_gain_ = 2.0;
   int pose_age_relax_extra_adv_max_ = 40;

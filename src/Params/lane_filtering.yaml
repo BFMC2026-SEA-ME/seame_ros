@@ -40,7 +40,22 @@
     x_filter_min: 0.24  # 최소 유효 x값. 이보다 가까운 점은 노이즈로 간주하고 제거한다.(포인트)
     x_filter_max: 1.0 # 최대 유효 x값. 이보다 먼 점은 노이즈로 간주하고 제거한다.(포인트)
 
+    ########################### Ipm mask 전처리 ###########################
+    # vehicle_mask_enable:
+    # true면 아래 사각형(base_link 기준) 안의 lane 후보 포인트를 제거한다.
+    # 차량 앞범퍼/차체가 영상 하단에 보일 때 near-center 영역만 국소적으로 막는 용도다.
+    vehicle_mask_enable: false
 
+    # vehicle_mask_x_min / vehicle_mask_x_max / vehicle_mask_y_min / vehicle_mask_y_max:
+    # vehicle_mask_enable=true일 때 제거할 base_link 기준 사각형 영역 [m].
+    # x는 전방, y는 좌우이며, 너무 크게 잡으면 실제 near lane도 함께 사라질 수 있다.
+    vehicle_mask_x_min: 0.00
+    vehicle_mask_x_max: 0.00
+    vehicle_mask_y_min: 0.00
+    vehicle_mask_y_max: 0.00
+
+    #######################################################################
+    
     # 흰색 차선 분리용 threshold.
     # hsv_s_max: 흰색처럼 채도가 낮은 픽셀만 남기기 위한 S 상한값.
     #            값을 낮추면 색이 섞인 바닥/반사를 더 잘 제거하지만 차선 일부도 사라질 수 있다.
