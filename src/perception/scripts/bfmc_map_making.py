@@ -59,9 +59,8 @@ class SimpleMapPublisher(Node):
 
         default_image_path = _default_map_path()
         self.declare_parameter('image_path', default_image_path)
-        # track.graphml 좌표 범위와 track.png 도형 bounding box를 기준으로
-        # 잡은 1차 근사 해상도. (약 0.00207 m/px)
-        self.declare_parameter('resolution', 0.00207)
+        # BFMC 동일 맵에서 /global_path overlay로 확인한 기본 해상도.
+        self.declare_parameter('resolution', 0.01)
         self.declare_parameter('frame_id', 'map')
         self.declare_parameter('origin_x', 0.0)
         self.declare_parameter('origin_y', 0.0)
