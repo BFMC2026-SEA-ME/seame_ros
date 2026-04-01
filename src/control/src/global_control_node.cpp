@@ -839,12 +839,12 @@ void GlobalControlNode::on_timer()
 
   double Ld_cmd = lookahead_distance_;
   if (!compute_lookahead_target_base_windowed(
-        path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+        path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
         extra_adv_limit, extra_tgt_limit,
         target_base, target_map, actual_ld))
   {
     if (strict_path_order_) return;
-    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
                                        target_base, target_map, actual_ld)) return;
   }
 
