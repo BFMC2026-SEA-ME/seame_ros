@@ -153,7 +153,7 @@ def generate_launch_description() -> LaunchDescription:
 
     use_rviz_arg = DeclareLaunchArgument(
         "use_rviz",
-        default_value="false",
+        default_value="true",
         description="Launch RViz for visualization",
     )
     rviz_config_arg = DeclareLaunchArgument(
