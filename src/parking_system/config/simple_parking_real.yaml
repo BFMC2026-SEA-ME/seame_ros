@@ -5,16 +5,62 @@ simple_parking_orchestrator:
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
+    detection_topic: /vehicle_detection
     longitudinal_cmd_topic: /longitudinal_cmd
     control_pause_topic: /parking/control_pause
     parking_mode_enter_topic: /parking/mode_enter
     parking_mode_exit_topic: /parking/mode_exit
     succeeded_topic: /parking/succeeded
+    command_topic: /parking/legacy_command
     parking_target_speed: 12.0
-    parking_speed_publish_hz: 5.0
-    checkpoint_reach_dist: 0.20
+    parking_speed_publish_hz: 10.0
+    sign_stop_sec: 2.0
+    checkpoint_reach_dist: 0.10
     checkpoint_stop_sec: 3.0
     distance_mode: x_only
     autostart: false
     allow_restart: false
+    # Hardcoded parking steps:
+    # [steer_deg, speed_mps, duration_sec, ...]
+    park_in_steps:
+      [
+        25.0,
+        -0.10,
+        4.0,
+        0.0,
+        -0.10,
+        2.0,
+        -25.0,
+        -0.10,
+        4.0,
+        0.0,
+        0.10,
+        1.5,
+      ]
+    park_in_to_park_out_wait_sec: 3.0
+    park_out_steps:
+      [
+        0.0,
+        0.00,
+        2.0,
+        0.0,
+        -0.10,
+        1.5,
+        -25.0,
+        0.10,
+        4.0,
+        0.0,
+        0.10,
+        2.0,
+      ]
+    park_out_final_target_yaw: -3.139
+    park_out_final_steer_deg: 25.0
+    park_out_final_speed: 0.10
+    park_out_final_yaw_tol: 0.05
+    park_out_final_yaw_max_sec: 8.0
     checkpoints: [4.7265, 5.2358, -3.139, 4.1932, 5.2358, -3.139, 3.3543, 5.2358, -3.139]
+
+legacy_command_to_ackermann:
+  ros__parameters:
+    publish_rate_hz: 20.0
+    command_timeout_sec: 0.5
