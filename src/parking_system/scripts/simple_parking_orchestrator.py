@@ -554,13 +554,21 @@ class SimpleParkingOrchestrator(Node):
         self._cancel_hardcoded_timer()
         self._set_steer(steer_deg)
         self._set_speed(speed_mps)
+        start = self.get_clock().now()
+        duration = max(0.01, duration_sec)
 
         def _cb():
-            self._cancel_hardcoded_timer()
-            if on_complete:
-                on_complete()
+            elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
+            if elapsed >= duration:
+                self._cancel_hardcoded_timer()
+                if on_complete:
+                    on_complete()
+                return
+            # Keep legacy command fresh during each hardcoded step.
+            self._set_steer(steer_deg)
+            self._set_speed(speed_mps)
 
-        self._hardcoded_timer = self.create_timer(max(0.01, duration_sec), _cb)
+        self._hardcoded_timer = self.create_timer(0.05, _cb)
 
     def _run_until_yaw(
         self,
@@ -581,6 +589,9 @@ class SimpleParkingOrchestrator(Node):
         def _cb():
             elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
             reached = False
+            # Keep legacy command fresh while waiting for yaw condition.
+            self._set_steer(steer_deg)
+            self._set_speed(speed_mps)
             pose = self.pose_for_checks()
             if pose is not None:
                 yaw = self._quat_to_yaw(pose.orientation)
