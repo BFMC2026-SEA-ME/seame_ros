@@ -397,7 +397,7 @@ public:
     planning_mode_ = parse_planning_mode(planning_mode_str_);
     const bool initial_load_ok = (planning_mode_ == PlanningMode::ClickNode)
       ? load_graphml_safe(graphml_path_)
-      : load_default_path_safe(default_path_file_);
+      : load_default_path_safe(path_file_for_mode(planning_mode_));
     if (initial_load_ok) {
       set_active_path_from_global();
     }
@@ -415,6 +415,9 @@ public:
       RCLCPP_INFO(get_logger(), "default_path_file=%s frame=%s",
                   default_path_file_.c_str(),
                   default_path_frame_.empty() ? FRAME_ID.c_str() : default_path_frame_.c_str());
+      if (!parking_path_file_.empty()) {
+        RCLCPP_INFO(get_logger(), "parking_path_file=%s", parking_path_file_.c_str());
+      }
     }
     if (!initial_load_ok) {
       RCLCPP_WARN(get_logger(), "Initial path load failed. Retry timer will keep trying.");
@@ -516,6 +519,7 @@ private:
       load_string(goal_node_id_, {"planning_goal_node_id", "goal_node_id"});
       load_string(graphml_path_, {"planning_graphml_path", "graphml_path"});
       load_string(default_path_file_, {"planning_default_path_file", "default_path_file"});
+      load_string(parking_path_file_, {"planning_parking_path_file", "parking_path_file"});
       load_string(default_path_frame_, {"planning_default_path_frame", "default_path_frame"});
       load_string(start_pose_topic_, {"planning_start_pose_topic", "start_pose_topic"});
       load_string(goal_topic_, {"planning_goal_topic", "goal_topic"});
@@ -554,6 +558,7 @@ private:
 
       graphml_path_ = resolve_repo_relative_path(config_file_, graphml_path_);
       default_path_file_ = resolve_repo_relative_path(config_file_, default_path_file_);
+      parking_path_file_ = resolve_repo_relative_path(config_file_, parking_path_file_);
 
       RCLCPP_INFO(
         get_logger(), "Loaded GlobalPlanning config from %s", config_file_.c_str());
@@ -1415,6 +1420,14 @@ private:
     return PlanningMode::Default;
   }
 
+  const std::string& path_file_for_mode(PlanningMode mode) const
+  {
+    if (mode == PlanningMode::Parking && !parking_path_file_.empty()) {
+      return parking_path_file_;
+    }
+    return default_path_file_;
+  }
+
   static int to_int_id(const std::string& s)
   {
     try {
@@ -1853,7 +1866,17 @@ private:
     pre_parking_mode_ = planning_mode_;
     set_runtime_planning_mode(PlanningMode::Parking);
     lane_change_active_ = false;
-    set_active_path_global_trimmed_from_pose();
+    const std::string& parking_path = path_file_for_mode(PlanningMode::Parking);
+    if (!load_default_path_safe(parking_path)) {
+      RCLCPP_WARN(get_logger(),
+                  "parking_mode_enter: failed to load parking/default path (%s). keep current path.",
+                  parking_path.c_str());
+      set_active_path_global_trimmed_from_pose();
+    } else {
+      global_resume_min_index_ = 0;
+      set_active_path_global_trimmed_from_pose();
+      RCLCPP_INFO(get_logger(), "parking_mode_enter: switched path file to %s", parking_path.c_str());
+    }
     RCLCPP_INFO(get_logger(),
                 "parking_mode_enter=true -> runtime planning_mode switched to parking");
   }
@@ -1866,9 +1889,35 @@ private:
     }
 
     lane_change_active_ = false;
-    set_active_path_global_trimmed_from_pose();
     const PlanningMode restore_mode =
       pre_parking_mode_.has_value() ? pre_parking_mode_.value() : PlanningMode::Default;
+    if (restore_mode == PlanningMode::ClickNode) {
+      if (!load_graphml_safe(graphml_path_)) {
+        RCLCPP_WARN(get_logger(),
+                    "parking_mode_exit: failed to load graph for click_node restore (%s).",
+                    graphml_path_.c_str());
+      } else {
+        if (!replan_from_current_pose(true)) {
+          RCLCPP_WARN(get_logger(),
+                      "parking_mode_exit: click_node restore replan failed. using last cached graph path.");
+        }
+      }
+      set_active_path_from_global();
+      global_resume_min_index_ = 0;
+    } else {
+      const std::string& restore_path = path_file_for_mode(restore_mode);
+      if (!load_default_path_safe(restore_path)) {
+        RCLCPP_WARN(get_logger(),
+                    "parking_mode_exit: failed to load restore path (%s). keep current path.",
+                    restore_path.c_str());
+        set_active_path_global_trimmed_from_pose();
+      } else {
+        global_resume_min_index_ = 0;
+        set_active_path_global_trimmed_from_pose();
+        RCLCPP_INFO(get_logger(), "parking_mode_exit: restored path file %s", restore_path.c_str());
+      }
+    }
+
     set_runtime_planning_mode(restore_mode);
     pre_parking_mode_.reset();
     RCLCPP_INFO(get_logger(),
@@ -2011,16 +2060,17 @@ private:
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
                          "Graph not loaded yet. Retrying load...");
 
+    const std::string retry_path = path_file_for_mode(planning_mode_);
     const bool ok = (planning_mode_ == PlanningMode::ClickNode)
       ? load_graphml_safe(graphml_path_)
-      : load_default_path_safe(default_path_file_);
+      : load_default_path_safe(retry_path);
     if (!ok) {
       // 실패해도 그냥 살아있기
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 3000 /*ms*/,
                             "Failed to load path (will retry): %s",
                             (planning_mode_ == PlanningMode::ClickNode)
                               ? graphml_path_.c_str()
-                              : default_path_file_.c_str());
+                              : retry_path.c_str());
     }
   }
 
@@ -2169,6 +2219,7 @@ private:
   std::string planning_mode_str_{"default"};
   PlanningMode planning_mode_{PlanningMode::Default};
   std::string default_path_file_{};
+  std::string parking_path_file_{};
   std::string default_path_frame_{FRAME_ID};
   std::string graphml_path_{};
   std::string config_file_{"src/Params/config.yaml"};
