@@ -60,11 +60,11 @@ class ParkingCheckpointProbe(Node):
         )
 
         self.get_logger().info(
-            "parking_checkpoint_probe ready: checkpoints=%d reach_dist=%.2f stop=%.1fs speed=%.1f",
-            len(self._checkpoints_xy),
-            self.checkpoint_reach_dist,
-            self.checkpoint_stop_sec,
-            self.parking_target_speed,
+            "parking_checkpoint_probe ready: "
+            f"checkpoints={len(self._checkpoints_xy)} "
+            f"reach_dist={self.checkpoint_reach_dist:.2f} "
+            f"stop={self.checkpoint_stop_sec:.1f}s "
+            f"speed={self.parking_target_speed:.1f}"
         )
         if self.autostart:
             self._start_probe()
@@ -127,7 +127,7 @@ class ParkingCheckpointProbe(Node):
             stride = 2
         else:
             self.get_logger().error(
-                "Invalid checkpoints length=%d (must be 2N or 3N).", len(raw)
+                f"Invalid checkpoints length={len(raw)} (must be 2N or 3N)."
             )
             return []
 
@@ -169,11 +169,8 @@ class ParkingCheckpointProbe(Node):
 
         tx, ty = self._checkpoints_xy[self.checkpoint_idx]
         self.get_logger().info(
-            "Probe started: start_idx=%d/%d target=(%.4f, %.4f)",
-            self.checkpoint_idx,
-            len(self._checkpoints_xy),
-            tx,
-            ty,
+            f"Probe started: start_idx={self.checkpoint_idx}/{len(self._checkpoints_xy)} "
+            f"target=({tx:.4f}, {ty:.4f})"
         )
 
     def _finish_probe(self):
@@ -197,11 +194,8 @@ class ParkingCheckpointProbe(Node):
             if self._is_checkpoint_reached(self.checkpoint_idx):
                 tx, ty = self._checkpoints_xy[self.checkpoint_idx]
                 self.get_logger().info(
-                    "Checkpoint %d reached at (%.4f, %.4f) -> stop %.1fs",
-                    self.checkpoint_idx,
-                    tx,
-                    ty,
-                    self.checkpoint_stop_sec,
+                    f"Checkpoint {self.checkpoint_idx} reached at ({tx:.4f}, {ty:.4f}) "
+                    f"-> stop {self.checkpoint_stop_sec:.1f}s"
                 )
                 self.control_pause_pub.publish(Bool(data=True))
                 self.state = ProbeState.WAIT_STOP
@@ -228,11 +222,8 @@ class ParkingCheckpointProbe(Node):
             self._publish_speed_cmd()
             tx, ty = self._checkpoints_xy[self.checkpoint_idx]
             self.get_logger().info(
-                "Proceed to checkpoint %d/%d target=(%.4f, %.4f)",
-                self.checkpoint_idx,
-                len(self._checkpoints_xy) - 1,
-                tx,
-                ty,
+                f"Proceed to checkpoint {self.checkpoint_idx}/{len(self._checkpoints_xy) - 1} "
+                f"target=({tx:.4f}, {ty:.4f})"
             )
             self.state = ProbeState.DRIVE
             self.stop_wait_start = None
@@ -304,12 +295,8 @@ class ParkingCheckpointProbe(Node):
             return
         tx, ty = self._checkpoints_xy[self.checkpoint_idx]
         self.get_logger().info(
-            "DRIVE checkpoint %d/%d target=(%.4f, %.4f) dist=%.3f",
-            self.checkpoint_idx,
-            len(self._checkpoints_xy) - 1,
-            tx,
-            ty,
-            d,
+            f"DRIVE checkpoint {self.checkpoint_idx}/{len(self._checkpoints_xy) - 1} "
+            f"target=({tx:.4f}, {ty:.4f}) dist={d:.3f}"
         )
 
 
@@ -327,4 +314,3 @@ def main(args=None):
 
 if __name__ == "__main__":
     main()
-
