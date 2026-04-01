@@ -302,7 +302,8 @@ class SimpleParkingOrchestrator(Node):
                     f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} reached "
                     f"(target=({tx:.4f}, {ty:.4f}), dist={dist:.3f}) -> stop {self.checkpoint_stop_sec:.1f}s"
                 )
-                self.control_pause_pub.publish(Bool(data=True))
+                # Keep global_control running so continuous COMMAND_STOP is honored.
+                self.control_pause_pub.publish(Bool(data=False))
                 self.publish_stop_speed()
                 self.state = State.WAIT_STOP
                 self.stop_start_time = self.get_clock().now()
@@ -310,7 +311,8 @@ class SimpleParkingOrchestrator(Node):
             return
 
         if self.state == State.WAIT_STOP:
-            self.control_pause_pub.publish(Bool(data=True))
+            # Do not pause global_control here; publish STOP continuously instead.
+            self.control_pause_pub.publish(Bool(data=False))
             self.publish_stop_speed()
             if self.stop_start_time is None:
                 self.stop_start_time = self.get_clock().now()

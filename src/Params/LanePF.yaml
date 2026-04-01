@@ -138,9 +138,9 @@ LanePFLocalizer:
   # path_start_init_*_offset:
   # path 시작점과 실제 차량 시작점 사이의 초기 오차를 수동 보정하는 값.
   # path_start_init_x_offset: 0.0
-  path_start_init_x_offset: 5.2910
+  path_start_init_x_offset: 5.978859
   # path_start_init_y_offset: 0.0
-  path_start_init_y_offset: 4.7021
+  path_start_init_y_offset: 5.300723
   # path_start_init_yaw_offset: 0.0
   path_start_init_yaw_offset: 3.14
 
