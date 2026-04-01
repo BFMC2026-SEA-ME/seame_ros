@@ -43,7 +43,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     use_sim_time_arg = DeclareLaunchArgument(
         "use_sim_time", # 시뮬레이션, rosbag 재생시 true
-        default_value="false",
+        default_value="true",
         description="Use simulation time (true for rosbag --clock)",
     )
     control_debug_logs_arg = DeclareLaunchArgument(
