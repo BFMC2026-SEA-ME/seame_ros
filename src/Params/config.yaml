@@ -1,4 +1,4 @@
-################################################ planning params #############################################################
+########################################global planning params #############################################################
 # 이 파일은 현재 global_follow.launch.py에서
 # - global_planning
 # - global_control_node
@@ -11,7 +11,7 @@
 # global_planning이 클릭 모드로 그래프 경로를 만들 때 기본 시작 노드 id
 planning_start_node_id: "1"
 
-# global_planning 기본 목표 노드 id
+# global_planning 기본 목표 노드 id(click_node모드 기본 목적지 값)
 # click_node 모드에서는 이후 /global_planning/goal_node_id 입력으로 바뀔 수 있다.
 planning_goal_node_id: "47"
 
@@ -92,7 +92,7 @@ planning_forbid_backtrack: true
 planning_turn_penalty: 0.0
 
 
-################################################ control params ##############################################################
+########################################## global control params ##############################################################
 # global_control_node 설정
 # 핵심 역할:
 # - global path 기반 pure pursuit 조향
