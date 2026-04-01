@@ -378,7 +378,7 @@ max_target_advance_per_cycle: 20
 max_target_backtrack_per_cycle: 4
 
 # pose가 늦을 때 strict index clamp를 약간 완화할지 여부
-pose_age_relax_index_limit_enable: true
+pose_age_relax_index_limit_enable: false
 
 # pose age 초과분을 index 추가 allowance로 바꾸는 gain
 pose_age_relax_gain: 2.0
