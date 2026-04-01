@@ -60,7 +60,7 @@ class SimpleMapPublisher(Node):
         default_image_path = _default_map_path()
         self.declare_parameter('image_path', default_image_path)
         # BFMC 동일 맵에서 /global_path overlay로 확인한 기본 해상도.
-        self.declare_parameter('resolution', 0.0097)
+        self.declare_parameter('resolution', 0.0099)
         self.declare_parameter('frame_id', 'map')
         self.declare_parameter('origin_x', 0.0)
         self.declare_parameter('origin_y', 0.0)
