@@ -122,6 +122,7 @@ def generate_launch_description() -> LaunchDescription:
         name="global_planning_node",
         output="screen",
         parameters=[{
+            "use_sim_time": use_sim_time,
             "config_file": config_path,
             "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
             "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
@@ -140,6 +141,7 @@ def generate_launch_description() -> LaunchDescription:
         name="global_control_node",
         output="screen",
         parameters=[{
+            "use_sim_time": use_sim_time,
             "config_file": config_path,
             # 보정된 pose와 global_planning path 사용
             "pose_topic": "/global_pose",
