@@ -67,7 +67,10 @@ class SimpleParkingOrchestrator(Node):
         defaults = {
             "config_file": "",
             "parking_path_file": "",
-            "checkpoint_indices": [],
+            # NOTE:
+            # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
+            # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
+            "checkpoint_indices": [-1],
             "sign_topic": "/parking/sign",
             "map_pose_topic": "/global_pose",
             "odom_topic": "/odometry/filtered",
@@ -102,7 +105,14 @@ class SimpleParkingOrchestrator(Node):
         self.parking_path_file = self._resolve_repo_relative_path(
             self.config_file, str(self.get_parameter("parking_path_file").value).strip()
         )
-        self.checkpoint_indices_raw = [int(v) for v in list(self.get_parameter("checkpoint_indices").value)]
+        self.checkpoint_indices_raw = []
+        for v in list(self.get_parameter("checkpoint_indices").value):
+            try:
+                iv = int(v)
+            except Exception:
+                continue
+            if iv >= 0:
+                self.checkpoint_indices_raw.append(iv)
         self.sign_topic = str(self.get_parameter("sign_topic").value)
         self.map_pose_topic = str(self.get_parameter("map_pose_topic").value)
         self.odom_topic = str(self.get_parameter("odom_topic").value)
