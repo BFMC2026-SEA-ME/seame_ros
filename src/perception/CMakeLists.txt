@@ -130,6 +130,7 @@ install(TARGETS
 
 install(PROGRAMS
   scripts/checkerboard_extrinsics_calibrator.py
+  scripts/bfmc_map_making.py
   scripts/lab_map_making.py
   DESTINATION lib/${PROJECT_NAME}
 )
@@ -141,6 +142,10 @@ install(FILES
 )
 
 install(FILES
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/bfmc/track.graphml
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/bfmc/track.png
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/bfmc/bfmc_track.pgm
+  ${CMAKE_CURRENT_SOURCE_DIR}/../map/bfmc/bfmc_track.png
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track_v1.graphml
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.png
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.pgm
