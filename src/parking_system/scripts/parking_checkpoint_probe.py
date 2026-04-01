@@ -13,6 +13,7 @@ from enum import Enum
 from typing import List, Optional, Tuple
 
 import rclpy
+from ackermann_msgs.msg import AckermannDriveStamped
 from geometry_msgs.msg import Pose, PoseStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
@@ -53,6 +54,9 @@ class ParkingCheckpointProbe(Node):
         self.longitudinal_cmd_pub = self.create_publisher(
             LongitudinalCommand, self.longitudinal_cmd_topic, 10
         )
+        self.ackermann_cmd_pub = self.create_publisher(
+            AckermannDriveStamped, self.ackermann_cmd_topic, 10
+        )
 
         self.timer = self.create_timer(0.1, self._on_timer)
         self.speed_timer = self.create_timer(
@@ -62,9 +66,10 @@ class ParkingCheckpointProbe(Node):
         self.get_logger().info(
             "parking_checkpoint_probe ready: "
             f"checkpoints={len(self._checkpoints_xy)} "
-            f"reach_dist={self.checkpoint_reach_dist:.2f} "
+            f"reach_dist={self.checkpoint_reach_dist:.2f}({self._distance_metric_name()}) "
             f"stop={self.checkpoint_stop_sec:.1f}s "
-            f"speed={self.parking_target_speed:.1f}"
+            f"speed={self.parking_target_speed:.1f} "
+            f"force_straight={self.force_straight_drive}"
         )
         if self.autostart:
             self._start_probe()
@@ -75,14 +80,18 @@ class ParkingCheckpointProbe(Node):
             "odom_topic": "/odometry/filtered",
             "sign_topic": "/parking/sign",
             "longitudinal_cmd_topic": "/longitudinal_cmd",
+            "ackermann_cmd_topic": "/ackermann_cmd",
             "parking_mode_enter_topic": "/parking/mode_enter",
             "parking_mode_exit_topic": "/parking/mode_exit",
             "control_pause_topic": "/parking/control_pause",
             "succeeded_topic": "/parking/succeeded",
             "checkpoint_reach_dist": 0.20,
+            "use_x_only_distance": True,
             "checkpoint_stop_sec": 1.0,
             "parking_target_speed": 12.0,
             "parking_speed_publish_hz": 5.0,
+            "force_straight_drive": True,
+            "straight_steering_angle": 0.0,
             "autostart": False,
             "allow_restart": False,
             "checkpoints": [
@@ -104,14 +113,18 @@ class ParkingCheckpointProbe(Node):
         self.odom_topic = str(self.get_parameter("odom_topic").value)
         self.sign_topic = str(self.get_parameter("sign_topic").value)
         self.longitudinal_cmd_topic = str(self.get_parameter("longitudinal_cmd_topic").value)
+        self.ackermann_cmd_topic = str(self.get_parameter("ackermann_cmd_topic").value)
         self.parking_mode_enter_topic = str(self.get_parameter("parking_mode_enter_topic").value)
         self.parking_mode_exit_topic = str(self.get_parameter("parking_mode_exit_topic").value)
         self.control_pause_topic = str(self.get_parameter("control_pause_topic").value)
         self.succeeded_topic = str(self.get_parameter("succeeded_topic").value)
         self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
+        self.use_x_only_distance = bool(self.get_parameter("use_x_only_distance").value)
         self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
         self.parking_target_speed = float(self.get_parameter("parking_target_speed").value)
         self.parking_speed_publish_hz = float(self.get_parameter("parking_speed_publish_hz").value)
+        self.force_straight_drive = bool(self.get_parameter("force_straight_drive").value)
+        self.straight_steering_angle = float(self.get_parameter("straight_steering_angle").value)
         self.autostart = bool(self.get_parameter("autostart").value)
         self.allow_restart = bool(self.get_parameter("allow_restart").value)
         self._checkpoints_raw = [float(v) for v in list(self.get_parameter("checkpoints").value)]
@@ -164,8 +177,13 @@ class ParkingCheckpointProbe(Node):
         self.checkpoint_idx = self._select_start_checkpoint_index()
 
         self.mode_enter_pub.publish(Bool(data=True))
-        self.control_pause_pub.publish(Bool(data=False))
-        self._publish_speed_cmd()
+        if self.force_straight_drive:
+            # Keep global_control paused while probe publishes direct straight Ackermann commands.
+            self.control_pause_pub.publish(Bool(data=True))
+            self._publish_direct_cmd(self.parking_target_speed)
+        else:
+            self.control_pause_pub.publish(Bool(data=False))
+            self._publish_speed_cmd()
 
         tx, ty = self._checkpoints_xy[self.checkpoint_idx]
         self.get_logger().info(
@@ -177,6 +195,8 @@ class ParkingCheckpointProbe(Node):
         self.mode_active = False
         self.state = ProbeState.DONE
         self.stop_wait_start = None
+        if self.force_straight_drive:
+            self._publish_direct_cmd(0.0)
         self.control_pause_pub.publish(Bool(data=False))
         self.mode_exit_pub.publish(Bool(data=True))
         self.succeeded_pub.publish(Bool(data=True))
@@ -197,7 +217,10 @@ class ParkingCheckpointProbe(Node):
                     f"Checkpoint {self.checkpoint_idx} reached at ({tx:.4f}, {ty:.4f}) "
                     f"-> stop {self.checkpoint_stop_sec:.1f}s"
                 )
-                self.control_pause_pub.publish(Bool(data=True))
+                if self.force_straight_drive:
+                    self._publish_direct_cmd(0.0)
+                else:
+                    self.control_pause_pub.publish(Bool(data=True))
                 self.state = ProbeState.WAIT_STOP
                 self.stop_wait_start = self.get_clock().now()
                 return
@@ -218,8 +241,12 @@ class ParkingCheckpointProbe(Node):
                 self._finish_probe()
                 return
 
-            self.control_pause_pub.publish(Bool(data=False))
-            self._publish_speed_cmd()
+            if self.force_straight_drive:
+                self.control_pause_pub.publish(Bool(data=True))
+                self._publish_direct_cmd(self.parking_target_speed)
+            else:
+                self.control_pause_pub.publish(Bool(data=False))
+                self._publish_speed_cmd()
             tx, ty = self._checkpoints_xy[self.checkpoint_idx]
             self.get_logger().info(
                 f"Proceed to checkpoint {self.checkpoint_idx}/{len(self._checkpoints_xy) - 1} "
@@ -233,7 +260,10 @@ class ParkingCheckpointProbe(Node):
             return
         if self.state != ProbeState.DRIVE:
             return
-        self._publish_speed_cmd()
+        if self.force_straight_drive:
+            self._publish_direct_cmd(self.parking_target_speed)
+        else:
+            self._publish_speed_cmd()
 
     def _publish_speed_cmd(self):
         msg = LongitudinalCommand()
@@ -243,6 +273,16 @@ class ParkingCheckpointProbe(Node):
         msg.highway_mode = False
         msg.target_speed = float(self.parking_target_speed)
         self.longitudinal_cmd_pub.publish(msg)
+
+    def _publish_direct_cmd(self, speed: float):
+        cmd = AckermannDriveStamped()
+        cmd.header.stamp = self.get_clock().now().to_msg()
+        cmd.drive.speed = float(speed)
+        cmd.drive.steering_angle = float(self.straight_steering_angle)
+        self.ackermann_cmd_pub.publish(cmd)
+
+    def _distance_metric_name(self) -> str:
+        return "abs_dx" if self.use_x_only_distance else "euclidean"
 
     def _pose_for_checks(self) -> Optional[Pose]:
         if self.current_map_pose is not None:
@@ -259,7 +299,10 @@ class ParkingCheckpointProbe(Node):
         best_idx = 0
         best_dist = float("inf")
         for i, (cx, cy) in enumerate(self._checkpoints_xy):
-            d = math.hypot(px - cx, py - cy)
+            if self.use_x_only_distance:
+                d = abs(px - cx)
+            else:
+                d = math.hypot(px - cx, py - cy)
             if d < best_dist:
                 best_dist = d
                 best_idx = i
@@ -273,6 +316,8 @@ class ParkingCheckpointProbe(Node):
             return None
         tx, ty = self._checkpoints_xy[idx]
         x = float(pose.position.x)
+        if self.use_x_only_distance:
+            return abs(tx - x)
         y = float(pose.position.y)
         return math.hypot(tx - x, ty - y)
 
@@ -294,9 +339,18 @@ class ParkingCheckpointProbe(Node):
         if d is None or self.checkpoint_idx >= len(self._checkpoints_xy):
             return
         tx, ty = self._checkpoints_xy[self.checkpoint_idx]
+        pose = self._pose_for_checks()
+        if pose is None:
+            return
+        x = float(pose.position.x)
+        y = float(pose.position.y)
+        dx = abs(tx - x)
+        dy = abs(ty - y)
         self.get_logger().info(
             f"DRIVE checkpoint {self.checkpoint_idx}/{len(self._checkpoints_xy) - 1} "
-            f"target=({tx:.4f}, {ty:.4f}) dist={d:.3f}"
+            f"target=({tx:.4f}, {ty:.4f}) "
+            f"pose=({x:.4f}, {y:.4f}) "
+            f"dx={dx:.3f} dy={dy:.3f} {self._distance_metric_name()}={d:.3f}"
         )
 
 
