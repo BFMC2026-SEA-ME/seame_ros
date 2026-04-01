@@ -149,7 +149,7 @@ pose_stale_threshold_s: 0.20
 pose_stop_threshold_s: 0.35
 
 # aging pose에 대해 짧은 horizon 예측을 사용할지 여부
-pose_prediction_enable: false
+pose_prediction_enable: true
 
 # pose 예측 최대 horizon [s]
 pose_prediction_max_horizon_s: 0.12
