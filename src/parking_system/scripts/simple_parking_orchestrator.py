@@ -23,9 +23,10 @@ class State(Enum):
     WAIT_SIGN_STOP = 1
     DRIVE = 2
     WAIT_STOP = 3
-    PARK_IN = 4
-    PARK_OUT = 5
-    DONE = 6
+    DRIVE_FORWARD = 4
+    PARK_IN = 5
+    PARK_OUT = 6
+    DONE = 7
 
 
 class SimpleParkingOrchestrator(Node):
@@ -35,11 +36,15 @@ class SimpleParkingOrchestrator(Node):
         self._load_params()
         self.parking_path_points = self._load_parking_path_points(self.parking_path_file)
         self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
+        self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
 
         self.state = State.IDLE
         self.current_map_pose: Optional[Pose] = None
         self.current_odom_pose: Optional[Pose] = None
         self.current_idx = 0
+        self.current_forward_target_idx = -1
+        self.current_forward_path_idx = -1
+        self.current_forward_xy: Optional[Tuple[float, float]] = None
         self.stop_start_time = None
         self.sign_stop_start_time = None
         self.detection_result: Optional[str] = None
@@ -73,7 +78,8 @@ class SimpleParkingOrchestrator(Node):
             f"simple_parking_orchestrator ready: checkpoints={len(self.checkpoints_xy)} "
             f"stop={self.checkpoint_stop_sec:.1f}s speed={self.parking_target_speed:.1f} "
             f"reach={self.checkpoint_reach_dist:.2f} metric={self.distance_mode} "
-            f"path_points={len(self.parking_path_points)} detection={self.detection_topic}"
+            f"path_points={len(self.parking_path_points)} forward_targets={len(self.forward_targets_xy)} "
+            f"detection={self.detection_topic}"
         )
         if self.autostart:
             self.start_mission()
@@ -85,6 +91,7 @@ class SimpleParkingOrchestrator(Node):
             # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
             # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
             "checkpoint_indices": [-1],
+            "forward_indices": [-1],
             "sign_topic": "/parking/sign",
             "map_pose_topic": "/global_pose",
             "odom_topic": "/odometry/filtered",
@@ -168,6 +175,14 @@ class SimpleParkingOrchestrator(Node):
                 continue
             if iv >= 0:
                 self.checkpoint_indices_raw.append(iv)
+        self.forward_indices_raw = []
+        for v in list(self.get_parameter("forward_indices").value):
+            try:
+                iv = int(v)
+            except Exception:
+                continue
+            if iv >= 0:
+                self.forward_indices_raw.append(iv)
 
         self.sign_topic = str(self.get_parameter("sign_topic").value)
         self.map_pose_topic = str(self.get_parameter("map_pose_topic").value)
@@ -320,6 +335,29 @@ class SimpleParkingOrchestrator(Node):
         cp_idx = [-1 for _ in cp_xy]
         return cp_xy, cp_idx
 
+    def _build_forward_targets(self) -> Tuple[List[Tuple[float, float]], List[int]]:
+        if not self.forward_indices_raw:
+            return [], []
+        if not self.parking_path_points:
+            self.get_logger().warn(
+                "forward_indices configured but parking_path_file is unavailable. "
+                "Forward drive phase will be skipped."
+            )
+            return [], []
+
+        targets_xy: List[Tuple[float, float]] = []
+        targets_idx: List[int] = []
+        n = len(self.parking_path_points)
+        for i in self.forward_indices_raw:
+            if 0 <= i < n:
+                targets_xy.append(self.parking_path_points[i])
+                targets_idx.append(i)
+            else:
+                self.get_logger().warn(
+                    f"forward index out of range: {i} (path size={n})"
+                )
+        return targets_xy, targets_idx
+
     def on_map_pose(self, msg: PoseStamped):
         self.current_map_pose = msg.pose
 
@@ -336,6 +374,8 @@ class SimpleParkingOrchestrator(Node):
             return
         if self.mission_done and not self.allow_restart:
             return
+
+        self._enter_parking_mode_if_needed()
 
         if self.sign_stop_sec > 0.0:
             self.mission_started = True
@@ -364,6 +404,7 @@ class SimpleParkingOrchestrator(Node):
         self.mission_done = False
         self.state = State.DRIVE
         self.current_idx = self.select_start_checkpoint_index()
+        self._clear_forward_target()
         self.stop_start_time = None
         self.sign_stop_start_time = None
         self.detection_result = None
@@ -373,9 +414,7 @@ class SimpleParkingOrchestrator(Node):
             self.finish_mission(publish_stop=True)
             return
 
-        if not self.parking_mode_active:
-            self.mode_enter_pub.publish(Bool(data=True))
-            self.parking_mode_active = True
+        self._enter_parking_mode_if_needed()
         self.control_pause_pub.publish(Bool(data=False))
         self.publish_cruise_speed()
 
@@ -398,6 +437,7 @@ class SimpleParkingOrchestrator(Node):
         self.mission_done = True
         self.parking_mode_active = False
         self.state = State.DONE
+        self._clear_forward_target()
         self.stop_start_time = None
         self.sign_stop_start_time = None
         self.get_logger().info("Mission complete.")
@@ -405,7 +445,7 @@ class SimpleParkingOrchestrator(Node):
     def on_speed_timer(self):
         if not self.mission_started:
             return
-        if self.state == State.DRIVE:
+        if self.state in (State.DRIVE, State.DRIVE_FORWARD):
             self.publish_cruise_speed()
             return
         if self.state in (State.WAIT_SIGN_STOP, State.WAIT_STOP):
@@ -451,6 +491,27 @@ class SimpleParkingOrchestrator(Node):
                 self.stop_start_time = self.get_clock().now()
             return
 
+        if self.state == State.DRIVE_FORWARD:
+            if self.current_forward_xy is None:
+                self.get_logger().warn(
+                    "Forward target missing while DRIVE_FORWARD. Start hardcoded parking now."
+                )
+                self._start_hardcoded_parking()
+                return
+            fx, fy = self.current_forward_xy
+            dist = self._distance_to_point(fx, fy, use_euclidean=True)
+            if dist is None:
+                return
+            if dist <= self.checkpoint_reach_dist:
+                self.get_logger().info(
+                    f"Forward target reached idx={self.current_forward_target_idx + 1}/"
+                    f"{len(self.forward_targets_xy)} "
+                    f"(path_idx={self.current_forward_path_idx}, "
+                    f"target=({fx:.4f}, {fy:.4f}), dist={dist:.3f}) -> start hardcoded parking"
+                )
+                self._start_hardcoded_parking()
+            return
+
         if self.state == State.WAIT_STOP:
             # Keep global_control active and enforce stop via longitudinal command.
             self.control_pause_pub.publish(Bool(data=False))
@@ -465,9 +526,13 @@ class SimpleParkingOrchestrator(Node):
             det = self._normalized_detection(self.detection_result)
             if det == "none":
                 self.get_logger().info(
-                    f"Checkpoint {self.current_idx + 1}: detection=none -> start hardcoded parking"
+                    f"Checkpoint {self.current_idx + 1}: detection=none -> drive to forward target"
                 )
-                self._start_hardcoded_parking()
+                if not self._start_forward_drive():
+                    self.get_logger().warn(
+                        "No valid forward target for this checkpoint. Start hardcoded parking now."
+                    )
+                    self._start_hardcoded_parking()
                 return
 
             reason = det if det is not None else "unknown"
@@ -476,6 +541,7 @@ class SimpleParkingOrchestrator(Node):
 
     def _advance_to_next_checkpoint(self, reason: str):
         self.current_idx += 1
+        self._clear_forward_target()
         self.stop_start_time = None
         self.detection_result = None
 
@@ -500,10 +566,92 @@ class SimpleParkingOrchestrator(Node):
             self.finish_mission(publish_stop=True)
             return
 
+        self._clear_forward_target()
         self.state = State.PARK_IN
         self.control_pause_pub.publish(Bool(data=True))
         self.publish_stop_speed()
         self._run_sequence(self.park_in_steps, on_complete=self._on_park_in_complete)
+
+    def _start_forward_drive(self) -> bool:
+        target = self._select_forward_target(self.current_idx)
+        if target is None:
+            return False
+        target_list_idx, target_path_idx, (fx, fy) = target
+
+        self.current_forward_target_idx = target_list_idx
+        self.current_forward_path_idx = target_path_idx
+        self.current_forward_xy = (fx, fy)
+        self.state = State.DRIVE_FORWARD
+        self.stop_start_time = None
+        self.detection_result = None
+
+        self.control_pause_pub.publish(Bool(data=False))
+        self.publish_cruise_speed()
+        self.get_logger().info(
+            f"Checkpoint {self.current_idx + 1}: forward target "
+            f"{target_list_idx + 1}/{len(self.forward_targets_xy)} "
+            f"(path_idx={target_path_idx}, xy=({fx:.4f}, {fy:.4f}))"
+        )
+        return True
+
+    def _select_forward_target(
+        self, checkpoint_idx: int
+    ) -> Optional[Tuple[int, int, Tuple[float, float]]]:
+        if not self.forward_targets_xy or not self.forward_path_indices:
+            return None
+
+        # Primary rule: checkpoint idx <-> forward idx one-to-one mapping.
+        if 0 <= checkpoint_idx < len(self.forward_targets_xy):
+            return (
+                checkpoint_idx,
+                self.forward_path_indices[checkpoint_idx],
+                self.forward_targets_xy[checkpoint_idx],
+            )
+
+        current_path_idx = -1
+        if 0 <= checkpoint_idx < len(self.checkpoint_path_indices):
+            current_path_idx = self.checkpoint_path_indices[checkpoint_idx]
+        if current_path_idx < 0:
+            pose = self.pose_for_checks()
+            if pose is not None:
+                current_path_idx = self._nearest_path_index(pose)
+
+        best_k = -1
+        if current_path_idx >= 0:
+            best_delta = float("inf")
+            for k, path_idx in enumerate(self.forward_path_indices):
+                if path_idx < 0:
+                    continue
+                delta = path_idx - current_path_idx
+                if 0 <= delta < best_delta:
+                    best_delta = delta
+                    best_k = k
+
+            if best_k < 0:
+                best_abs = float("inf")
+                for k, path_idx in enumerate(self.forward_path_indices):
+                    if path_idx < 0:
+                        continue
+                    diff = abs(path_idx - current_path_idx)
+                    if diff < best_abs:
+                        best_abs = diff
+                        best_k = k
+
+        if best_k < 0:
+            best_k = min(max(checkpoint_idx, 0), len(self.forward_targets_xy) - 1)
+
+        return best_k, self.forward_path_indices[best_k], self.forward_targets_xy[best_k]
+
+    def _clear_forward_target(self):
+        self.current_forward_target_idx = -1
+        self.current_forward_path_idx = -1
+        self.current_forward_xy = None
+
+    def _enter_parking_mode_if_needed(self):
+        if self.parking_mode_active:
+            return
+        self.mode_enter_pub.publish(Bool(data=True))
+        self.parking_mode_active = True
 
     def _on_park_in_complete(self):
         self.get_logger().info(
@@ -712,15 +860,20 @@ class SimpleParkingOrchestrator(Node):
         return best_i
 
     def distance_to_checkpoint(self, idx: int) -> Optional[float]:
-        pose = self.pose_for_checks()
-        if pose is None:
-            return None
         if idx < 0 or idx >= len(self.checkpoints_xy):
             return None
         tx, ty = self.checkpoints_xy[idx]
+        return self._distance_to_point(tx, ty, use_euclidean=(self.distance_mode == "euclidean"))
+
+    def _distance_to_point(
+        self, tx: float, ty: float, use_euclidean: bool = False
+    ) -> Optional[float]:
+        pose = self.pose_for_checks()
+        if pose is None:
+            return None
         px = float(pose.position.x)
         py = float(pose.position.y)
-        if self.distance_mode == "x_only":
+        if not use_euclidean:
             return abs(tx - px)
         return math.hypot(tx - px, ty - py)
 
