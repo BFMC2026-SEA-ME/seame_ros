@@ -9,11 +9,11 @@
 # - 토픽/튜닝/스무딩처럼 비교적 고정인 값은 여기서 관리
 
 # global_planning이 클릭 모드로 그래프 경로를 만들 때 기본 시작 노드 id
-planning_start_node_id: "13"
+planning_start_node_id: 263"
 
 # global_planning 기본 목표 노드 id(click_node모드 기본 목적지 값)
 # click_node 모드에서는 이후 /global_planning/goal_node_id 입력으로 바뀔 수 있다.
-planning_goal_node_id: "80"
+planning_goal_node_id: "244"
 
 # 그래프 기반 planning에 사용할 GraphML 파일 경로
 # click_node 모드에서 사용한다.
@@ -21,7 +21,7 @@ planning_graphml_path: "src/map/bfmc/track.graphml"
 
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
-planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
+planning_default_path_file: "src/map/bfmc/precomputed_path_start_point.csv"
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"
