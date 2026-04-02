@@ -53,7 +53,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode", # planning 모드 선택
-        default_value="default",
+        default_value="click_node",
         description="Planning mode: default | click_node | local",
         # default : follow global path with lane keep
         # click_node : replan to clicked node
