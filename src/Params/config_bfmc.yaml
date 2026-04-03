@@ -9,7 +9,7 @@
 # - 토픽/튜닝/스무딩처럼 비교적 고정인 값은 여기서 관리
 
 # global_planning이 클릭 모드로 그래프 경로를 만들 때 기본 시작 노드 id
-planning_start_node_id: 263"
+planning_start_node_id: "263"
 
 # global_planning 기본 목표 노드 id(click_node모드 기본 목적지 값)
 # click_node 모드에서는 이후 /global_planning/goal_node_id 입력으로 바뀔 수 있다.
