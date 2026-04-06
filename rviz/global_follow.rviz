@@ -32,6 +32,16 @@ Visualization Manager:
       Line Width: 0.02
       Alpha: 1
       Buffer Length: 1
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Local Path
+      Topic:
+        Value: /local_path
+      Color: 255; 170; 0
+      Line Style: Lines
+      Line Width: 0.02
+      Alpha: 0.9
+      Buffer Length: 1
     - Class: rviz_default_plugins/Odometry
       Enabled: true
       Name: Odometry
@@ -40,6 +50,91 @@ Visualization Manager:
       Color: 0; 255; 255
       Covariance: false
       Keep: 1
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: Global Pose
+      Topic:
+        Value: /global_pose
+      Color: 0; 255; 0
+      Shaft Length: 0.30
+      Shaft Radius: 0.02
+      Head Length: 0.10
+      Head Radius: 0.04
+      Alpha: 1
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: Planning Raw Pose
+      Topic:
+        Value: /global_pose_raw
+      Color: 255; 255; 0
+      Shaft Length: 0.28
+      Shaft Radius: 0.015
+      Head Length: 0.08
+      Head Radius: 0.035
+      Alpha: 0.8
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: PF Raw Pose
+      Topic:
+        Value: /global_pose_pf_raw
+      Color: 255; 0; 255
+      Shaft Length: 0.24
+      Shaft Radius: 0.015
+      Head Length: 0.08
+      Head Radius: 0.03
+      Alpha: 0.8
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: PF Path Filtered Pose
+      Topic:
+        Value: /global_pose_pf_path_filtered
+      Color: 0; 180; 255
+      Shaft Length: 0.24
+      Shaft Radius: 0.015
+      Head Length: 0.08
+      Head Radius: 0.03
+      Alpha: 0.8
+    - Class: rviz_default_plugins/PoseArray
+      Enabled: true
+      Name: PF Particles
+      Topic:
+        Value: /lane_pf_particles
+      Color: 180; 180; 255
+      Arrow Length: 0.08
+      Arrow Radius: 0.003
+      Shaft Length: 0.05
+      Shaft Radius: 0.002
+      Head Length: 0.03
+      Head Radius: 0.006
+      Alpha: 0.35
+    - Class: rviz_default_plugins/PointCloud2
+      Enabled: true
+      Name: Lane Points Base
+      Topic:
+        Value: /lane_points_base
+      Style: Flat Squares
+      Size (Pixels): 4
+      Size (m): 0.015
+      Color Transformer: FlatColor
+      Color: 255; 255; 255
+      Alpha: 0.9
+      Decay Time: 0
+      Selectable: true
+      Use Fixed Frame: false
+    - Class: rviz_default_plugins/PointCloud2
+      Enabled: true
+      Name: Centerline
+      Topic:
+        Value: /center_line_points
+      Style: Spheres
+      Size (Pixels): 5
+      Size (m): 0.025
+      Color Transformer: FlatColor
+      Color: 255; 60; 60
+      Alpha: 1
+      Decay Time: 0
+      Selectable: true
+      Use Fixed Frame: false
     - Class: rviz_default_plugins/Marker
       Enabled: true
       Name: Lookahead Target
@@ -54,6 +149,14 @@ Visualization Manager:
         Value: /control/global_robot_pose
       Queue Size: 10
       Alpha: 1
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Name: Debug BEV
+      Topic:
+        Value: /debug/bev_image
+      Normalize Range: true
+      Queue Size: 2
+      Median window: 5
   Enabled: true
   Global Options:
     Fixed Frame: map

@@ -1267,12 +1267,14 @@ public:
     particle_filter_.configure(cfg_);
     publish_filter_ = particle_filter_;
 
-    RCLCPP_INFO(
-      this->get_logger(),
-      "LanePFLocalizer: config=%s, N=%d, odom_topic=%s",
-      config_file_path_.c_str(),
-      cfg_.num_particles,
-      cfg_.odom_topic.c_str());
+    if (cfg_.debug) {
+      RCLCPP_INFO(
+        this->get_logger(),
+        "LanePFLocalizer: config=%s, N=%d, odom_topic=%s",
+        config_file_path_.c_str(),
+        cfg_.num_particles,
+        cfg_.odom_topic.c_str());
+    }
 
     map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
       "/map", rclcpp::QoS(1).transient_local(),
@@ -1544,7 +1546,7 @@ private:
     std::lock_guard<std::mutex> lock(pf_mutex_);
 
     if (map_lut_ready_) {
-      if (!warned_map_republish_) {
+      if (cfg_.debug && !warned_map_republish_) {
         RCLCPP_INFO(
           this->get_logger(),
           "[map] static map re-published, skip LUT rebuild");
@@ -1557,9 +1559,11 @@ private:
       *msg, cfg_.occ_high, cfg_.occ_mid, cfg_.likelihood_sigma, cfg_.init_allow_unknown);
     if (map_model_.has_map()) {
       map_lut_ready_ = true;
-      RCLCPP_INFO(
-        this->get_logger(),
-        "[map] lut built once, cells=%zu", msg->data.size());
+      if (cfg_.debug) {
+        RCLCPP_INFO(
+          this->get_logger(),
+          "[map] lut built once, cells=%zu", msg->data.size());
+      }
     } else {
       RCLCPP_WARN(this->get_logger(), "[map] invalid map, LUT build skipped");
     }
@@ -1612,19 +1616,19 @@ private:
 
     const rclcpp::Time lane_stamp(lane_msg->header.stamp);
     rclcpp::Time effective_lane_stamp = lane_stamp;
-    bool lane_stamp_clamped = false;
     if (last_odom_valid_) {
       const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
       const double future_dt = (lane_stamp - latest_odom_stamp).seconds();
       if (future_dt > 0.0 && future_dt <= lane_future_tolerance_s_) {
         effective_lane_stamp = latest_odom_stamp;
-        lane_stamp_clamped = true;
-        RCLCPP_WARN_THROTTLE(
-          this->get_logger(),
-          *this->get_clock(),
-          2000,
-          "Lane stamp is %.1f ms ahead of latest odom; clamping to odom time",
-          future_dt * 1000.0);
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Lane stamp is %.1f ms ahead of latest odom; clamping to odom time",
+            future_dt * 1000.0);
+        }
       }
     }
 
@@ -1633,14 +1637,30 @@ private:
     rclcpp::Time target_pf_stamp = pf_state_stamp_;
 
     if (pf_state_stamp_valid_ && effective_lane_stamp < pf_state_stamp_) {
+      const double late_dt = (pf_state_stamp_ - effective_lane_stamp).seconds();
+      if (late_dt > max_lane_replay_lag_s_) {
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping stale lane update: lag=%.3f s exceeds replay limit %.3f s",
+            late_dt,
+            max_lane_replay_lag_s_);
+        }
+        return;
+      }
+
       if (!lookup_pf_snapshot(effective_lane_stamp, measurement_filter, measurement_stamp)) {
-        RCLCPP_WARN_THROTTLE(
-          this->get_logger(),
-          *this->get_clock(),
-          2000,
-          "Skipping late lane update: no PF snapshot for lane_stamp=%.3f (pf_stamp=%.3f)",
-          effective_lane_stamp.seconds(),
-          pf_state_stamp_.seconds());
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping late lane update: no PF snapshot for lane_stamp=%.3f (pf_stamp=%.3f)",
+            effective_lane_stamp.seconds(),
+            pf_state_stamp_.seconds());
+        }
         return;
       }
 
@@ -1648,13 +1668,15 @@ private:
         if (!predict_filter_to_stamp(
               measurement_filter, measurement_stamp, effective_lane_stamp))
         {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(),
-            *this->get_clock(),
-            2000,
-            "Skipping late lane update: missing odom replay from %.3f to %.3f",
-            measurement_stamp.seconds(),
-            effective_lane_stamp.seconds());
+          if (cfg_.debug) {
+            RCLCPP_WARN_THROTTLE(
+              this->get_logger(),
+              *this->get_clock(),
+              2000,
+              "Skipping late lane update: missing odom replay from %.3f to %.3f",
+              measurement_stamp.seconds(),
+              effective_lane_stamp.seconds());
+          }
           return;
         }
       }
@@ -1663,13 +1685,15 @@ private:
       if (!predict_filter_to_stamp(
             measurement_filter, pf_state_stamp_, effective_lane_stamp))
       {
-        RCLCPP_WARN_THROTTLE(
-          this->get_logger(),
-          *this->get_clock(),
-          2000,
-          "Skipping lane update: missing odom replay from %.3f to %.3f",
-          pf_state_stamp_.seconds(),
-          effective_lane_stamp.seconds());
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping lane update: missing odom replay from %.3f to %.3f",
+            pf_state_stamp_.seconds(),
+            effective_lane_stamp.seconds());
+        }
         return;
       }
       measurement_stamp = effective_lane_stamp;
@@ -1719,13 +1743,15 @@ private:
 
     if (target_pf_stamp > measurement_stamp) {
       if (!predict_filter_to_stamp(measurement_filter, measurement_stamp, target_pf_stamp)) {
-        RCLCPP_WARN_THROTTLE(
-          this->get_logger(),
-          *this->get_clock(),
-          2000,
-          "Skipping lane update forward replay from %.3f to %.3f",
-          measurement_stamp.seconds(),
-          target_pf_stamp.seconds());
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping lane update forward replay from %.3f to %.3f",
+            measurement_stamp.seconds(),
+            target_pf_stamp.seconds());
+        }
         return;
       }
     }
@@ -2382,6 +2408,7 @@ private:
   std::deque<nav_msgs::msg::Odometry> odom_buffer_;
   double odom_buffer_horizon_s_{15.0};
   double lane_future_tolerance_s_{0.06};
+  double max_lane_replay_lag_s_{0.20};
   std::deque<PfSnapshot> pf_history_;
   double pf_history_horizon_s_{3.0};
   double pf_snapshot_period_s_{0.03};

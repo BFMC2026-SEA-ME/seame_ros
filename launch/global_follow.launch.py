@@ -46,13 +46,19 @@ def generate_launch_description() -> LaunchDescription:
         default_value="false",
         description="Use simulation time (true for rosbag --clock)",
     )
+    control_debug_logs_arg = DeclareLaunchArgument(
+        "control_debug_logs",
+        default_value="false",
+        description="Enable non-steer debug/info logs for global_control_node",
+    )
     planning_mode_arg = DeclareLaunchArgument(
-        "planning_mode", # planning 모드 선택 
+        "planning_mode", # planning 모드 선택
         default_value="default",
         description="Planning mode: default | click_node | local",
         # default : follow global path with lane keep
         # click_node : replan to clicked node
         # local : local A* without global path
+        # parking : parking mode with no control
     )
     use_sim_time = LaunchConfiguration("use_sim_time")
 
@@ -116,6 +122,7 @@ def generate_launch_description() -> LaunchDescription:
         name="global_planning_node",
         output="screen",
         parameters=[{
+            "use_sim_time": use_sim_time,
             "config_file": config_path,
             "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
             "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
@@ -134,11 +141,13 @@ def generate_launch_description() -> LaunchDescription:
         name="global_control_node",
         output="screen",
         parameters=[{
+            "use_sim_time": use_sim_time,
             "config_file": config_path,
             # 보정된 pose와 global_planning path 사용
             "pose_topic": "/global_pose",
             "path_topic": "/global_path",
             "publish_markers": LaunchConfiguration("use_rviz"),
+            "control_debug_logs": LaunchConfiguration("control_debug_logs"),
         }],
     )
 
@@ -186,6 +195,7 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_yaw_arg,
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
+        control_debug_logs_arg,
         planning_mode_arg,
         map_making,
         launch_remaining_nodes,
