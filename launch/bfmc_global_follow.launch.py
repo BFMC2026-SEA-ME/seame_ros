@@ -51,6 +51,11 @@ def generate_launch_description() -> LaunchDescription:
         default_value="false",
         description="Enable non-steer debug/info logs for global_control_node",
     )
+    use_gps_arg = DeclareLaunchArgument(
+        "use_gps",
+        default_value="true",
+        description="Enable GPS-assisted localization in lane_pf_localizer",
+    )
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode", # planning 모드 선택
         default_value="default",
@@ -94,6 +99,7 @@ def generate_launch_description() -> LaunchDescription:
         name="LanePFLocalizer",
         parameters=[{
             "use_sim_time": use_sim_time,
+            "use_gps": LaunchConfiguration("use_gps"),
         }],
     )
 
@@ -196,6 +202,7 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
         control_debug_logs_arg,
+        use_gps_arg,
         planning_mode_arg,
         map_making,
         launch_remaining_nodes,
