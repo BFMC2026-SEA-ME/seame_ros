@@ -24,7 +24,7 @@ LanePFLocalizer:
   gps_position_mix: 0.45
   gps_future_tolerance_s: 0.10
   gps_replay_lag_s: 0.75
-  gps_relocalize_dist_m: 0.1
+  gps_relocalize_dist_m: 0.80 # lane이 불안정하고 , 현재 pf 추정과 , gps 차이가 이 값 이상일대 리콜 후보 
   gps_relocalize_required_updates: 2
   gps_relocalize_cooldown_s: 1.0
 
