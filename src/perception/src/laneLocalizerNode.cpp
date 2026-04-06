@@ -41,6 +41,7 @@ using std::placeholders::_1;
 //  - odom_topic (nav_msgs::msg::Odometry)              [param: odom_topic]
 //  - lane_center_topic (sensor_msgs::msg::PointCloud2) [param: lane_center_topic]
 //  - global_path_topic (nav_msgs::msg::Path)           [param: global_path_topic]
+//  - gps_topic (geometry_msgs::msg::PoseWithCovarianceStamped, optional)
 //
 // Publications:
 //  - global_pose_stamped_topic (geometry_msgs::msg::PoseStamped)
@@ -160,6 +161,15 @@ struct LanePFConfig
   std::string odom_topic = "/odometry/filtered";
   std::string lane_center_topic = "/lane_points_base";
   std::string global_pose_stamped_topic = "/global_pose";
+  bool use_gps = false;
+  std::string gps_topic = "/gps";
+  double gps_position_sigma_m = 0.25;
+  double gps_position_mix = 0.45;
+  double gps_future_tolerance_s = 0.10;
+  double gps_replay_lag_s = 0.75;
+  double gps_relocalize_dist_m = 0.80;
+  int gps_relocalize_required_updates = 2;
+  double gps_relocalize_cooldown_s = 1.0;
 
   double motion_xy_noise = 0.0025;
   double motion_yaw_noise_deg = 0.6;
@@ -273,6 +283,17 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
     assign_yaml_if_present(node, "lane_center_topic", cfg.lane_center_topic);
     assign_yaml_if_present(
       node, "global_pose_stamped_topic", cfg.global_pose_stamped_topic);
+    assign_yaml_if_present(node, "use_gps", cfg.use_gps);
+    assign_yaml_if_present(node, "gps_topic", cfg.gps_topic);
+    assign_yaml_if_present(node, "gps_position_sigma_m", cfg.gps_position_sigma_m);
+    assign_yaml_if_present(node, "gps_position_mix", cfg.gps_position_mix);
+    assign_yaml_if_present(node, "gps_future_tolerance_s", cfg.gps_future_tolerance_s);
+    assign_yaml_if_present(node, "gps_replay_lag_s", cfg.gps_replay_lag_s);
+    assign_yaml_if_present(node, "gps_relocalize_dist_m", cfg.gps_relocalize_dist_m);
+    assign_yaml_if_present(
+      node, "gps_relocalize_required_updates", cfg.gps_relocalize_required_updates);
+    assign_yaml_if_present(
+      node, "gps_relocalize_cooldown_s", cfg.gps_relocalize_cooldown_s);
     assign_yaml_if_present(node, "motion_xy_noise", cfg.motion_xy_noise);
     assign_yaml_if_present(node, "motion_yaw_noise_deg", cfg.motion_yaw_noise_deg);
     assign_yaml_if_present(node, "motion_xy_noise_base", cfg.motion_xy_noise_base);
@@ -382,6 +403,14 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
   cfg.motion_yaw_noise_deg_base = std::max(0.0, cfg.motion_yaw_noise_deg_base);
   cfg.motion_yaw_noise_deg_per_meter = std::max(0.0, cfg.motion_yaw_noise_deg_per_meter);
   cfg.motion_yaw_noise_deg_per_rad = std::max(0.0, cfg.motion_yaw_noise_deg_per_rad);
+  if (cfg.gps_topic.empty()) cfg.gps_topic = "/gps";
+  if (cfg.gps_position_sigma_m < 0.03) cfg.gps_position_sigma_m = 0.03;
+  cfg.gps_position_mix = std::clamp(cfg.gps_position_mix, 0.0, 1.0);
+  cfg.gps_future_tolerance_s = std::clamp(cfg.gps_future_tolerance_s, 0.0, 0.5);
+  if (cfg.gps_replay_lag_s < 0.05) cfg.gps_replay_lag_s = 0.05;
+  if (cfg.gps_relocalize_dist_m < 0.10) cfg.gps_relocalize_dist_m = 0.10;
+  if (cfg.gps_relocalize_required_updates < 1) cfg.gps_relocalize_required_updates = 1;
+  if (cfg.gps_relocalize_cooldown_s < 0.0) cfg.gps_relocalize_cooldown_s = 0.0;
   if (cfg.lane_point_min_forward_x < 0.0) cfg.lane_point_min_forward_x = 0.0;
   if (cfg.lane_point_max_forward_x < cfg.lane_point_min_forward_x + 0.05) {
     cfg.lane_point_max_forward_x = cfg.lane_point_min_forward_x + 0.05;
@@ -893,6 +922,30 @@ public:
       th.join();
     }
   }
+
+  void reset_new_weights_from_current()
+  {
+    new_weights_ = weights_;
+  }
+
+  void apply_position_prior(double ref_x, double ref_y, double sigma_xy, double mix)
+  {
+    if (N_ <= 0 || mix <= 1e-6 || sigma_xy <= 1e-6) {
+      return;
+    }
+    if (new_weights_.size() < static_cast<std::size_t>(N_)) {
+      return;
+    }
+
+    const double sigma_sq = sigma_xy * sigma_xy;
+    for (int i = 0; i < N_; ++i) {
+      const double dx = particles_[i].x - ref_x;
+      const double dy = particles_[i].y - ref_y;
+      const double prior = std::exp(-0.5 * (dx * dx + dy * dy) / sigma_sq);
+      const double factor = (1.0 - mix) + mix * prior;
+      new_weights_[i] *= std::max(1e-4, factor);
+    }
+  }
   // path에서 멀면 pose를 경로쪽으로 당김. hard gate 밖이면 clamp , yaw도 path yaw로 당겨줌
   void apply_path_prior(
     const std::vector<LanePFPoseEstimate> &path_points,
@@ -1256,6 +1309,32 @@ public:
     rng_(std::random_device{}())
   {
     cfg_ = load_lane_pf_config(config_file_path_);
+    cfg_.use_gps = this->declare_parameter("use_gps", cfg_.use_gps);
+    if (cfg_.use_gps) {
+      cfg_.gps_topic = this->declare_parameter("gps_topic", cfg_.gps_topic);
+      cfg_.gps_position_sigma_m =
+        this->declare_parameter("gps_position_sigma_m", cfg_.gps_position_sigma_m);
+      cfg_.gps_position_mix =
+        this->declare_parameter("gps_position_mix", cfg_.gps_position_mix);
+      cfg_.gps_future_tolerance_s =
+        this->declare_parameter("gps_future_tolerance_s", cfg_.gps_future_tolerance_s);
+      cfg_.gps_replay_lag_s =
+        this->declare_parameter("gps_replay_lag_s", cfg_.gps_replay_lag_s);
+      cfg_.gps_relocalize_dist_m =
+        this->declare_parameter("gps_relocalize_dist_m", cfg_.gps_relocalize_dist_m);
+      cfg_.gps_relocalize_required_updates = this->declare_parameter(
+        "gps_relocalize_required_updates", cfg_.gps_relocalize_required_updates);
+      cfg_.gps_relocalize_cooldown_s = this->declare_parameter(
+        "gps_relocalize_cooldown_s", cfg_.gps_relocalize_cooldown_s);
+      if (cfg_.gps_topic.empty()) cfg_.gps_topic = "/gps";
+      cfg_.gps_position_sigma_m = std::max(0.03, cfg_.gps_position_sigma_m);
+      cfg_.gps_position_mix = std::clamp(cfg_.gps_position_mix, 0.0, 1.0);
+      cfg_.gps_future_tolerance_s = std::clamp(cfg_.gps_future_tolerance_s, 0.0, 0.5);
+      cfg_.gps_replay_lag_s = std::max(0.05, cfg_.gps_replay_lag_s);
+      cfg_.gps_relocalize_dist_m = std::max(0.10, cfg_.gps_relocalize_dist_m);
+      cfg_.gps_relocalize_required_updates = std::max(1, cfg_.gps_relocalize_required_updates);
+      cfg_.gps_relocalize_cooldown_s = std::max(0.0, cfg_.gps_relocalize_cooldown_s);
+    }
     map_odom_xy_smoothing_gain_ = std::clamp(cfg_.map_odom_xy_smoothing_gain, 0.0, 1.0);
     map_odom_yaw_smoothing_gain_ = std::clamp(cfg_.map_odom_yaw_smoothing_gain, 0.0, 1.0);
     max_map_odom_yaw_step_ =
@@ -1268,12 +1347,23 @@ public:
     publish_filter_ = particle_filter_;
 
     if (cfg_.debug) {
-      RCLCPP_INFO(
-        this->get_logger(),
-        "LanePFLocalizer: config=%s, N=%d, odom_topic=%s",
-        config_file_path_.c_str(),
-        cfg_.num_particles,
-        cfg_.odom_topic.c_str());
+      if (cfg_.use_gps) {
+        RCLCPP_INFO(
+          this->get_logger(),
+          "LanePFLocalizer: config=%s, N=%d, odom_topic=%s, use_gps=%d, gps_topic=%s",
+          config_file_path_.c_str(),
+          cfg_.num_particles,
+          cfg_.odom_topic.c_str(),
+          cfg_.use_gps ? 1 : 0,
+          cfg_.gps_topic.c_str());
+      } else {
+        RCLCPP_INFO(
+          this->get_logger(),
+          "LanePFLocalizer: config=%s, N=%d, odom_topic=%s",
+          config_file_path_.c_str(),
+          cfg_.num_particles,
+          cfg_.odom_topic.c_str());
+      }
     }
 
     map_sub_ = this->create_subscription<nav_msgs::msg::OccupancyGrid>(
@@ -1292,6 +1382,14 @@ public:
       cfg_.global_path_topic,
       rclcpp::QoS(10),
       std::bind(&LanePFLocalizer::path_callback, this, _1));
+    if (cfg_.use_gps) {
+      gps_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+        "/global_pose_gps_raw", 10);
+      gps_sub_ = this->create_subscription<GpsMsg>(
+        cfg_.gps_topic,
+        rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
+        std::bind(&LanePFLocalizer::gps_callback, this, _1));
+    }
 
     global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
       cfg_.global_pose_stamped_topic, 10);
@@ -1309,6 +1407,7 @@ private:
   using OdomMsg = nav_msgs::msg::Odometry;
   using LaneMsg = sensor_msgs::msg::PointCloud2;
   using PathMsg = nav_msgs::msg::Path;
+  using GpsMsg = geometry_msgs::msg::PoseWithCovarianceStamped;
 
   // cmh -> 점프 방지 추가 
   rclcpp::Time last_lane_stamp_;
@@ -1357,6 +1456,14 @@ private:
     double x;
     double y;
     double yaw;
+  };
+
+  struct GpsMeasurement
+  {
+    rclcpp::Time stamp = rclcpp::Time(0, 0, RCL_ROS_TIME);
+    double x{0.0};
+    double y{0.0};
+    double position_sigma{0.0};
   };
 
   struct PfSnapshot
@@ -1435,6 +1542,130 @@ private:
     fill_from_msg(odom_buffer_.back(), sample);
     sample.stamp = stamp;
     return true;
+  }
+
+  bool lookup_odom_pose_or_latest(const rclcpp::Time &stamp, OdomPoseSample &sample) const
+  {
+    if (lookup_odom_pose(stamp, sample)) {
+      return true;
+    }
+    if (!last_odom_valid_) {
+      return false;
+    }
+
+    sample.stamp = rclcpp::Time(last_odom_.header.stamp);
+    sample.x = last_odom_.pose.pose.position.x;
+    sample.y = last_odom_.pose.pose.position.y;
+    sample.yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
+    return true;
+  }
+
+  double resolve_non_gps_global_yaw(
+    const rclcpp::Time &stamp,
+    const LanePFPoseEstimate *fallback_pose = nullptr) const
+  {
+    OdomPoseSample odom_pose;
+    if (map_odom_valid_ && lookup_odom_pose_or_latest(stamp, odom_pose)) {
+      return normalize_angle(odom_pose.yaw + map_odom_yaw_);
+    }
+    if (stabilized_pose_valid_) {
+      return stabilized_pose_.yaw;
+    }
+    if (fallback_pose != nullptr) {
+      return fallback_pose->yaw;
+    }
+    if (path_start_valid_) {
+      return path_start_.yaw;
+    }
+    if (last_odom_valid_) {
+      return quat_to_yaw(last_odom_.pose.pose.orientation);
+    }
+    return 0.0;
+  }
+
+  bool update_map_odom_from_global_pose(
+    const LanePFPoseEstimate &global_pose,
+    const OdomPoseSample &odom_pose,
+    bool force_init,
+    double confidence_gain)
+  {
+    const double raw_map_odom_yaw = normalize_angle(global_pose.yaw - odom_pose.yaw);
+    const double c = std::cos(raw_map_odom_yaw);
+    const double s = std::sin(raw_map_odom_yaw);
+    const double raw_map_odom_x = global_pose.x - (c * odom_pose.x - s * odom_pose.y);
+    const double raw_map_odom_y = global_pose.y - (s * odom_pose.x + c * odom_pose.y);
+
+    if (!map_odom_valid_) {
+      if (!force_init) {
+        return false;
+      }
+      map_odom_x_ = raw_map_odom_x;
+      map_odom_y_ = raw_map_odom_y;
+      map_odom_yaw_ = raw_map_odom_yaw;
+      map_odom_valid_ = true;
+      return true;
+    }
+
+    const double gain = std::clamp(confidence_gain, 0.05, 1.0);
+    const double yaw_err = normalize_angle(raw_map_odom_yaw - map_odom_yaw_);
+    const double yaw_step = std::clamp(yaw_err, -max_map_odom_yaw_step_, max_map_odom_yaw_step_);
+    map_odom_yaw_ = normalize_angle(
+      map_odom_yaw_ + map_odom_yaw_smoothing_gain_ * gain * yaw_step);
+    map_odom_x_ += map_odom_xy_smoothing_gain_ * gain * (raw_map_odom_x - map_odom_x_);
+    map_odom_y_ += map_odom_xy_smoothing_gain_ * gain * (raw_map_odom_y - map_odom_y_);
+    return true;
+  }
+
+  bool gps_lane_unstable(const rclcpp::Time &stamp) const
+  {
+    if (!last_lane_stamp_valid_) {
+      return true;
+    }
+    const double age = (stamp - last_lane_stamp_).seconds();
+    const bool lane_fresh = (age >= 0.0) && (age <= cfg_.lane_fresh_timeout_s);
+    const bool lane_enough_points =
+      (last_lane_point_count_ >= cfg_.lane_min_points_for_update);
+    return (!lane_fresh) || (!lane_enough_points);
+  }
+
+  void finalize_gps_reset(
+    const GpsMeasurement &gps,
+    const LanePFPoseEstimate &reset_pose,
+    const char *reason)
+  {
+    particle_filter_.initialize_from_pose(reset_pose.x, reset_pose.y, reset_pose.yaw, rng_);
+    pf_state_stamp_ = gps.stamp;
+    pf_state_stamp_valid_ = true;
+    pf_history_.clear();
+    push_pf_snapshot(pf_state_stamp_);
+    reset_publish_filter_to_pf_state();
+    stabilized_pose_valid_ = false;
+    prev_best_weight_valid_ = false;
+    jump_consistent_count_ = 0;
+    gps_relocalize_count_ = 0;
+    last_gps_relocalize_stamp_ = gps.stamp;
+    last_gps_relocalize_stamp_valid_ = true;
+    path_start_init_done_ = true;
+
+    OdomPoseSample odom_pose;
+    if (lookup_odom_pose_or_latest(gps.stamp, odom_pose) &&
+        update_map_odom_from_global_pose(reset_pose, odom_pose, true, 1.0) &&
+        cfg_.publish_map_odom_tf)
+    {
+      publish_map_to_odom_tf(gps.stamp);
+    }
+
+    if (cfg_.debug) {
+      RCLCPP_INFO_THROTTLE(
+        this->get_logger(),
+        *this->get_clock(),
+        1000,
+        "[gps] %s at (%.3f, %.3f) sigma=%.3f",
+        reason,
+        gps.x,
+        gps.y,
+        gps.position_sigma);
+    }
   }
 
   bool predict_filter_to_stamp(
@@ -1581,6 +1812,230 @@ private:
 
     // Publish continuously at odometry rate, even when lane updates are missing.
     publish_estimated_pose(msg->header.stamp);
+  }
+
+  void gps_callback(const GpsMsg::SharedPtr gps_msg)
+  {
+    if (!cfg_.use_gps || !gps_msg) {
+      return;
+    }
+
+    std::lock_guard<std::mutex> lock(pf_mutex_);
+
+    if (!warned_gps_frame_ &&
+        !gps_msg->header.frame_id.empty() &&
+        gps_msg->header.frame_id != cfg_.tf_parent_frame)
+    {
+      RCLCPP_WARN(
+        this->get_logger(),
+        "gps pose frame is '%s' (expected '%s')",
+        gps_msg->header.frame_id.c_str(),
+        cfg_.tf_parent_frame.c_str());
+      warned_gps_frame_ = true;
+    }
+    if (!gps_msg->header.frame_id.empty() &&
+        gps_msg->header.frame_id != cfg_.tf_parent_frame)
+    {
+      return;
+    }
+
+    geometry_msgs::msg::PoseStamped gps_pose_msg;
+    gps_pose_msg.header = gps_msg->header;
+    gps_pose_msg.pose = gps_msg->pose.pose;
+    gps_pose_pub_->publish(gps_pose_msg);
+
+    GpsMeasurement gps;
+    gps.stamp = rclcpp::Time(gps_msg->header.stamp);
+    gps.x = gps_msg->pose.pose.position.x;
+    gps.y = gps_msg->pose.pose.position.y;
+    gps.position_sigma = cfg_.gps_position_sigma_m;
+
+    const double cov_x = gps_msg->pose.covariance[0];
+    const double cov_y = gps_msg->pose.covariance[7];
+    double position_cov = 0.0;
+    if (std::isfinite(cov_x) && cov_x > 0.0) {
+      position_cov = std::max(position_cov, cov_x);
+    }
+    if (std::isfinite(cov_y) && cov_y > 0.0) {
+      position_cov = std::max(position_cov, cov_y);
+    }
+    if (position_cov > 0.0) {
+      gps.position_sigma = std::max(gps.position_sigma, std::sqrt(position_cov));
+    }
+
+    if (last_odom_valid_) {
+      const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
+      const double future_dt = (gps.stamp - latest_odom_stamp).seconds();
+      if (future_dt > cfg_.gps_future_tolerance_s) {
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping GPS update: stamp is %.1f ms ahead of latest odom",
+            future_dt * 1000.0);
+        }
+        return;
+      }
+      if (future_dt > 0.0) {
+        gps.stamp = latest_odom_stamp;
+      }
+    }
+
+    last_gps_ = gps;
+    last_gps_valid_ = true;
+
+    if (!particle_filter_.initialized()) {
+      const double init_yaw = resolve_non_gps_global_yaw(gps.stamp);
+      finalize_gps_reset(gps, LanePFPoseEstimate{gps.x, gps.y, init_yaw}, "initialized PF from GPS");
+      return;
+    }
+
+    LaneParticleFilter measurement_filter = particle_filter_;
+    rclcpp::Time measurement_stamp = pf_state_stamp_;
+    rclcpp::Time target_pf_stamp = pf_state_stamp_;
+
+    if (pf_state_stamp_valid_ && gps.stamp < pf_state_stamp_) {
+      const double late_dt = (pf_state_stamp_ - gps.stamp).seconds();
+      if (late_dt > cfg_.gps_replay_lag_s) {
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping stale GPS update: lag=%.3f s exceeds replay limit %.3f s",
+            late_dt,
+            cfg_.gps_replay_lag_s);
+        }
+        return;
+      }
+
+      if (!lookup_pf_snapshot(gps.stamp, measurement_filter, measurement_stamp)) {
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping late GPS update: no PF snapshot for gps_stamp=%.3f",
+            gps.stamp.seconds());
+        }
+        return;
+      }
+
+      if (gps.stamp > measurement_stamp &&
+          !predict_filter_to_stamp(measurement_filter, measurement_stamp, gps.stamp))
+      {
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping late GPS update: missing odom replay from %.3f to %.3f",
+            measurement_stamp.seconds(),
+            gps.stamp.seconds());
+        }
+        return;
+      }
+      measurement_stamp = gps.stamp;
+    } else if (pf_state_stamp_valid_ && gps.stamp > pf_state_stamp_) {
+      if (!predict_filter_to_stamp(measurement_filter, pf_state_stamp_, gps.stamp)) {
+        if (cfg_.debug) {
+          RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Skipping GPS update: missing odom replay from %.3f to %.3f",
+            pf_state_stamp_.seconds(),
+            gps.stamp.seconds());
+        }
+        return;
+      }
+      measurement_stamp = gps.stamp;
+      target_pf_stamp = gps.stamp;
+    }
+
+    const LanePFPoseEstimate pose_before_update = measurement_filter.estimate_pose();
+    const double residual_x = gps.x - pose_before_update.x;
+    const double residual_y = gps.y - pose_before_update.y;
+    const double residual_dist = std::hypot(residual_x, residual_y);
+    const bool lane_unstable = gps_lane_unstable(gps.stamp);
+    bool relocalize_candidate =
+      lane_unstable && (residual_dist >= cfg_.gps_relocalize_dist_m);
+
+    if (last_gps_relocalize_stamp_valid_) {
+      const double cooldown_dt = (gps.stamp - last_gps_relocalize_stamp_).seconds();
+      if (cooldown_dt >= 0.0 && cooldown_dt < cfg_.gps_relocalize_cooldown_s) {
+        relocalize_candidate = false;
+      }
+    }
+
+    if (relocalize_candidate) {
+      gps_relocalize_count_++;
+    } else {
+      gps_relocalize_count_ = 0;
+    }
+
+    if (relocalize_candidate &&
+        gps_relocalize_count_ >= cfg_.gps_relocalize_required_updates)
+    {
+      const double reset_yaw = resolve_non_gps_global_yaw(gps.stamp, &pose_before_update);
+      finalize_gps_reset(
+        gps,
+        LanePFPoseEstimate{gps.x, gps.y, reset_yaw},
+        "relocalized PF from GPS");
+      return;
+    }
+
+    measurement_filter.reset_new_weights_from_current();
+    measurement_filter.apply_position_prior(
+      gps.x,
+      gps.y,
+      gps.position_sigma,
+      cfg_.gps_position_mix);
+    measurement_filter.normalize_weights(
+      cfg_.reset_on_weight_collapse,
+      last_odom_valid_,
+      last_odom_,
+      rng_);
+    measurement_filter.resample_if_needed(rng_);
+
+    if (target_pf_stamp > measurement_stamp &&
+        !predict_filter_to_stamp(measurement_filter, measurement_stamp, target_pf_stamp))
+    {
+      if (cfg_.debug) {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          2000,
+          "Skipping GPS update forward replay from %.3f to %.3f",
+          measurement_stamp.seconds(),
+          target_pf_stamp.seconds());
+      }
+      return;
+    }
+
+    particle_filter_ = std::move(measurement_filter);
+    pf_state_stamp_ = target_pf_stamp;
+    pf_state_stamp_valid_ = true;
+    pf_history_.clear();
+    push_pf_snapshot(pf_state_stamp_);
+    reset_publish_filter_to_pf_state();
+
+    if (cfg_.debug) {
+      RCLCPP_INFO_THROTTLE(
+        this->get_logger(),
+        *this->get_clock(),
+        1000,
+        "[gps] prior residual=(%.3f, %.3f) dist=%.3f sigma=%.3f mix=%.2f lane_unstable=%d relocalize=%d/%d",
+        residual_x,
+        residual_y,
+        residual_dist,
+        gps.position_sigma,
+        cfg_.gps_position_mix,
+        lane_unstable ? 1 : 0,
+        gps_relocalize_count_,
+        cfg_.gps_relocalize_required_updates);
+    }
   }
 
   // lane_points_base 처리 및 particle filter 업데이트
@@ -2031,6 +2486,21 @@ private:
     reset_publish_filter_to_pf_state();
     last_odom_ = odom_msg;
 
+    if (cfg_.use_gps && !map_odom_valid_ && last_gps_valid_) {
+      OdomPoseSample odom_pose;
+      if (lookup_odom_pose_or_latest(rclcpp::Time(odom_msg.header.stamp), odom_pose)) {
+        LanePFPoseEstimate gps_anchor{
+          last_gps_.x,
+          last_gps_.y,
+          resolve_non_gps_global_yaw(rclcpp::Time(odom_msg.header.stamp))};
+        if (update_map_odom_from_global_pose(gps_anchor, odom_pose, true, 1.0) &&
+            cfg_.publish_map_odom_tf)
+        {
+          publish_map_to_odom_tf(odom_msg.header.stamp);
+        }
+      }
+    }
+
     if (cfg_.publish_map_odom_tf && map_odom_valid_) {
       publish_map_to_odom_tf(odom_msg.header.stamp);
     }
@@ -2444,15 +2914,23 @@ private:
   LanePFPoseEstimate path_start_{0.0, 0.0, 0.0};
   bool path_start_valid_{false};
   bool path_start_init_done_{false};
+  GpsMeasurement last_gps_;
+  bool last_gps_valid_{false};
+  int gps_relocalize_count_{0};
+  rclcpp::Time last_gps_relocalize_stamp_;
+  bool last_gps_relocalize_stamp_valid_{false};
+  bool warned_gps_frame_{false};
 
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Subscription<OdomMsg>::SharedPtr odom_sub_;
   rclcpp::Subscription<LaneMsg>::SharedPtr lane_sub_;
   rclcpp::Subscription<PathMsg>::SharedPtr path_sub_;
+  rclcpp::Subscription<GpsMsg>::SharedPtr gps_sub_;
 
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_stamped_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr raw_pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr path_filtered_pose_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr gps_pose_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr particles_pub_;
 
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;

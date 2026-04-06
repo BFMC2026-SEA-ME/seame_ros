@@ -16,6 +16,18 @@ LanePFLocalizer:
   # 최종 PF 추정 pose를 publish할 토픽.
   global_pose_stamped_topic: "/global_pose"
 
+  # use_gps / gps_*:
+  # GPS 절대 위치를 PF 초기화/relocalization과 XY prior에 사용할지 여부와 관련 설정.
+  use_gps: false
+  gps_topic: "/gps"
+  gps_position_sigma_m: 0.25
+  gps_position_mix: 0.45
+  gps_future_tolerance_s: 0.10
+  gps_replay_lag_s: 0.75
+  gps_relocalize_dist_m: 0.80 # lane이 불안정하고 , 현재 pf 추정과 , gps 차이가 이 값 이상일대 리콜 후보 
+  gps_relocalize_required_updates: 2
+  gps_relocalize_cooldown_s: 1.0
+
   # motion_*:
   # 기본 noise와 실제 이동량에 비례하는 adaptive motion noise.
   motion_xy_noise_base: 0.0025
