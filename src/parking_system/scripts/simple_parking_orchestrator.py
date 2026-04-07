@@ -24,9 +24,10 @@ class State(Enum):
     DRIVE = 2
     WAIT_STOP = 3
     DRIVE_FORWARD = 4
-    PARK_IN = 5
-    PARK_OUT = 6
-    DONE = 7
+    WAIT_FORWARD_STOP = 5
+    PARK_IN = 6
+    PARK_OUT = 7
+    DONE = 8
 
 
 class SimpleParkingOrchestrator(Node):
@@ -46,6 +47,7 @@ class SimpleParkingOrchestrator(Node):
         self.current_forward_path_idx = -1
         self.current_forward_xy: Optional[Tuple[float, float]] = None
         self.stop_start_time = None
+        self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.detection_result: Optional[str] = None
         self.mission_started = False
@@ -109,6 +111,8 @@ class SimpleParkingOrchestrator(Node):
             "sign_stop_sec": 2.0,
             "checkpoint_reach_dist": 0.10,
             "checkpoint_stop_sec": 3.0,
+            # Stop duration after reaching forward target before hardcoded parking starts.
+            "forward_stop_sec": 0.5,
             "distance_mode": "x_only",  # x_only | euclidean
             "autostart": False,
             "allow_restart": False,
@@ -200,6 +204,7 @@ class SimpleParkingOrchestrator(Node):
         self.sign_stop_sec = float(self.get_parameter("sign_stop_sec").value)
         self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
         self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
+        self.forward_stop_sec = float(self.get_parameter("forward_stop_sec").value)
         self.distance_mode = str(self.get_parameter("distance_mode").value).strip().lower()
         self.autostart = bool(self.get_parameter("autostart").value)
         self.allow_restart = bool(self.get_parameter("allow_restart").value)
@@ -406,6 +411,7 @@ class SimpleParkingOrchestrator(Node):
         self.current_idx = self.select_start_checkpoint_index()
         self._clear_forward_target()
         self.stop_start_time = None
+        self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.detection_result = None
 
@@ -439,6 +445,7 @@ class SimpleParkingOrchestrator(Node):
         self.state = State.DONE
         self._clear_forward_target()
         self.stop_start_time = None
+        self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.get_logger().info("Mission complete.")
 
@@ -448,7 +455,7 @@ class SimpleParkingOrchestrator(Node):
         if self.state in (State.DRIVE, State.DRIVE_FORWARD):
             self.publish_cruise_speed()
             return
-        if self.state in (State.WAIT_SIGN_STOP, State.WAIT_STOP):
+        if self.state in (State.WAIT_SIGN_STOP, State.WAIT_STOP, State.WAIT_FORWARD_STOP):
             self.publish_stop_speed()
 
     def on_timer(self):
@@ -503,13 +510,29 @@ class SimpleParkingOrchestrator(Node):
             if dist is None:
                 return
             if dist <= self.checkpoint_reach_dist:
+                self.state = State.WAIT_FORWARD_STOP
+                self.forward_stop_start_time = self.get_clock().now()
+                self.control_pause_pub.publish(Bool(data=False))
+                self.publish_stop_speed()
                 self.get_logger().info(
                     f"Forward target reached idx={self.current_forward_target_idx + 1}/"
                     f"{len(self.forward_targets_xy)} "
                     f"(path_idx={self.current_forward_path_idx}, "
-                    f"target=({fx:.4f}, {fy:.4f}), dist={dist:.3f}) -> start hardcoded parking"
+                    f"target=({fx:.4f}, {fy:.4f}), dist={dist:.3f}) -> stop {self.forward_stop_sec:.1f}s"
                 )
-                self._start_hardcoded_parking()
+            return
+
+        if self.state == State.WAIT_FORWARD_STOP:
+            self.control_pause_pub.publish(Bool(data=False))
+            self.publish_stop_speed()
+            if self.forward_stop_start_time is None:
+                self.forward_stop_start_time = self.get_clock().now()
+                return
+            elapsed = (self.get_clock().now() - self.forward_stop_start_time).nanoseconds / 1e9
+            if elapsed < self.forward_stop_sec:
+                return
+            self.get_logger().info("Forward stop complete -> start hardcoded parking")
+            self._start_hardcoded_parking()
             return
 
         if self.state == State.WAIT_STOP:
@@ -567,6 +590,7 @@ class SimpleParkingOrchestrator(Node):
             return
 
         self._clear_forward_target()
+        self.forward_stop_start_time = None
         self.state = State.PARK_IN
         self.control_pause_pub.publish(Bool(data=True))
         self.publish_stop_speed()
@@ -583,6 +607,7 @@ class SimpleParkingOrchestrator(Node):
         self.current_forward_xy = (fx, fy)
         self.state = State.DRIVE_FORWARD
         self.stop_start_time = None
+        self.forward_stop_start_time = None
         self.detection_result = None
 
         self.control_pause_pub.publish(Bool(data=False))
