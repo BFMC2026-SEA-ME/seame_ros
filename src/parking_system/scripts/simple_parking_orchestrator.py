@@ -146,6 +146,9 @@ class SimpleParkingOrchestrator(Node):
                 0.10,
                 2.0,
             ],
+            # If True, run an additional yaw-alignment phase after park_out_steps.
+            # If False, finish parking immediately after park_out_steps.
+            "use_park_out_final_align": True,
             "park_out_final_target_yaw": TARGET_YAW,
             "park_out_final_steer_deg": 25.0,
             "park_out_final_speed": 0.10,
@@ -217,6 +220,9 @@ class SimpleParkingOrchestrator(Node):
         )
         self.park_out_steps = self._parse_step_triples(
             list(self.get_parameter("park_out_steps").value), "park_out_steps"
+        )
+        self.use_park_out_final_align = bool(
+            self.get_parameter("use_park_out_final_align").value
         )
         self.park_out_final_target_yaw = float(self.get_parameter("park_out_final_target_yaw").value)
         self.park_out_final_steer_deg = float(self.get_parameter("park_out_final_steer_deg").value)
@@ -692,6 +698,12 @@ class SimpleParkingOrchestrator(Node):
         self.state = State.PARK_OUT
 
         def _after_steps():
+            if not self.use_park_out_final_align:
+                self.get_logger().info(
+                    "Park OUT steps complete -> skip final yaw align and exit parking mode"
+                )
+                self._complete_park_out()
+                return
             self._run_until_yaw(
                 self.park_out_final_steer_deg,
                 self.park_out_final_speed,
