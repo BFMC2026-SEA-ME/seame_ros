@@ -27,6 +27,20 @@ LanePFLocalizer:
   gps_relocalize_dist_m: 0.80 # lane이 불안정하고 , 현재 pf 추정과 , gps 차이가 이 값 이상일대 리콜 후보 
   gps_relocalize_required_updates: 2
   gps_relocalize_cooldown_s: 1.0
+  gps_drift_guard_dist_m: 0.60
+  gps_drift_guard_required_updates: 2
+  gps_drift_guard_cooldown_s: 0.25
+  gps_lane_hop_lateral_dist_m: 0.22
+  gps_lane_hop_longitudinal_gate_m: 0.55
+  gps_lane_hop_required_updates: 1
+  gps_lane_hop_cooldown_s: 0.20
+  gps_soft_reseed_fraction: 0.30
+  gps_soft_reseed_sigma_m: 0.20
+  gps_soft_reseed_yaw_sigma_deg: 12.0
+  gps_soft_reseed_prior_mix: 0.85
+  gps_recovery_hold_s: 1.00
+  gps_recovery_prior_sigma_m: 0.18
+  gps_recovery_prior_mix: 0.90
 
   # motion_*:
   # 기본 noise와 실제 이동량에 비례하는 adaptive motion noise.
