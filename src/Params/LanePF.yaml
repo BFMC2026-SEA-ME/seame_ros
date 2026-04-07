@@ -27,6 +27,20 @@ LanePFLocalizer:
   gps_relocalize_dist_m: 0.80 # lane이 불안정하고 , 현재 pf 추정과 , gps 차이가 이 값 이상일대 리콜 후보 
   gps_relocalize_required_updates: 2
   gps_relocalize_cooldown_s: 1.0
+  gps_drift_guard_dist_m: 0.60
+  gps_drift_guard_required_updates: 2
+  gps_drift_guard_cooldown_s: 0.25
+  gps_lane_hop_lateral_dist_m: 0.22
+  gps_lane_hop_longitudinal_gate_m: 0.55
+  gps_lane_hop_required_updates: 1
+  gps_lane_hop_cooldown_s: 0.20
+  gps_soft_reseed_fraction: 0.30
+  gps_soft_reseed_sigma_m: 0.20
+  gps_soft_reseed_yaw_sigma_deg: 12.0
+  gps_soft_reseed_prior_mix: 0.85
+  gps_recovery_hold_s: 1.00
+  gps_recovery_prior_sigma_m: 0.18
+  gps_recovery_prior_mix: 0.90
 
   # motion_*:
   # 기본 noise와 실제 이동량에 비례하는 adaptive motion noise.
@@ -94,21 +108,21 @@ LanePFLocalizer:
   # map_odom_*_smoothing_gain:
   # x/y와 yaw를 별도 gain으로 부드럽게 업데이트한다.
   map_odom_xy_smoothing_gain: 0.28
-  map_odom_yaw_smoothing_gain: 0.18
+  map_odom_yaw_smoothing_gain: 0.22
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 5.0
+  max_map_odom_yaw_step_deg: 6.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
   pose_gate_dist_m: 0.45
   pose_gate_yaw_deg: 30.0
   jump_dist_thresh_m: 0.80
-  jump_yaw_thresh_deg: 45.0
+  jump_yaw_thresh_deg: 60.0
   max_pose_speed_mps: 1.20
   max_pose_yaw_rate_deg_s: 100.0
-  relocalize_required_frames: 3
+  relocalize_required_frames: 2
 
   # ema_alpha_min / ema_alpha_max:
   # 최종 pose를 안정화할 때 사용하는 EMA 범위.
@@ -140,8 +154,8 @@ LanePFLocalizer:
   # use_odom_yaw_prior / odom_yaw_prior_*:
   # odom yaw를 보조 prior로 사용할지 여부와 강도.
   use_odom_yaw_prior: true
-  odom_yaw_prior_sigma_deg: 8.0
-  odom_yaw_prior_mix: 0.45
+  odom_yaw_prior_sigma_deg: 6.0
+  odom_yaw_prior_mix: 0.55
 
   # use_path_start_init_map_odom:
   # 시작 시 path 시작점을 기준으로 map->odom 초기 정렬을 할지 여부.--> 이거 좀 중요함

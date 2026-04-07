@@ -7,6 +7,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -170,6 +171,20 @@ struct LanePFConfig
   double gps_relocalize_dist_m = 0.80;
   int gps_relocalize_required_updates = 2;
   double gps_relocalize_cooldown_s = 1.0;
+  double gps_drift_guard_dist_m = 0.60;
+  int gps_drift_guard_required_updates = 2;
+  double gps_drift_guard_cooldown_s = 0.25;
+  double gps_lane_hop_lateral_dist_m = 0.22;
+  double gps_lane_hop_longitudinal_gate_m = 0.55;
+  int gps_lane_hop_required_updates = 1;
+  double gps_lane_hop_cooldown_s = 0.20;
+  double gps_soft_reseed_fraction = 0.30;
+  double gps_soft_reseed_sigma_m = 0.20;
+  double gps_soft_reseed_yaw_sigma_deg = 12.0;
+  double gps_soft_reseed_prior_mix = 0.85;
+  double gps_recovery_hold_s = 1.00;
+  double gps_recovery_prior_sigma_m = 0.18;
+  double gps_recovery_prior_mix = 0.90;
 
   double motion_xy_noise = 0.0025;
   double motion_yaw_noise_deg = 0.6;
@@ -294,6 +309,28 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
       node, "gps_relocalize_required_updates", cfg.gps_relocalize_required_updates);
     assign_yaml_if_present(
       node, "gps_relocalize_cooldown_s", cfg.gps_relocalize_cooldown_s);
+    assign_yaml_if_present(node, "gps_drift_guard_dist_m", cfg.gps_drift_guard_dist_m);
+    assign_yaml_if_present(
+      node, "gps_drift_guard_required_updates", cfg.gps_drift_guard_required_updates);
+    assign_yaml_if_present(
+      node, "gps_drift_guard_cooldown_s", cfg.gps_drift_guard_cooldown_s);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_lateral_dist_m", cfg.gps_lane_hop_lateral_dist_m);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_longitudinal_gate_m", cfg.gps_lane_hop_longitudinal_gate_m);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_required_updates", cfg.gps_lane_hop_required_updates);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_cooldown_s", cfg.gps_lane_hop_cooldown_s);
+    assign_yaml_if_present(node, "gps_soft_reseed_fraction", cfg.gps_soft_reseed_fraction);
+    assign_yaml_if_present(node, "gps_soft_reseed_sigma_m", cfg.gps_soft_reseed_sigma_m);
+    assign_yaml_if_present(
+      node, "gps_soft_reseed_yaw_sigma_deg", cfg.gps_soft_reseed_yaw_sigma_deg);
+    assign_yaml_if_present(node, "gps_soft_reseed_prior_mix", cfg.gps_soft_reseed_prior_mix);
+    assign_yaml_if_present(node, "gps_recovery_hold_s", cfg.gps_recovery_hold_s);
+    assign_yaml_if_present(
+      node, "gps_recovery_prior_sigma_m", cfg.gps_recovery_prior_sigma_m);
+    assign_yaml_if_present(node, "gps_recovery_prior_mix", cfg.gps_recovery_prior_mix);
     assign_yaml_if_present(node, "motion_xy_noise", cfg.motion_xy_noise);
     assign_yaml_if_present(node, "motion_yaw_noise_deg", cfg.motion_yaw_noise_deg);
     assign_yaml_if_present(node, "motion_xy_noise_base", cfg.motion_xy_noise_base);
@@ -411,6 +448,20 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
   if (cfg.gps_relocalize_dist_m < 0.10) cfg.gps_relocalize_dist_m = 0.10;
   if (cfg.gps_relocalize_required_updates < 1) cfg.gps_relocalize_required_updates = 1;
   if (cfg.gps_relocalize_cooldown_s < 0.0) cfg.gps_relocalize_cooldown_s = 0.0;
+  if (cfg.gps_drift_guard_dist_m < 0.10) cfg.gps_drift_guard_dist_m = 0.10;
+  if (cfg.gps_drift_guard_required_updates < 1) cfg.gps_drift_guard_required_updates = 1;
+  if (cfg.gps_drift_guard_cooldown_s < 0.0) cfg.gps_drift_guard_cooldown_s = 0.0;
+  if (cfg.gps_lane_hop_lateral_dist_m < 0.05) cfg.gps_lane_hop_lateral_dist_m = 0.05;
+  if (cfg.gps_lane_hop_longitudinal_gate_m < 0.05) cfg.gps_lane_hop_longitudinal_gate_m = 0.05;
+  if (cfg.gps_lane_hop_required_updates < 1) cfg.gps_lane_hop_required_updates = 1;
+  if (cfg.gps_lane_hop_cooldown_s < 0.0) cfg.gps_lane_hop_cooldown_s = 0.0;
+  cfg.gps_soft_reseed_fraction = std::clamp(cfg.gps_soft_reseed_fraction, 0.0, 1.0);
+  if (cfg.gps_soft_reseed_sigma_m < 0.03) cfg.gps_soft_reseed_sigma_m = 0.03;
+  if (cfg.gps_soft_reseed_yaw_sigma_deg < 1.0) cfg.gps_soft_reseed_yaw_sigma_deg = 1.0;
+  cfg.gps_soft_reseed_prior_mix = std::clamp(cfg.gps_soft_reseed_prior_mix, 0.0, 1.0);
+  if (cfg.gps_recovery_hold_s < 0.0) cfg.gps_recovery_hold_s = 0.0;
+  if (cfg.gps_recovery_prior_sigma_m < 0.03) cfg.gps_recovery_prior_sigma_m = 0.03;
+  cfg.gps_recovery_prior_mix = std::clamp(cfg.gps_recovery_prior_mix, 0.0, 1.0);
   if (cfg.lane_point_min_forward_x < 0.0) cfg.lane_point_min_forward_x = 0.0;
   if (cfg.lane_point_max_forward_x < cfg.lane_point_min_forward_x + 0.05) {
     cfg.lane_point_max_forward_x = cfg.lane_point_min_forward_x + 0.05;
@@ -815,6 +866,51 @@ public:
       }
       particles_[i] = {wx, wy, dist_yaw(rng)};
       weights_[i] = 1.0 / static_cast<double>(N_);
+    }
+
+    initialized_ = true;
+  }
+
+  void inject_pose_hypothesis(
+    double x0,
+    double y0,
+    double yaw0,
+    double fraction,
+    double sigma_xy,
+    double sigma_yaw,
+    std::mt19937 &rng)
+  {
+    if (N_ <= 0 || particles_.size() < static_cast<std::size_t>(N_) ||
+        weights_.size() < static_cast<std::size_t>(N_))
+    {
+      return;
+    }
+
+    const double clamped_fraction = std::clamp(fraction, 0.0, 1.0);
+    int inject_count = static_cast<int>(std::lround(clamped_fraction * static_cast<double>(N_)));
+    inject_count = std::clamp(inject_count, 1, N_);
+
+    std::vector<int> indices(static_cast<std::size_t>(N_));
+    std::iota(indices.begin(), indices.end(), 0);
+    std::partial_sort(
+      indices.begin(),
+      indices.begin() + inject_count,
+      indices.end(),
+      [&](int a, int b) {
+        return weights_[a] < weights_[b];
+      });
+
+    std::normal_distribution<double> dist_xy(0.0, std::max(0.0, sigma_xy));
+    std::normal_distribution<double> dist_yaw(0.0, std::max(0.0, sigma_yaw));
+    const double uniform = 1.0 / static_cast<double>(N_);
+
+    for (int i = 0; i < inject_count; ++i) {
+      const int idx = indices[static_cast<std::size_t>(i)];
+      particles_[idx] = {
+        x0 + dist_xy(rng),
+        y0 + dist_xy(rng),
+        normalize_angle(yaw0 + dist_yaw(rng))};
+      weights_[idx] = uniform;
     }
 
     initialized_ = true;
@@ -1326,6 +1422,34 @@ public:
         "gps_relocalize_required_updates", cfg_.gps_relocalize_required_updates);
       cfg_.gps_relocalize_cooldown_s = this->declare_parameter(
         "gps_relocalize_cooldown_s", cfg_.gps_relocalize_cooldown_s);
+      cfg_.gps_drift_guard_dist_m =
+        this->declare_parameter("gps_drift_guard_dist_m", cfg_.gps_drift_guard_dist_m);
+      cfg_.gps_drift_guard_required_updates = this->declare_parameter(
+        "gps_drift_guard_required_updates", cfg_.gps_drift_guard_required_updates);
+      cfg_.gps_drift_guard_cooldown_s = this->declare_parameter(
+        "gps_drift_guard_cooldown_s", cfg_.gps_drift_guard_cooldown_s);
+      cfg_.gps_lane_hop_lateral_dist_m = this->declare_parameter(
+        "gps_lane_hop_lateral_dist_m", cfg_.gps_lane_hop_lateral_dist_m);
+      cfg_.gps_lane_hop_longitudinal_gate_m = this->declare_parameter(
+        "gps_lane_hop_longitudinal_gate_m", cfg_.gps_lane_hop_longitudinal_gate_m);
+      cfg_.gps_lane_hop_required_updates = this->declare_parameter(
+        "gps_lane_hop_required_updates", cfg_.gps_lane_hop_required_updates);
+      cfg_.gps_lane_hop_cooldown_s = this->declare_parameter(
+        "gps_lane_hop_cooldown_s", cfg_.gps_lane_hop_cooldown_s);
+      cfg_.gps_soft_reseed_fraction =
+        this->declare_parameter("gps_soft_reseed_fraction", cfg_.gps_soft_reseed_fraction);
+      cfg_.gps_soft_reseed_sigma_m =
+        this->declare_parameter("gps_soft_reseed_sigma_m", cfg_.gps_soft_reseed_sigma_m);
+      cfg_.gps_soft_reseed_yaw_sigma_deg = this->declare_parameter(
+        "gps_soft_reseed_yaw_sigma_deg", cfg_.gps_soft_reseed_yaw_sigma_deg);
+      cfg_.gps_soft_reseed_prior_mix =
+        this->declare_parameter("gps_soft_reseed_prior_mix", cfg_.gps_soft_reseed_prior_mix);
+      cfg_.gps_recovery_hold_s =
+        this->declare_parameter("gps_recovery_hold_s", cfg_.gps_recovery_hold_s);
+      cfg_.gps_recovery_prior_sigma_m = this->declare_parameter(
+        "gps_recovery_prior_sigma_m", cfg_.gps_recovery_prior_sigma_m);
+      cfg_.gps_recovery_prior_mix =
+        this->declare_parameter("gps_recovery_prior_mix", cfg_.gps_recovery_prior_mix);
       if (cfg_.gps_topic.empty()) cfg_.gps_topic = "/gps";
       cfg_.gps_position_sigma_m = std::max(0.03, cfg_.gps_position_sigma_m);
       cfg_.gps_position_mix = std::clamp(cfg_.gps_position_mix, 0.0, 1.0);
@@ -1334,6 +1458,20 @@ public:
       cfg_.gps_relocalize_dist_m = std::max(0.10, cfg_.gps_relocalize_dist_m);
       cfg_.gps_relocalize_required_updates = std::max(1, cfg_.gps_relocalize_required_updates);
       cfg_.gps_relocalize_cooldown_s = std::max(0.0, cfg_.gps_relocalize_cooldown_s);
+      cfg_.gps_drift_guard_dist_m = std::max(0.10, cfg_.gps_drift_guard_dist_m);
+      cfg_.gps_drift_guard_required_updates = std::max(1, cfg_.gps_drift_guard_required_updates);
+      cfg_.gps_drift_guard_cooldown_s = std::max(0.0, cfg_.gps_drift_guard_cooldown_s);
+      cfg_.gps_lane_hop_lateral_dist_m = std::max(0.05, cfg_.gps_lane_hop_lateral_dist_m);
+      cfg_.gps_lane_hop_longitudinal_gate_m = std::max(0.05, cfg_.gps_lane_hop_longitudinal_gate_m);
+      cfg_.gps_lane_hop_required_updates = std::max(1, cfg_.gps_lane_hop_required_updates);
+      cfg_.gps_lane_hop_cooldown_s = std::max(0.0, cfg_.gps_lane_hop_cooldown_s);
+      cfg_.gps_soft_reseed_fraction = std::clamp(cfg_.gps_soft_reseed_fraction, 0.0, 1.0);
+      cfg_.gps_soft_reseed_sigma_m = std::max(0.03, cfg_.gps_soft_reseed_sigma_m);
+      cfg_.gps_soft_reseed_yaw_sigma_deg = std::max(1.0, cfg_.gps_soft_reseed_yaw_sigma_deg);
+      cfg_.gps_soft_reseed_prior_mix = std::clamp(cfg_.gps_soft_reseed_prior_mix, 0.0, 1.0);
+      cfg_.gps_recovery_hold_s = std::max(0.0, cfg_.gps_recovery_hold_s);
+      cfg_.gps_recovery_prior_sigma_m = std::max(0.03, cfg_.gps_recovery_prior_sigma_m);
+      cfg_.gps_recovery_prior_mix = std::clamp(cfg_.gps_recovery_prior_mix, 0.0, 1.0);
     }
     map_odom_xy_smoothing_gain_ = std::clamp(cfg_.map_odom_xy_smoothing_gain, 0.0, 1.0);
     map_odom_yaw_smoothing_gain_ = std::clamp(cfg_.map_odom_yaw_smoothing_gain, 0.0, 1.0);
@@ -1628,6 +1766,40 @@ private:
     return (!lane_fresh) || (!lane_enough_points);
   }
 
+  bool gps_recovery_hold_active(const rclcpp::Time &stamp) const
+  {
+    if (!cfg_.use_gps || !last_gps_valid_ || !last_gps_relocalize_stamp_valid_) {
+      return false;
+    }
+    if (cfg_.gps_recovery_hold_s <= 1e-6) {
+      return false;
+    }
+
+    const double since_recovery = (stamp - last_gps_relocalize_stamp_).seconds();
+    if (since_recovery < 0.0 || since_recovery > cfg_.gps_recovery_hold_s) {
+      return false;
+    }
+
+    const double gps_age = (stamp - last_gps_.stamp).seconds();
+    if (gps_age < -cfg_.gps_future_tolerance_s || gps_age > cfg_.gps_replay_lag_s) {
+      return false;
+    }
+    return true;
+  }
+
+  void apply_recent_gps_hold_prior(LaneParticleFilter &filter, const rclcpp::Time &stamp)
+  {
+    if (!gps_recovery_hold_active(stamp)) {
+      return;
+    }
+
+    filter.apply_position_prior(
+      last_gps_.x,
+      last_gps_.y,
+      std::min(last_gps_.position_sigma, cfg_.gps_recovery_prior_sigma_m),
+      cfg_.gps_recovery_prior_mix);
+  }
+
   void finalize_gps_reset(
     const GpsMeasurement &gps,
     const LanePFPoseEstimate &reset_pose,
@@ -1643,6 +1815,7 @@ private:
     prev_best_weight_valid_ = false;
     jump_consistent_count_ = 0;
     gps_relocalize_count_ = 0;
+    gps_drift_guard_count_ = 0;
     last_gps_relocalize_stamp_ = gps.stamp;
     last_gps_relocalize_stamp_valid_ = true;
     path_start_init_done_ = true;
@@ -1666,6 +1839,87 @@ private:
         gps.y,
         gps.position_sigma);
     }
+  }
+
+  bool apply_gps_soft_recovery(
+    const GpsMeasurement &gps,
+    LaneParticleFilter &filter,
+    const LanePFPoseEstimate &recover_pose,
+    const rclcpp::Time &measurement_stamp,
+    const rclcpp::Time &target_pf_stamp,
+    const char *reason)
+  {
+    filter.inject_pose_hypothesis(
+      gps.x,
+      gps.y,
+      recover_pose.yaw,
+      cfg_.gps_soft_reseed_fraction,
+      cfg_.gps_soft_reseed_sigma_m,
+      cfg_.gps_soft_reseed_yaw_sigma_deg * M_PI / 180.0,
+      rng_);
+    filter.reset_new_weights_from_current();
+    filter.apply_position_prior(
+      gps.x,
+      gps.y,
+      std::min(gps.position_sigma, cfg_.gps_soft_reseed_sigma_m),
+      std::max(cfg_.gps_position_mix, cfg_.gps_soft_reseed_prior_mix));
+    filter.normalize_weights(
+      cfg_.reset_on_weight_collapse,
+      last_odom_valid_,
+      last_odom_,
+      rng_);
+    filter.resample_if_needed(rng_);
+
+    if (target_pf_stamp > measurement_stamp &&
+        !predict_filter_to_stamp(filter, measurement_stamp, target_pf_stamp))
+    {
+      if (cfg_.debug) {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(),
+          *this->get_clock(),
+          2000,
+          "Skipping GPS soft recovery forward replay from %.3f to %.3f",
+          measurement_stamp.seconds(),
+          target_pf_stamp.seconds());
+      }
+      return false;
+    }
+
+    particle_filter_ = std::move(filter);
+    pf_state_stamp_ = target_pf_stamp;
+    pf_state_stamp_valid_ = true;
+    pf_history_.clear();
+    push_pf_snapshot(pf_state_stamp_);
+    reset_publish_filter_to_pf_state();
+
+    gps_relocalize_count_ = 0;
+    gps_drift_guard_count_ = 0;
+    last_gps_relocalize_stamp_ = gps.stamp;
+    last_gps_relocalize_stamp_valid_ = true;
+
+    OdomPoseSample odom_pose;
+    if (lookup_odom_pose_or_latest(target_pf_stamp, odom_pose) &&
+        update_map_odom_from_global_pose(
+          LanePFPoseEstimate{gps.x, gps.y, recover_pose.yaw},
+          odom_pose,
+          true,
+          0.70) &&
+        cfg_.publish_map_odom_tf)
+    {
+      publish_map_to_odom_tf(target_pf_stamp);
+    }
+
+    if (cfg_.debug) {
+      RCLCPP_INFO_THROTTLE(
+        this->get_logger(),
+        *this->get_clock(),
+        1000,
+        "[gps] %s via soft recovery at (%.3f, %.3f) without PF hard reset",
+        reason,
+        gps.x,
+        gps.y);
+    }
+    return true;
   }
 
   bool predict_filter_to_stamp(
@@ -1714,6 +1968,62 @@ private:
       const double dx_local = c_prev * dx_world + s_prev * dy_world;
       const double dy_local = -s_prev * dx_world + c_prev * dy_world;
       filter.predict(dx_local, dy_local, dyaw, rng_);
+    }
+
+    return true;
+  }
+
+  bool propagate_pose_with_odom(
+    LanePFPoseEstimate &pose,
+    const rclcpp::Time &from_stamp,
+    const rclcpp::Time &to_stamp) const
+  {
+    if (to_stamp <= from_stamp) {
+      return true;
+    }
+
+    OdomPoseSample prev_pose;
+    OdomPoseSample next_pose;
+    if (!lookup_odom_pose(from_stamp, prev_pose) || !lookup_odom_pose(to_stamp, next_pose)) {
+      return false;
+    }
+
+    std::vector<OdomPoseSample> poses;
+    poses.reserve(odom_buffer_.size() + 2);
+    poses.push_back(prev_pose);
+    for (const auto &odom_msg : odom_buffer_) {
+      const rclcpp::Time stamp(odom_msg.header.stamp);
+      if (stamp <= from_stamp || stamp >= to_stamp) {
+        continue;
+      }
+      poses.push_back(OdomPoseSample{
+          stamp,
+          odom_msg.pose.pose.position.x,
+          odom_msg.pose.pose.position.y,
+          quat_to_yaw(odom_msg.pose.pose.orientation)});
+    }
+    poses.push_back(next_pose);
+
+    for (std::size_t i = 1; i < poses.size(); ++i) {
+      const auto &prev = poses[i - 1];
+      const auto &curr = poses[i];
+      if (curr.stamp <= prev.stamp) {
+        continue;
+      }
+
+      const double dx_world = curr.x - prev.x;
+      const double dy_world = curr.y - prev.y;
+      const double dyaw = normalize_angle(curr.yaw - prev.yaw);
+      const double c_prev = std::cos(prev.yaw);
+      const double s_prev = std::sin(prev.yaw);
+      const double dx_local = c_prev * dx_world + s_prev * dy_world;
+      const double dy_local = -s_prev * dx_world + c_prev * dy_world;
+
+      const double c_pose = std::cos(pose.yaw);
+      const double s_pose = std::sin(pose.yaw);
+      pose.x += c_pose * dx_local - s_pose * dy_local;
+      pose.y += s_pose * dx_local + c_pose * dy_local;
+      pose.yaw = normalize_angle(pose.yaw + dyaw);
     }
 
     return true;
@@ -1958,14 +2268,33 @@ private:
     const double residual_x = gps.x - pose_before_update.x;
     const double residual_y = gps.y - pose_before_update.y;
     const double residual_dist = std::hypot(residual_x, residual_y);
+    const double residual_yaw = resolve_non_gps_global_yaw(gps.stamp, &pose_before_update);
+    const double cos_yaw = std::cos(residual_yaw);
+    const double sin_yaw = std::sin(residual_yaw);
+    const double residual_longitudinal = cos_yaw * residual_x + sin_yaw * residual_y;
+    const double residual_lateral = -sin_yaw * residual_x + cos_yaw * residual_y;
     const bool lane_unstable = gps_lane_unstable(gps.stamp);
     bool relocalize_candidate =
       lane_unstable && (residual_dist >= cfg_.gps_relocalize_dist_m);
+    bool drift_guard_candidate = (residual_dist >= cfg_.gps_drift_guard_dist_m);
+    bool lane_hop_candidate =
+      (std::abs(residual_lateral) >= cfg_.gps_lane_hop_lateral_dist_m) &&
+      (std::abs(residual_longitudinal) <= cfg_.gps_lane_hop_longitudinal_gate_m);
+    bool drift_guard_blocked_by_cooldown = false;
+    bool lane_hop_blocked_by_cooldown = false;
 
     if (last_gps_relocalize_stamp_valid_) {
       const double cooldown_dt = (gps.stamp - last_gps_relocalize_stamp_).seconds();
       if (cooldown_dt >= 0.0 && cooldown_dt < cfg_.gps_relocalize_cooldown_s) {
         relocalize_candidate = false;
+      }
+      if (cooldown_dt >= 0.0 && cooldown_dt < cfg_.gps_drift_guard_cooldown_s) {
+        drift_guard_candidate = false;
+        drift_guard_blocked_by_cooldown = true;
+      }
+      if (cooldown_dt >= 0.0 && cooldown_dt < cfg_.gps_lane_hop_cooldown_s) {
+        lane_hop_candidate = false;
+        lane_hop_blocked_by_cooldown = true;
       }
     }
 
@@ -1974,24 +2303,76 @@ private:
     } else {
       gps_relocalize_count_ = 0;
     }
+    if (drift_guard_candidate) {
+      gps_drift_guard_count_++;
+    } else {
+      gps_drift_guard_count_ = 0;
+    }
+    if (lane_hop_candidate) {
+      gps_lane_hop_count_++;
+    } else {
+      gps_lane_hop_count_ = 0;
+    }
+
+    if (lane_hop_candidate &&
+        gps_lane_hop_count_ >= cfg_.gps_lane_hop_required_updates)
+    {
+      if (apply_gps_soft_recovery(
+            gps,
+            measurement_filter,
+            LanePFPoseEstimate{gps.x, gps.y, residual_yaw},
+            measurement_stamp,
+            target_pf_stamp,
+            "lane-hop corrected PF from GPS"))
+      {
+        return;
+      }
+    }
+
+    if (drift_guard_candidate &&
+        gps_drift_guard_count_ >= cfg_.gps_drift_guard_required_updates)
+    {
+      if (apply_gps_soft_recovery(
+            gps,
+            measurement_filter,
+            LanePFPoseEstimate{gps.x, gps.y, residual_yaw},
+            measurement_stamp,
+            target_pf_stamp,
+            "drift-corrected PF from GPS"))
+      {
+        return;
+      }
+    }
 
     if (relocalize_candidate &&
         gps_relocalize_count_ >= cfg_.gps_relocalize_required_updates)
     {
-      const double reset_yaw = resolve_non_gps_global_yaw(gps.stamp, &pose_before_update);
-      finalize_gps_reset(
-        gps,
-        LanePFPoseEstimate{gps.x, gps.y, reset_yaw},
-        "relocalized PF from GPS");
-      return;
+      if (apply_gps_soft_recovery(
+            gps,
+            measurement_filter,
+            LanePFPoseEstimate{gps.x, gps.y, residual_yaw},
+            measurement_stamp,
+            target_pf_stamp,
+            "recovered PF from GPS"))
+      {
+        return;
+      }
     }
 
     measurement_filter.reset_new_weights_from_current();
+    double gps_sigma_for_prior = gps.position_sigma;
+    double gps_mix_for_prior = cfg_.gps_position_mix;
+    if (drift_guard_blocked_by_cooldown || lane_hop_blocked_by_cooldown ||
+        gps_recovery_hold_active(gps.stamp) || lane_hop_candidate)
+    {
+      gps_sigma_for_prior = std::min(gps_sigma_for_prior, cfg_.gps_recovery_prior_sigma_m);
+      gps_mix_for_prior = std::max(gps_mix_for_prior, cfg_.gps_recovery_prior_mix);
+    }
     measurement_filter.apply_position_prior(
       gps.x,
       gps.y,
-      gps.position_sigma,
-      cfg_.gps_position_mix);
+      gps_sigma_for_prior,
+      gps_mix_for_prior);
     measurement_filter.normalize_weights(
       cfg_.reset_on_weight_collapse,
       last_odom_valid_,
@@ -2026,15 +2407,21 @@ private:
         this->get_logger(),
         *this->get_clock(),
         1000,
-        "[gps] prior residual=(%.3f, %.3f) dist=%.3f sigma=%.3f mix=%.2f lane_unstable=%d relocalize=%d/%d",
+        "[gps] prior residual=(%.3f, %.3f) dist=%.3f lat=%.3f lon=%.3f sigma=%.3f mix=%.2f lane_unstable=%d relocalize=%d/%d drift_guard=%d/%d lane_hop=%d/%d",
         residual_x,
         residual_y,
         residual_dist,
-        gps.position_sigma,
-        cfg_.gps_position_mix,
+        residual_lateral,
+        residual_longitudinal,
+        gps_sigma_for_prior,
+        gps_mix_for_prior,
         lane_unstable ? 1 : 0,
         gps_relocalize_count_,
-        cfg_.gps_relocalize_required_updates);
+        cfg_.gps_relocalize_required_updates,
+        gps_drift_guard_count_,
+        cfg_.gps_drift_guard_required_updates,
+        gps_lane_hop_count_,
+        cfg_.gps_lane_hop_required_updates);
     }
   }
 
@@ -2171,6 +2558,9 @@ private:
         cfg_.path_prior_sigma_m,
         cfg_.path_prior_mix_base,
         cfg_.path_prior_uncertainty_gain);
+    }
+    if (cfg_.use_gps) {
+      apply_recent_gps_hold_prior(measurement_filter, measurement_stamp);
     }
     if (cfg_.use_odom_yaw_prior && map_odom_valid_) {
       OdomPoseSample odom_pose;
@@ -2539,6 +2929,13 @@ private:
       prev_best_weight_ = best_weight;
       prev_best_weight_valid_ = has_seed;
     } else {
+      LanePFPoseEstimate predicted_stabilized = stabilized_pose_;
+      if (last_pose_stamp_.nanoseconds() > 0 && stamp > last_pose_stamp_) {
+        if (!propagate_pose_with_odom(predicted_stabilized, last_pose_stamp_, stamp)) {
+          predicted_stabilized = stabilized_pose_;
+        }
+      }
+
       double dt = 1.0 / 30.0;
       if (last_pose_stamp_.nanoseconds() > 0) {
         const double measured_dt = (stamp - last_pose_stamp_).seconds();
@@ -2548,24 +2945,24 @@ private:
       }
 
       LanePFPoseEstimate candidate = path_filtered_est;
-      const double raw_dx = candidate.x - stabilized_pose_.x;
-      const double raw_dy = candidate.y - stabilized_pose_.y;
+      const double raw_dx = candidate.x - predicted_stabilized.x;
+      const double raw_dy = candidate.y - predicted_stabilized.y;
       const double raw_dist = std::hypot(raw_dx, raw_dy);
-      const double raw_dyaw = normalize_angle(candidate.yaw - stabilized_pose_.yaw);
+      const double raw_dyaw = normalize_angle(candidate.yaw - predicted_stabilized.yaw);
       const bool large_jump =
         (raw_dist > cfg_.jump_dist_thresh_m) || (std::abs(raw_dyaw) > jump_yaw_thresh_rad_);
 
       const double max_step_dist = std::max(0.01, cfg_.max_pose_speed_mps * dt);
       if (raw_dist > max_step_dist && raw_dist > 1e-9) {
         const double scale = max_step_dist / raw_dist;
-        candidate.x = stabilized_pose_.x + raw_dx * scale;
-        candidate.y = stabilized_pose_.y + raw_dy * scale;
+        candidate.x = predicted_stabilized.x + raw_dx * scale;
+        candidate.y = predicted_stabilized.y + raw_dy * scale;
       }
 
       const double max_step_yaw =
         std::max(0.5 * M_PI / 180.0, max_pose_yaw_rate_rad_s_ * dt);
       candidate.yaw = normalize_angle(
-        stabilized_pose_.yaw + std::clamp(raw_dyaw, -max_step_yaw, max_step_yaw));
+        predicted_stabilized.yaw + std::clamp(raw_dyaw, -max_step_yaw, max_step_yaw));
 
       double dominance = 0.5;
       if (has_seed && best_weight > 1e-12) {
@@ -2589,6 +2986,7 @@ private:
       const double alpha = ema_alpha_min_ +
         (ema_alpha_max_ - ema_alpha_min_) * std::clamp(confidence, 0.0, 1.0);
 
+      stabilized_pose_ = predicted_stabilized;
       stabilized_pose_.x += alpha * (candidate.x - stabilized_pose_.x);
       stabilized_pose_.y += alpha * (candidate.y - stabilized_pose_.y);
       stabilized_pose_.yaw = normalize_angle(
@@ -2917,6 +3315,8 @@ private:
   GpsMeasurement last_gps_;
   bool last_gps_valid_{false};
   int gps_relocalize_count_{0};
+  int gps_drift_guard_count_{0};
+  int gps_lane_hop_count_{0};
   rclcpp::Time last_gps_relocalize_stamp_;
   bool last_gps_relocalize_stamp_valid_{false};
   bool warned_gps_frame_{false};
