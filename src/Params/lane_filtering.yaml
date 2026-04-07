@@ -15,16 +15,16 @@
 
     # cam_x:
     # 카메라 기준으로 얻은 lane point를 base_link 기준 앞으로 얼마나 옮길지 [m].
-    cam_x: -0.032 # 좌표 오프셋 값 (카메라 중심에서 base_link 까지의 거리)
+    cam_x: -0.042 # 좌표 오프셋 값 (카메라 중심에서 base_link 까지의 거리)
 
     # cam_y:
     # 카메라 기준으로 얻은 lane point를 base_link 기준 좌우로 얼마나 옮길지 [m].
-    cam_y: -0.01 # 좌표 오프셋 y (카메라가 차량 중심에서 좌/우 이동 시 조정)
+    cam_y: -0.02 # 좌표 오프셋 y (카메라가 차량 중심에서 좌/우 이동 시 조정)
 
     # x_min / x_max / y_min / y_max:
     # IPM에서 사용할 실제 바닥 영역 [m].
     # x는 전방, y는 좌우이다.
-    x_min: 0.24
+    x_min: 0.41
     x_max: 1.0
     y_min: -0.3 # 오른쪽
     y_max: 0.3 # 왼쪽
@@ -40,7 +40,22 @@
     x_filter_min: 0.24  # 최소 유효 x값. 이보다 가까운 점은 노이즈로 간주하고 제거한다.(포인트)
     x_filter_max: 1.0 # 최대 유효 x값. 이보다 먼 점은 노이즈로 간주하고 제거한다.(포인트)
 
+    ########################### Ipm mask 전처리 ###########################
+    # vehicle_mask_enable:
+    # true면 아래 사각형(base_link 기준) 안의 lane 후보 포인트를 제거한다.
+    # 차량 앞범퍼/차체가 영상 하단에 보일 때 near-center 영역만 국소적으로 막는 용도다.
+    vehicle_mask_enable: false
 
+    # vehicle_mask_x_min / vehicle_mask_x_max / vehicle_mask_y_min / vehicle_mask_y_max:
+    # vehicle_mask_enable=true일 때 제거할 base_link 기준 사각형 영역 [m].
+    # x는 전방, y는 좌우이며, 너무 크게 잡으면 실제 near lane도 함께 사라질 수 있다.
+    vehicle_mask_x_min: 0.00
+    vehicle_mask_x_max: 0.00
+    vehicle_mask_y_min: 0.00
+    vehicle_mask_y_max: 0.00
+
+    #######################################################################
+    
     # 흰색 차선 분리용 threshold.
     # hsv_s_max: 흰색처럼 채도가 낮은 픽셀만 남기기 위한 S 상한값.
     #            값을 낮추면 색이 섞인 바닥/반사를 더 잘 제거하지만 차선 일부도 사라질 수 있다.
@@ -49,7 +64,7 @@
     # bgr_white_min: B,G,R 각 채널이 모두 이 값 이상일 때만 흰색 후보로 인정한다.
     #                HSV threshold 이후에도 남는 밝은 잡광을 추가로 제거하는 역할이다.
     hsv_s_max: 60.0
-    hsv_v_min: 150.0
+    hsv_v_min: 170.0
     bgr_white_min: 130
 
     # downsample_stride:
@@ -88,6 +103,7 @@
     # lane_edge_min / lane_edge_max:
     # 각 row에서 lane edge 후보로 인정할 |y| 범위 [m].
     # centerline 생성 시 "차선 경계가 이쯤 있을 것"이라는 prior 역할을 한다.
+    # 특히 한쪽 차선만 보일 때 좌/우 차선 구분과 single-side centerline 제한에 직접 사용된다.
     lane_edge_min: 0.10
     lane_edge_max: 0.21
 
@@ -110,7 +126,7 @@
 
     # centerline_use_lower_half:
     # 카메라 가까운 쪽 절반 영역만 centerline 추정에 사용할지 여부
-    centerline_use_lower_half: true # 차선이 카메라 시야의 아래쪽에 더 잘 보이는 경우 true로 하면 성능이 올라갈 수 있다.
+    centerline_use_lower_half: true # 상단(far) 영역 노이즈 연결을 줄이기 위해 가까운 절반만 centerline에 사용
 
     # centerline_spatial_window:
     # centerline을 row 방향으로 공간 평균낼 반경
@@ -136,29 +152,37 @@
     # 이전 프레임 centerline과 현재 프레임 centerline을 시간적으로 섞는 비율
     centerline_temporal_alpha: 0.35 # 프레임 간 centerline 저역통과. 낮을수록 더 부드럽고 느림
 
+    # centerline_spline_ds:
+    # centerline 포인트를 spline으로 다시 샘플링할 때 x 간격 [m]
+    centerline_spline_ds: 0.03
+
     # centerline_model_ref_x:
     # centerline 모델 비교 시 대표값을 읽을 전방거리 [m]
     centerline_model_ref_x: 0.50 # 이전 프레임과 비교할 대표 전방거리 [m]
+
+    # centerline_model_half_window:
+    # centerline 모델을 직선이 아닌 "ref_x 주변 local tangent"로 볼 때 사용할 반폭 [m]
+    centerline_model_half_window: 0.14
 
     # centerline_model_min_points:
     # centerline을 직선 모델로 피팅하기 위한 최소 포인트 수
     centerline_model_min_points: 6 # 모델(기울기) 비교를 수행하기 위한 최소 centerline 포인트 수
 
     # centerline_max_abs_slope_deg:
-    # centerline 자체 기울기가 이보다 크면 비정상으로 본다.
-    centerline_max_abs_slope_deg: 25.0 # 현재 프레임 centerline 자체의 절대 기울기 허용치(deg)
+    # ref_x 주변 local tangent 기울기가 이보다 크면 비정상으로 본다.
+    centerline_max_abs_slope_deg: 40.0 # 곡선 구간을 고려해 기존보다 완화
 
     # centerline_max_slope_delta_deg:
-    # 이전 프레임 대비 heading이 얼마나 급변해도 되는지 [deg]
-    centerline_max_slope_delta_deg: 15.0 # 이전 프레임 대비 중심선 기울기 변화 허용치
+    # 이전 프레임 대비 local tangent heading이 얼마나 급변해도 되는지 [deg]
+    centerline_max_slope_delta_deg: 25.0 # 곡선 진입 시 변화 허용폭 완화
 
     # centerline_max_ref_y_delta:
     # model_ref_x 위치에서 centerline lateral 값이 이전 프레임 대비 얼마나 변해도 되는지 [m]
     centerline_max_ref_y_delta: 0.08 # ref_x에서 중심선 lateral 변화 허용치 [m]
 
     # centerline_fit_rms_max:
-    # centerline을 직선으로 근사했을 때 허용 RMS 오차 [m]
-    centerline_fit_rms_max: 0.04 # 중심선을 직선으로 근사했을 때 허용 RMS 오차 [m]
+    # ref_x 주변 local tangent 직선 근사 RMS 허용치 [m]
+    centerline_fit_rms_max: 0.05 # 곡선에서도 local fit은 통과하도록 약간 완화
 
     # centerline_reuse_previous_on_reject:
     # 현재 centerline이 비정상일 때 이전 프레임 centerline을 재사용할지 여부

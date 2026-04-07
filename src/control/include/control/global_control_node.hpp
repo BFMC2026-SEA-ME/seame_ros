@@ -48,12 +48,15 @@ private:
     double map_x, double map_y,
     int last_idx,
     int back_window,
-    int forward_window) const;
+    int forward_window,
+    int extra_adv_limit = 0) const;
 
   bool compute_lookahead_target_base_windowed(
     const nav_msgs::msg::Path & path_map,
     double map_x, double map_y, double map_yaw,
     double lookahead_dist,
+    int extra_adv_limit,
+    int extra_tgt_limit,
     Point2D & target_base,
     geometry_msgs::msg::Point & target_map_out,
     double & actual_ld);
@@ -103,7 +106,6 @@ private:
   bool lane_enable_          = true;
   double lane_kp_            = 1.2;
   double lane_max_add_       = 0.15; // [rad]
-  double lane_alpha_         = 0.2;  // low-pass for lane correction
   double lane_timeout_s_     = 0.2;
   double lane_min_x_         = 0.3;
   double lane_max_x_         = 1.2;  // <=0 disables max-x filter
@@ -111,7 +113,6 @@ private:
   double lane_target_window_ = 0.10; // [m] use nearby centerline points around lane_target_x_
   double lane_max_abs_y_     = 0.4;
   int lane_min_points_       = 3;    // minimum centerline samples required for stable lane correction
-  double lane_decay_         = 0.9;  // decay factor when lane data is invalid
   double lane_y_bias_        = 0.0;  // static base_link lateral bias compensation
   double lane_heading_kp_    = 0.6;  // heading correction gain from centerline slope [rad/rad]
   double lane_lateral_deadband_ = 0.01; // suppress tiny centerline offsets [m]
@@ -124,16 +125,37 @@ private:
   bool lane_consistency_enable_ = true;
   double lane_consistency_min_pp_rad_ = 0.04;
   double lane_consistency_min_lane_rad_ = 0.03;
+  double lane_turn_heading_scale_ = 0.25; // scale centerline heading before using it as a guard term
+  double lane_guard_activation_y_ = 0.05; // do not alter PP steer unless lateral error is clearly meaningful
+  double lane_inside_guard_y_ = 0.02; // soft lateral-error threshold for lane-departure guard
+  double lane_departure_reduction_gain_ = 1.8; // amplify steer reduction when lane departure is detected
+  double lane_departure_hard_cap_ratio_ = 0.25; // hard departure keeps at most this fraction of PP steer
+  bool lane_use_curve_cap_ = false; // keep PP dominant by default; curve cap is opt-in
+  double lane_curve_cap_margin_rad_ = 0.05; // allow small margin over centerline-implied steer
+  double lane_curve_cap_inside_y_ = 0.015; // enable curve-based cap once inside-cutting is noticeable
+  double lane_speed_slow_start_y_ = 0.02; // start slowing down when lane error grows
+  double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
+  double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
   bool adaptive_speed_enable_ = true;
-  double steer_slow_start_rad_ = 0.10;
-  double steer_slow_full_rad_ = 0.28;
-  double steer_slow_min_scale_ = 0.60;
-  double lane_invalid_speed_scale_ = 0.75;
+  double target_heading_slow_start_rad_ = 10.0 * M_PI / 180.0;
+  double target_heading_slow_full_rad_ = 30.0 * M_PI / 180.0;
+  double target_heading_min_scale_ = 0.55;
   double lane_large_error_y_ = 0.08;
-  double lane_large_error_speed_scale_ = 0.70;
-  double speed_cmd_alpha_ = 0.25;
-  double speed_cmd_max_up_per_s_ = 20.0;
-  double speed_cmd_max_down_per_s_ = 35.0;
+  double steer_cmd_alpha_ = 0.40;
+  double steer_cmd_max_rate_ = 1.20;
+  double steer_cmd_flip_rate_ = 0.55;
+  double speed_cmd_alpha_ = 0.35;
+  double speed_cmd_max_up_per_s_ = 0.70;
+  double speed_cmd_max_down_per_s_ = 1.20;
+  double pose_aging_threshold_s_ = 0.08;
+  double pose_stale_threshold_s_ = 0.20;
+  double pose_stop_threshold_s_ = 0.35;
+  bool pose_age_relax_index_limit_enable_ = true;
+  double pose_age_relax_gain_ = 2.0;
+  int pose_age_relax_extra_adv_max_ = 40;
+  int pose_age_relax_extra_tgt_max_ = 80;
+  bool pose_stale_limit_speed_enable_ = true;
+  double pose_stale_limit_speed_mps_ = 0.5;
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -141,6 +163,7 @@ private:
   double control_rate_hz_    = 30.0;
 
   bool publish_markers_      = true;
+  bool control_debug_logs_   = false;
   bool steer_debug_          = false;
   bool stop_at_goal_         = true;
   double goal_stop_dist_     = 0.30; // [m]
@@ -162,7 +185,6 @@ private:
   double prev_steer_cmd_{0.0};
   double prev_speed_cmd_{0.0};
   rclcpp::Time last_ctrl_stamp_;
-  double prev_Ld{0.4};
   double lane_steer_lp_{0.0};
 
   // lane centerline state
@@ -171,6 +193,8 @@ private:
   double lane_center_x_{0.0};
   double lane_center_y_{0.0};
   double lane_center_heading_{0.0};
+  double lane_center_curve_steer_{0.0};
+  bool lane_center_curve_valid_{false};
   int lane_center_points_{0};
   rclcpp::Time lane_center_stamp_;
 

@@ -26,6 +26,7 @@ GlobalControlNode::GlobalControlNode()
 : rclcpp::Node("global_control_node")
 {
   config_file_ = declare_parameter("config_file", config_file_);
+  control_debug_logs_ = declare_parameter("control_debug_logs", control_debug_logs_);
   LoadParam();
 
   // 런치/디버깅에서 자주 바꾸는 최소 파라미터만 ROS param override로 남긴다.
@@ -74,10 +75,13 @@ GlobalControlNode::GlobalControlNode()
   timer_ = create_wall_timer(std::chrono::duration<double>(period),
     std::bind(&GlobalControlNode::on_timer, this));
 
-  RCLCPP_INFO(get_logger(),
-    "GlobalControl node ready | path=%s pose=%s long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
-    path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
-    lookahead_distance_, car_L, base_speed_);
+  if (control_debug_logs_) {
+    RCLCPP_INFO(
+      get_logger(),
+      "GlobalControl node ready | path=%s pose=%s long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
+      path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
+      lookahead_distance_, car_L, base_speed_);
+  }
 }
 
 void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
@@ -112,7 +116,6 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   // 경로가 실제로 바뀐 경우에만 초기화
   last_nearest_idx_ = 0 ; // path가 업데이트되면 최근접 인덱스 초기화 (점프 방지)
   last_target_idx_ = 0;
-  prev_Ld = lookahead_distance_; // 경로 갱신시 Ld도 초기화 (점프 방지)
   lane_steer_lp_ = 0.0;
 }
 
@@ -137,27 +140,16 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     ? lane_target_x_
     : 0.5 * (lane_min_x_ + lane_max_x_);
   const double target_window = std::max(0.03, lane_target_window_);
-  const double sigma = std::max(0.02, 0.5 * target_window);
+  const double fit_window = std::max(0.12, 2.0 * target_window);
+  const double sigma = std::max(0.03, 0.75 * fit_window);
 
-  struct WeightedLaneSample
+  struct LanePoint
   {
     double x;
     double y;
-    double weight;
-    bool primary;
   };
-  std::vector<WeightedLaneSample> samples;
+  std::vector<LanePoint> samples;
   samples.reserve(static_cast<std::size_t>(msg->width) * msg->height);
-
-  int primary_count = 0;
-  double primary_wsum = 0.0;
-  double primary_xsum = 0.0;
-  double primary_ysum = 0.0;
-
-  int fallback_count = 0;
-  double fallback_wsum = 0.0;
-  double fallback_xsum = 0.0;
-  double fallback_ysum = 0.0;
 
   sensor_msgs::PointCloud2ConstIterator<float> iter_x(*msg, "x");
   sensor_msgs::PointCloud2ConstIterator<float> iter_y(*msg, "y");
@@ -178,34 +170,26 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
       continue;
     }
 
-    const double dx = std::abs(static_cast<double>(x) - target_x);
-    const double weight = std::exp(-0.5 * (dx * dx) / (sigma * sigma));
-    fallback_xsum += weight * static_cast<double>(x);
-    fallback_ysum += weight * static_cast<double>(y);
-    fallback_wsum += weight;
-    ++fallback_count;
-
-    const bool primary = (dx <= target_window);
-    if (primary) {
-      primary_xsum += weight * static_cast<double>(x);
-      primary_ysum += weight * static_cast<double>(y);
-      primary_wsum += weight;
-      ++primary_count;
-    }
-
-    samples.push_back(WeightedLaneSample{
+    samples.push_back(LanePoint{
       static_cast<double>(x),
-      static_cast<double>(y),
-      weight,
-      primary});
+      static_cast<double>(y)});
   }
 
-  const bool use_primary = (primary_count >= std::max(1, lane_min_points_)) && (primary_wsum > 1e-6);
-  const bool use_fallback = (fallback_count >= std::max(1, lane_min_points_)) && (fallback_wsum > 1e-6);
+  std::sort(
+    samples.begin(), samples.end(),
+    [](const LanePoint & a, const LanePoint & b) {
+      if (a.x == b.x) {
+        return a.y < b.y;
+      }
+      return a.x < b.x;
+    });
+
   bool prev_valid = false;
   double prev_x = 0.0;
   double prev_y = 0.0;
   double prev_heading = 0.0;
+  double prev_curve_steer = 0.0;
+  bool prev_curve_valid = false;
   rclcpp::Time prev_stamp;
   {
     std::lock_guard<std::mutex> lock(lane_mtx_);
@@ -213,6 +197,8 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     prev_x = lane_center_x_;
     prev_y = lane_center_y_;
     prev_heading = lane_center_heading_;
+    prev_curve_steer = lane_center_curve_steer_;
+    prev_curve_valid = lane_center_curve_valid_;
     prev_stamp = lane_center_stamp_;
   }
 
@@ -220,98 +206,157 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
   double best_x = 0.0;
   double best_y = 0.0;
   double best_heading = 0.0;
+  double best_curve_steer = 0.0;
+  bool best_curve_valid = false;
   int used_points = 0;
 
-  std::vector<WeightedLaneSample> fit_samples;
-  fit_samples.reserve(samples.size());
-  for (const auto & sample : samples) {
-    if (use_primary) {
-      if (sample.primary) {
-        fit_samples.push_back(sample);
+  if (!samples.empty()) {
+    std::vector<LanePoint> local_samples;
+    local_samples.reserve(samples.size());
+    for (const auto & sample : samples) {
+      if (std::abs(sample.x - target_x) <= fit_window) {
+        local_samples.push_back(sample);
       }
-    } else if (use_fallback) {
-      fit_samples.push_back(sample);
     }
-  }
+    if (static_cast<int>(local_samples.size()) < std::max(3, lane_min_points_)) {
+      std::vector<LanePoint> sorted_by_dist = samples;
+      std::sort(
+        sorted_by_dist.begin(), sorted_by_dist.end(),
+        [&](const LanePoint & a, const LanePoint & b) {
+          return std::abs(a.x - target_x) < std::abs(b.x - target_x);
+        });
+      const std::size_t keep = std::min<std::size_t>(
+        sorted_by_dist.size(),
+        static_cast<std::size_t>(std::max(3, lane_min_points_ + 2)));
+      local_samples.assign(
+        sorted_by_dist.begin(),
+        sorted_by_dist.begin() + static_cast<std::vector<LanePoint>::difference_type>(keep));
+      std::sort(
+        local_samples.begin(), local_samples.end(),
+        [](const LanePoint & a, const LanePoint & b) {
+          return a.x < b.x;
+        });
+    }
 
-  if (!fit_samples.empty()) {
-    std::sort(
-      fit_samples.begin(), fit_samples.end(),
-      [](const WeightedLaneSample & a, const WeightedLaneSample & b) {
-        return a.y < b.y;
-      });
+    auto solve_3x3 =
+      [](double a[3][4], double out[3]) -> bool {
+        for (int col = 0; col < 3; ++col) {
+          int pivot = col;
+          for (int row = col + 1; row < 3; ++row) {
+            if (std::abs(a[row][col]) > std::abs(a[pivot][col])) {
+              pivot = row;
+            }
+          }
+          if (std::abs(a[pivot][col]) < 1e-9) {
+            return false;
+          }
+          if (pivot != col) {
+            for (int k = col; k < 4; ++k) {
+              std::swap(a[col][k], a[pivot][k]);
+            }
+          }
+          const double inv = 1.0 / a[col][col];
+          for (int k = col; k < 4; ++k) {
+            a[col][k] *= inv;
+          }
+          for (int row = 0; row < 3; ++row) {
+            if (row == col) {
+              continue;
+            }
+            const double factor = a[row][col];
+            if (std::abs(factor) < 1e-12) {
+              continue;
+            }
+            for (int k = col; k < 4; ++k) {
+              a[row][k] -= factor * a[col][k];
+            }
+          }
+        }
+        out[0] = a[0][3];
+        out[1] = a[1][3];
+        out[2] = a[2][3];
+        return true;
+      };
 
-    const double cluster_gap_y = std::max(0.03, 0.5 * lane_reject_y_jump_);
-    double best_score = std::numeric_limits<double>::infinity();
-
-    auto evaluate_cluster = [&](std::size_t begin, std::size_t end) {
-      const int count = static_cast<int>(end - begin);
-      if (count < std::max(1, lane_min_points_)) {
-        return;
+    if (static_cast<int>(local_samples.size()) >= std::max(2, lane_min_points_)) {
+      double s0 = 0.0;
+      double sx = 0.0;
+      double sx2 = 0.0;
+      double sx3 = 0.0;
+      double sx4 = 0.0;
+      double sy = 0.0;
+      double sxy = 0.0;
+      double sx2y = 0.0;
+      for (const auto & sample : local_samples) {
+        const double dx = sample.x - target_x;
+        const double w = std::exp(-0.5 * (dx * dx) / (sigma * sigma));
+        const double x = sample.x;
+        const double y = sample.y;
+        s0 += w;
+        sx += w * x;
+        sx2 += w * x * x;
+        sx3 += w * x * x * x;
+        sx4 += w * x * x * x * x;
+        sy += w * y;
+        sxy += w * x * y;
+        sx2y += w * x * x * y;
       }
 
-      double fit_wsum = 0.0;
-      double fit_xsum = 0.0;
-      double fit_ysum = 0.0;
-      double fit_xxsum = 0.0;
-      double fit_xysum = 0.0;
-      for (std::size_t i = begin; i < end; ++i) {
-        const auto & sample = fit_samples[i];
-        const double w = sample.weight;
-        fit_wsum += w;
-        fit_xsum += w * sample.x;
-        fit_ysum += w * sample.y;
-        fit_xxsum += w * sample.x * sample.x;
-        fit_xysum += w * sample.x * sample.y;
+      double quad_a = 0.0;
+      double quad_b = 0.0;
+      double quad_c = 0.0;
+      bool quad_valid = false;
+      if (static_cast<int>(local_samples.size()) >= std::max(3, lane_min_points_)) {
+        double m[3][4] = {
+          {sx4, sx3, sx2, sx2y},
+          {sx3, sx2, sx, sxy},
+          {sx2, sx, s0, sy},
+        };
+        double out[3] = {0.0, 0.0, 0.0};
+        if (solve_3x3(m, out)) {
+          quad_a = out[0];
+          quad_b = out[1];
+          quad_c = out[2];
+          quad_valid = true;
+        }
       }
 
-      const double denom = fit_wsum * fit_xxsum - fit_xsum * fit_xsum;
-      if (!(fit_wsum > 1e-6) || std::abs(denom) <= 1e-6) {
-        return;
+      if (!quad_valid) {
+        const double denom = s0 * sx2 - sx * sx;
+        if (std::abs(denom) > 1e-9 && s0 > 1e-9) {
+          quad_b = (s0 * sxy - sx * sy) / denom;
+          quad_c = (sy - quad_b * sx) / s0;
+          quad_a = 0.0;
+          quad_valid = true;
+        }
       }
 
-      const double slope = (fit_wsum * fit_xysum - fit_xsum * fit_ysum) / denom;
-      const double intercept = (fit_ysum - slope * fit_xsum) / fit_wsum;
-      const double cluster_heading = std::atan(slope);
-
-      double rss = 0.0;
-      for (std::size_t i = begin; i < end; ++i) {
-        const auto & sample = fit_samples[i];
-        const double fit_y = slope * sample.x + intercept;
-        const double err = sample.y - fit_y;
-        rss += sample.weight * err * err;
-      }
-      const double cluster_rms = std::sqrt(std::max(0.0, rss / fit_wsum));
-      if (cluster_rms > lane_max_fit_rms_) {
-        return;
-      }
-
-      const double cluster_x = fit_xsum / fit_wsum;
-      const double cluster_y = fit_ysum / fit_wsum;
-      double score = std::abs(cluster_y);
-      if (prev_valid && prev_stamp.nanoseconds() > 0) {
-        score = std::abs(cluster_y - prev_y) +
-          0.20 * std::abs(normalize_angle(cluster_heading - prev_heading));
-      }
-
-      if (score < best_score) {
-        best_score = score;
-        best_x = cluster_x;
-        best_y = cluster_y;
-        best_heading = cluster_heading;
-        used_points = count;
-        found = true;
-      }
-    };
-
-    std::size_t cluster_begin = 0;
-    for (std::size_t i = 1; i <= fit_samples.size(); ++i) {
-      const bool split =
-        (i == fit_samples.size()) ||
-        (std::abs(fit_samples[i].y - fit_samples[i - 1].y) > cluster_gap_y);
-      if (split) {
-        evaluate_cluster(cluster_begin, i);
-        cluster_begin = i;
+      if (quad_valid) {
+        double rss = 0.0;
+        double wsum = 0.0;
+        for (const auto & sample : local_samples) {
+          const double dx = sample.x - target_x;
+          const double w = std::exp(-0.5 * (dx * dx) / (sigma * sigma));
+          const double fit_y = quad_a * sample.x * sample.x + quad_b * sample.x + quad_c;
+          const double err = sample.y - fit_y;
+          rss += w * err * err;
+          wsum += w;
+        }
+        const double fit_rms = (wsum > 1e-9)
+          ? std::sqrt(std::max(0.0, rss / wsum))
+          : std::numeric_limits<double>::infinity();
+        if (fit_rms <= lane_max_fit_rms_) {
+          best_x = target_x;
+          best_y = quad_a * target_x * target_x + quad_b * target_x + quad_c;
+          const double slope = 2.0 * quad_a * target_x + quad_b;
+          best_heading = std::atan(slope);
+          const double curvature = (2.0 * quad_a) /
+            std::pow(1.0 + slope * slope, 1.5);
+          best_curve_steer = std::atan(car_L * curvature) * g_steergain * steer_sign_;
+          best_curve_valid = std::isfinite(best_curve_steer);
+          used_points = static_cast<int>(local_samples.size());
+          found = true;
+        }
       }
     }
   }
@@ -333,6 +378,12 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
         best_y = (1.0 - alpha) * prev_y + alpha * best_y;
         best_heading = normalize_angle(
           prev_heading + alpha * normalize_angle(best_heading - prev_heading));
+        if (prev_curve_valid && best_curve_valid) {
+          best_curve_steer = (1.0 - alpha) * prev_curve_steer + alpha * best_curve_steer;
+        } else if (prev_curve_valid) {
+          best_curve_steer = prev_curve_steer;
+          best_curve_valid = true;
+        }
       }
     }
   }
@@ -343,6 +394,8 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     lane_center_x_ = best_x;
     lane_center_y_ = best_y;
     lane_center_heading_ = best_heading;
+    lane_center_curve_steer_ = best_curve_steer;
+    lane_center_curve_valid_ = best_curve_valid;
     lane_center_points_ = used_points;
     lane_center_stamp_ = msg->header.stamp;
   } else {
@@ -358,6 +411,8 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
     if (!keep_prev) {
       has_lane_center_ = false;
       lane_center_heading_ = 0.0;
+      lane_center_curve_steer_ = 0.0;
+      lane_center_curve_valid_ = false;
       lane_center_points_ = 0;
     }
   }
@@ -395,7 +450,8 @@ int GlobalControlNode::find_nearest_index_windowed(
   double map_x, double map_y,
   int last_idx,
   int back_window,
-  int forward_window) const
+  int forward_window,
+  int extra_adv_limit) const
 {
   const int N = static_cast<int>(path_map.poses.size());
   if (N <= 0) return 0;
@@ -419,7 +475,8 @@ int GlobalControlNode::find_nearest_index_windowed(
   }
 
   if (strict_path_order_) {
-    const int max_adv = std::max(1, max_index_advance_per_cycle_);
+    const int max_adv =
+      std::max(1, max_index_advance_per_cycle_ + std::max(0, extra_adv_limit));
     const int max_back = std::max(0, max_index_backtrack_per_cycle_);
     best_i = std::clamp(best_i, std::max(0, clamped_last - max_back), clamped_last + max_adv);
   }
@@ -432,6 +489,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
   const nav_msgs::msg::Path & path_map,
   double map_x, double map_y, double map_yaw,
   double lookahead_dist,
+  int extra_adv_limit,
+  int extra_tgt_limit,
   Point2D & target_base,
   geometry_msgs::msg::Point & target_map_out,
   double & actual_ld)
@@ -448,7 +507,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
   constexpr int kFwd  = 100; // 경로가 촘촘하면 줄여도 됨 
 
   // 주변 탐색 후 가까운 점 인덱스 찾기 (앞방향 누적거리 바탕으로 탐색 범위 조절)
-  last_nearest_idx_ = find_nearest_index_windowed(path_map, map_x, map_y, last_nearest_idx_, kBack, kFwd);
+  last_nearest_idx_ = find_nearest_index_windowed(
+    path_map, map_x, map_y, last_nearest_idx_, kBack, kFwd, extra_adv_limit);
 
   // 누적거리로 lookahead index 찾기 (nearest부터 앞으로만)
   double acc = 0.0;
@@ -470,7 +530,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
 
   if (strict_path_order_) {
     last_target_idx_ = std::clamp(last_target_idx_, 0, N - 1);
-    const int max_adv_tgt = std::max(1, max_target_advance_per_cycle_);
+    const int max_adv_tgt =
+      std::max(1, max_target_advance_per_cycle_ + std::max(0, extra_tgt_limit));
     const int max_back_tgt = std::max(0, max_target_backtrack_per_cycle_);
     target_idx = std::clamp(
       target_idx,
@@ -661,14 +722,104 @@ void GlobalControlNode::on_timer()
 
   const auto & path = latest_path_.value();
   const auto & pose = latest_pose_.value();
+  if (!pose.header.frame_id.empty() && !path.header.frame_id.empty() &&
+      pose.header.frame_id != path.header.frame_id) {
+    RCLCPP_ERROR_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Pose/path frame mismatch: pose='%s' path='%s'",
+      pose.header.frame_id.c_str(),
+      path.header.frame_id.c_str());
+    return;
+  }
+
+  const auto publish_safe_stop =
+    [&]() {
+      ackermann_msgs::msg::AckermannDriveStamped cmd;
+      cmd.header.stamp = now;
+      cmd.drive.speed = 0.0;
+      cmd.drive.steering_angle = 0.0;
+      cmd_pub_->publish(cmd);
+      prev_speed_cmd_ = 0.0;
+      prev_steer_cmd_ = 0.0;
+      lane_steer_lp_ = 0.0;
+    };
+
+  if (pose.header.stamp.sec == 0 && pose.header.stamp.nanosec == 0) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Stopping control: pose stamp is invalid");
+    publish_safe_stop();
+    return;
+  }
+
+  const double raw_pose_age = (now - rclcpp::Time(pose.header.stamp)).seconds();
+  if (!std::isfinite(raw_pose_age)) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "Stopping control: pose age is invalid");
+    publish_safe_stop();
+    return;
+  }
+
+  const double pose_age = std::max(0.0, raw_pose_age);
+  if (pose_age > pose_stop_threshold_s_) {
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 1000,
+      "Stopping control: pose stale age=%.3f s exceeds stop threshold %.3f s",
+      pose_age,
+      pose_stop_threshold_s_);
+    publish_safe_stop();
+    return;
+  }
+
+  const bool pose_aging = pose_age > pose_aging_threshold_s_;
+  const bool pose_stale = pose_age > pose_stale_threshold_s_;
+  int extra_adv_limit = 0;
+  int extra_tgt_limit = 0;
+  if (pose_age_relax_index_limit_enable_ && pose_aging) {
+    const double excess = pose_age - pose_aging_threshold_s_;
+    const int extra = static_cast<int>(std::lround(
+      excess * std::max(0.0, pose_age_relax_gain_) * std::max(1.0, control_rate_hz_)));
+    extra_adv_limit = std::clamp(extra, 0, std::max(0, pose_age_relax_extra_adv_max_));
+    extra_tgt_limit = std::clamp(extra * 2, 0, std::max(0, pose_age_relax_extra_tgt_max_));
+  }
 
   // pose is already in map frame (/global_pose)
-  const double x = pose.pose.position.x;
-  const double y = pose.pose.position.y;
-  const double yaw = yaw_from_quat(pose.pose.orientation);
+  const double pose_x = pose.pose.position.x;
+  const double pose_y = pose.pose.position.y;
+  const double pose_yaw = yaw_from_quat(pose.pose.orientation);
+  const double ctrl_x = pose_x + std::cos(pose_yaw) * control_point_x_offset_;
+  const double ctrl_y = pose_y + std::sin(pose_yaw) * control_point_x_offset_;
 
-  const double ctrl_x = x + std::cos(yaw) * control_point_x_offset_;
-  const double ctrl_y = y + std::sin(yaw) * control_point_x_offset_;
+  bool lane_state_valid = false;
+  double lane_state_y = 0.0;
+  double lane_state_heading = 0.0;
+  int lane_state_points = 0;
+  rclcpp::Time lane_state_stamp;
+  if (lane_enable_) {
+    std::lock_guard<std::mutex> lock(lane_mtx_);
+    lane_state_valid = has_lane_center_;
+    lane_state_y = lane_center_y_;
+    lane_state_heading = lane_center_heading_;
+    lane_state_points = lane_center_points_;
+    lane_state_stamp = lane_center_stamp_;
+  }
+
+  double lane_error_mag = 0.0;
+  if (lane_state_valid && lane_state_stamp.nanoseconds() > 0) {
+    const double lane_age = (now - lane_state_stamp).seconds();
+    const bool lane_fresh =
+      std::isfinite(lane_age) &&
+      lane_age >= 0.0 &&
+      lane_age <= lane_timeout_s_;
+    const bool lane_support =
+      lane_state_points >= std::max(6, lane_min_points_ + 2);
+    const bool lane_heading_ok =
+      std::abs(lane_state_heading) <= (25.0 * M_PI / 180.0);
+    if (lane_fresh && lane_support && lane_heading_ok) {
+      lane_error_mag = std::abs(lane_state_y + lane_y_bias_);
+    }
+  }
 
   // stop if near goal (last path point)
   if (stop_at_goal_ && !path.poses.empty())
@@ -682,7 +833,7 @@ void GlobalControlNode::on_timer()
     }
 
     const auto & goal = path.poses.back().pose.position;
-    const double dist_to_goal = std::hypot(x - goal.x, y - goal.y);
+    const double dist_to_goal = std::hypot(pose_x - goal.x, pose_y - goal.y);
     if (allow_goal_stop && dist_to_goal <= goal_stop_dist_)
     {
       goal_reached_ = true;
@@ -705,7 +856,7 @@ void GlobalControlNode::on_timer()
       goal_pt.z = goal.z;
       if (publish_markers_) {
         publish_target_marker_map(goal_pt, frame_id);
-        publish_robot_pose_marker_map(x, y, yaw, frame_id);
+        publish_robot_pose_marker_map(pose_x, pose_y, pose_yaw, frame_id);
       }
       return;
     }
@@ -715,52 +866,15 @@ void GlobalControlNode::on_timer()
   geometry_msgs::msg::Point target_map{};
   double actual_ld = 0.0;
 
-  // 1-pass (기본 Ld)
   double Ld_cmd = lookahead_distance_;
-  if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                            target_base, target_map, actual_ld))
+  if (!compute_lookahead_target_base_windowed(
+        path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
+        extra_adv_limit, extra_tgt_limit,
+        target_base, target_map, actual_ld))
   {
     if (strict_path_order_) return;
-    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
+    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
                                        target_base, target_map, actual_ld)) return;
-  }
-  Point2D target_base_1 = target_base;
-  geometry_msgs::msg::Point target_map_1 = target_map;
-  double actual_ld_1 = actual_ld;
-
-  // curvature estimate
-  const double L1 = std::max(1e-3, actual_ld);
-  const double curv_est = (2.0 * target_base.x) / (L1 * L1);
-
-  // adaptive Ld
-  const double k_ld = 1.2;
-  const double Ld_adapt = std::clamp(
-    max_lookahead_ / (1.0 + k_ld * std::abs(curv_est)),
-    min_lookahead_, max_lookahead_);
-
-  Ld_cmd = 0.7 * prev_Ld + 0.3 * Ld_adapt;
-  prev_Ld = Ld_cmd;
-
-  // 2-pass
-  if (!compute_lookahead_target_base_windowed(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                              target_base, target_map, actual_ld))
-  {
-    if (!strict_path_order_) {
-      // windowed 실패 → global search로라도 한번 더 시도
-      if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, yaw, Ld_cmd,
-                                        target_base, target_map, actual_ld))
-      {
-        // 그래도 실패하면 1-pass 유지
-        target_base = target_base_1;
-        target_map  = target_map_1;
-        actual_ld   = actual_ld_1;
-      }
-    } else {
-      // strict 모드에서는 경로 순서를 깨지 않도록 1-pass 유지
-      target_base = target_base_1;
-      target_map  = target_map_1;
-      actual_ld   = actual_ld_1;
-    }
   }
 
   // marker in map frame
@@ -769,7 +883,7 @@ void GlobalControlNode::on_timer()
     : (path.header.frame_id.empty() ? "map" : path.header.frame_id);
   if (publish_markers_) {
     publish_target_marker_map(target_map, frame_id);
-    publish_robot_pose_marker_map(x, y, yaw, frame_id);
+    publish_robot_pose_marker_map(pose_x, pose_y, pose_yaw, frame_id);
   }
 
 
@@ -789,12 +903,14 @@ void GlobalControlNode::on_timer()
   int lane_debug_points = 0;
   std::string lane_debug_reason = "disabled";
 
-  // lane centerline correction (optional)
+  // lane centerline departure guard (optional)
   if (lane_enable_) {
     bool has = false;
     double lx = 0.0;
     double ly = 0.0;
     double lheading = 0.0;
+    double lcurve_steer = 0.0;
+    bool lcurve_valid = false;
     int lane_points = 0;
     rclcpp::Time lstamp;
     {
@@ -803,6 +919,8 @@ void GlobalControlNode::on_timer()
       lx = lane_center_x_;
       ly = lane_center_y_;
       lheading = lane_center_heading_;
+      lcurve_steer = lane_center_curve_steer_;
+      lcurve_valid = lane_center_curve_valid_;
       lane_points = lane_center_points_;
       lstamp = lane_center_stamp_;
     }
@@ -847,27 +965,83 @@ void GlobalControlNode::on_timer()
         ly_bias -= std::copysign(deadband, ly_bias);
       }
 
-      double lane_raw = (lane_kp_ * ly_bias + lane_heading_kp_ * lheading) * steer_sign_;
-      lane_raw = std::clamp(lane_raw, -lane_max_add_, lane_max_add_);
-      if (lane_consistency_enable_ &&
-          std::abs(pp_steer) >= lane_consistency_min_pp_rad_ &&
-          std::abs(lane_raw) >= lane_consistency_min_lane_rad_ &&
-          (pp_steer * lane_raw < 0.0))
-      {
-        lane_ok = false;
-        lane_debug_reason = "oppose_pp";
-      } else {
+      const double lane_heading =
+        lane_heading_kp_ * lheading * steer_sign_ * lane_turn_heading_scale_;
+      double lane_guard =
+        (lane_kp_ * ly_bias * steer_sign_) + lane_heading;
+      lane_guard = std::clamp(lane_guard, -lane_max_add_, lane_max_add_);
+
+      steer_cmd = pp_steer;
+      lane_steer_lp_ = 0.0;
+
+      const double lane_lateral = lane_kp_ * ly_bias * steer_sign_;
+      const bool large_lane_error =
+        std::abs(ly_bias) >= std::max(lane_guard_activation_y_, lane_inside_guard_y_);
+      const bool strong_lane_support =
+        lane_points >= std::max(6, lane_min_points_ + 2);
+      const bool lane_heading_stable =
+        std::abs(lheading) <= (25.0 * M_PI / 180.0);
+      const bool inside_cutting =
+        lane_use_curve_cap_ &&
+        large_lane_error &&
+        strong_lane_support &&
+        lane_heading_stable &&
+        (std::abs(ly_bias) >= lane_curve_cap_inside_y_) &&
+        (pp_steer * lane_lateral < 0.0);
+
+      if (lcurve_valid && inside_cutting && (pp_steer * lcurve_steer > 0.0)) {
+        double curve_cap =
+          std::min(max_angular_z_, std::abs(lcurve_steer) + lane_curve_cap_margin_rad_);
+        // Keep PP dominant: centerline may trim an aggressive turn, but should not replace it.
+        curve_cap = std::max(curve_cap, 0.75 * std::abs(pp_steer));
+        if ((std::abs(steer_cmd) - curve_cap) > 0.03) {
+          steer_cmd = std::copysign(curve_cap, pp_steer);
+          lane_steer_lp_ = steer_cmd - pp_steer;
+          lane_debug_reason = "curve_cap";
+        }
+      }
+
+      if (lane_consistency_enable_) {
+        const double abs_pp = std::abs(steer_cmd);
+        const double abs_guard = std::abs(lane_guard);
+        const bool pp_turning = abs_pp >= lane_consistency_min_pp_rad_;
+        const bool lane_guard_valid = abs_guard >= lane_consistency_min_lane_rad_;
+        const bool away_from_center =
+          large_lane_error &&
+          strong_lane_support &&
+          lane_heading_stable &&
+          pp_turning &&
+          lane_guard_valid &&
+          (steer_cmd * lane_guard < 0.0);
+
+        if (away_from_center) {
+          const double soft_y = std::max(deadband, lane_inside_guard_y_);
+          const double hard_y = std::max(soft_y + 1e-3, lane_large_error_y_);
+          double severity = 1.0;
+          if (hard_y > soft_y) {
+            severity = std::clamp((std::abs(ly_bias) - soft_y) / (hard_y - soft_y), 0.0, 1.0);
+          }
+
+          const double reduction_gain = 0.5 * std::max(0.0, lane_departure_reduction_gain_);
+          const double reduce_mag = severity * abs_guard * reduction_gain;
+          double constrained_mag = std::max(0.75 * abs_pp, abs_pp - reduce_mag);
+          if (severity >= 0.999) {
+            const double hard_cap =
+              std::max(0.55, lane_departure_hard_cap_ratio_) * abs_pp;
+            constrained_mag = std::min(constrained_mag, hard_cap);
+          }
+          steer_cmd = std::copysign(constrained_mag, steer_cmd);
+          lane_steer_lp_ = steer_cmd - pp_steer;
+          lane_debug_reason = severity >= 0.999 ? "limit_hard" : "limit_soft";
+        } else if (lane_debug_reason.empty() || lane_debug_reason == "disabled") {
+          lane_debug_reason = "ok";
+        }
+      } else if (lane_debug_reason.empty() || lane_debug_reason == "disabled") {
         lane_debug_reason = "ok";
-        const double alpha = std::clamp(lane_alpha_, 0.0, 1.0);
-        lane_steer_lp_ = (1.0 - alpha) * lane_steer_lp_ + alpha * lane_raw;
       }
     } else {
+      lane_steer_lp_ = 0.0;
       lane_debug_reason = lane_debug_reason.empty() ? "invalid" : lane_debug_reason;
-    }
-
-    if (!lane_ok) {
-      const double decay = std::clamp(lane_decay_, 0.0, 1.0);
-      lane_steer_lp_ *= decay;
     }
 
     lane_debug_ok = lane_ok;
@@ -875,7 +1049,6 @@ void GlobalControlNode::on_timer()
     lane_debug_y = ly;
     lane_debug_heading = lheading;
     lane_debug_points = lane_points;
-    steer_cmd += lane_steer_lp_;
   } else {
     lane_steer_lp_ = 0.0;
   }
@@ -885,7 +1058,7 @@ void GlobalControlNode::on_timer()
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "steer_dbg pp=%.3f lane=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
+      "steer_dbg pp=%.3f guard=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
       pp_steer,
       lane_steer_lp_,
       steer_cmd,
@@ -900,14 +1073,21 @@ void GlobalControlNode::on_timer()
       lane_debug_reason.c_str());
   }
 
-  // rate limit
-  const double max_rate = 1.2; // rad/s (튜닝 포인트)
-  const double max_step = max_rate * dt;
-  steer_cmd = std::clamp(steer_cmd, prev_steer_cmd_ - max_step, prev_steer_cmd_ + max_step);
+  {
+    const double steer_alpha = std::clamp(steer_cmd_alpha_, 0.0, 1.0);
+    const double steer_filtered =
+      (1.0 - steer_alpha) * prev_steer_cmd_ + steer_alpha * steer_cmd;
+    const double max_rate = std::max(0.1, steer_cmd_max_rate_);
+    const double max_step = max_rate * dt;
+    steer_cmd = std::clamp(
+      steer_filtered,
+      prev_steer_cmd_ - max_step,
+      prev_steer_cmd_ + max_step);
+  }
 
   // (선택) sign flip guard: 반대방향 급변 더 강하게 제한
   if ((prev_steer_cmd_ > 0.05 && steer_cmd < -0.05) || (prev_steer_cmd_ < -0.05 && steer_cmd > 0.05)) {
-    const double flip_rate = 0.6; // 더 보수적으로
+    const double flip_rate = std::max(0.05, steer_cmd_flip_rate_);
     const double flip_step = flip_rate * dt;
     steer_cmd = std::clamp(steer_cmd, prev_steer_cmd_ - flip_step, prev_steer_cmd_ + flip_step);
   }
@@ -939,33 +1119,28 @@ void GlobalControlNode::on_timer()
       (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
   }
   double speed_scale = 1.0;
-  std::string speed_debug_reason = "none";
+  std::string speed_debug_reason = "target_heading";
   if (adaptive_speed_enable_) {
-    const double abs_steer = std::abs(steer_cmd);
-    if (steer_slow_full_rad_ > steer_slow_start_rad_ && abs_steer > steer_slow_start_rad_) {
+    const double target_heading_error =
+      std::abs(std::atan2(target_base.x, std::max(1e-3, target_base.y)));
+    if (target_heading_slow_full_rad_ > target_heading_slow_start_rad_ &&
+        target_heading_error > target_heading_slow_start_rad_) {
       const double t = std::clamp(
-        (abs_steer - steer_slow_start_rad_) /
-        (steer_slow_full_rad_ - steer_slow_start_rad_),
+        (target_heading_error - target_heading_slow_start_rad_) /
+        (target_heading_slow_full_rad_ - target_heading_slow_start_rad_),
         0.0, 1.0);
-      const double steer_scale = 1.0 - t * (1.0 - steer_slow_min_scale_);
-      if (steer_scale < speed_scale) {
-        speed_scale = steer_scale;
-        speed_debug_reason = "steer";
-      }
+      speed_scale = 1.0 - t * (1.0 - target_heading_min_scale_);
     }
-    if (lane_enable_) {
-      if (!lane_debug_ok) {
-        if (lane_invalid_speed_scale_ < speed_scale) {
-          speed_scale = lane_invalid_speed_scale_;
-          speed_debug_reason = "lane_invalid";
-        }
-      } else if (std::abs(lane_debug_y) > lane_large_error_y_) {
-        if (lane_large_error_speed_scale_ < speed_scale) {
-          speed_scale = lane_large_error_speed_scale_;
-          speed_debug_reason = "lane_large_y";
-        }
-      }
-    }
+  }
+  if (lane_error_mag > lane_speed_slow_start_y_ &&
+      lane_speed_slow_full_y_ > lane_speed_slow_start_y_) {
+    const double t = std::clamp(
+      (lane_error_mag - lane_speed_slow_start_y_) /
+      (lane_speed_slow_full_y_ - lane_speed_slow_start_y_),
+      0.0, 1.0);
+    const double lane_speed_scale = 1.0 - t * (1.0 - lane_speed_min_scale_);
+    speed_scale = std::min(speed_scale, lane_speed_scale);
+    speed_debug_reason = "target_heading+lane";
   }
 
   double target_v = 0.0;
@@ -990,6 +1165,24 @@ void GlobalControlNode::on_timer()
     prev_speed_cmd_ = v;
   }
 
+  if (pose_stale && pose_stale_limit_speed_enable_) {
+    v = std::min(v, std::max(0.0, pose_stale_limit_speed_mps_));
+    prev_speed_cmd_ = v;
+    speed_debug_reason += "+pose_stale";
+  }
+
+  if (control_debug_logs_) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 500,
+      "pose_dbg age=%.3f stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d)",
+      pose_age,
+      pose_stale ? 1 : 0,
+      extra_adv_limit,
+      extra_tgt_limit,
+      last_nearest_idx_,
+      last_target_idx_);
+  }
+
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
@@ -1007,6 +1200,7 @@ void GlobalControlNode::on_timer()
   cmd.drive.steering_angle = steer_cmd;
   cmd_pub_->publish(cmd);
 
+  control_debug_logs_ = get_parameter("control_debug_logs").as_bool();
   steer_debug_ = get_parameter("steer_debug").as_bool();
 
 }
@@ -1016,9 +1210,13 @@ void GlobalControlNode::LoadParam()
   try
   {
     YAML::Node node = YAML::LoadFile(config_file_);
-    std::cout << "Loading GlobalControl Parameter from YAML File: "
-              << config_file_ << std::endl;
+    if (control_debug_logs_) {
+      std::cout << "Loading GlobalControl Parameter from YAML File: "
+                << config_file_ << std::endl;
+    }
 
+    if (node["control_debug_logs"])
+      control_debug_logs_ = node["control_debug_logs"].as<bool>();
     if (node["lookahead_distance"])
       lookahead_distance_ = node["lookahead_distance"].as<double>();
     if (node["min_lookahead"])
@@ -1070,8 +1268,6 @@ void GlobalControlNode::LoadParam()
       lane_kp_            = node["lane_kp"].as<double>();
     if (node["lane_max_add"])
       lane_max_add_       = node["lane_max_add"].as<double>();
-    if (node["lane_alpha"])
-      lane_alpha_         = node["lane_alpha"].as<double>();
     if (node["lane_timeout_s"])
       lane_timeout_s_     = node["lane_timeout_s"].as<double>();
     if (node["lane_min_x"])
@@ -1086,8 +1282,6 @@ void GlobalControlNode::LoadParam()
       lane_max_abs_y_     = node["lane_max_abs_y"].as<double>();
     if (node["lane_min_points"])
       lane_min_points_    = node["lane_min_points"].as<int>();
-    if (node["lane_decay"])
-      lane_decay_         = node["lane_decay"].as<double>();
     if (node["lane_y_bias"])
       lane_y_bias_        = node["lane_y_bias"].as<double>();
     if (node["lane_heading_kp"])
@@ -1112,26 +1306,82 @@ void GlobalControlNode::LoadParam()
       lane_consistency_min_pp_rad_ = node["lane_consistency_min_pp_rad"].as<double>();
     if (node["lane_consistency_min_lane_rad"])
       lane_consistency_min_lane_rad_ = node["lane_consistency_min_lane_rad"].as<double>();
+    if (node["lane_turn_heading_scale"])
+      lane_turn_heading_scale_ = node["lane_turn_heading_scale"].as<double>();
+    if (node["lane_guard_activation_y"])
+      lane_guard_activation_y_ = node["lane_guard_activation_y"].as<double>();
+    if (node["lane_inside_guard_y"])
+      lane_inside_guard_y_ = node["lane_inside_guard_y"].as<double>();
+    if (node["lane_departure_reduction_gain"])
+      lane_departure_reduction_gain_ = node["lane_departure_reduction_gain"].as<double>();
+    if (node["lane_departure_hard_cap_ratio"])
+      lane_departure_hard_cap_ratio_ = node["lane_departure_hard_cap_ratio"].as<double>();
+    if (node["lane_use_curve_cap"])
+      lane_use_curve_cap_ = node["lane_use_curve_cap"].as<bool>();
+    if (node["lane_curve_cap_margin_rad"])
+      lane_curve_cap_margin_rad_ = node["lane_curve_cap_margin_rad"].as<double>();
+    if (node["lane_curve_cap_inside_y"])
+      lane_curve_cap_inside_y_ = node["lane_curve_cap_inside_y"].as<double>();
+    if (node["lane_speed_slow_start_y"])
+      lane_speed_slow_start_y_ = node["lane_speed_slow_start_y"].as<double>();
+    if (node["lane_speed_slow_full_y"])
+      lane_speed_slow_full_y_ = node["lane_speed_slow_full_y"].as<double>();
+    if (node["lane_speed_min_scale"])
+      lane_speed_min_scale_ = node["lane_speed_min_scale"].as<double>();
     if (node["adaptive_speed_enable"])
       adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
-    if (node["steer_slow_start_rad"])
-      steer_slow_start_rad_ = node["steer_slow_start_rad"].as<double>();
-    if (node["steer_slow_full_rad"])
-      steer_slow_full_rad_ = node["steer_slow_full_rad"].as<double>();
-    if (node["steer_slow_min_scale"])
-      steer_slow_min_scale_ = node["steer_slow_min_scale"].as<double>();
-    if (node["lane_invalid_speed_scale"])
-      lane_invalid_speed_scale_ = node["lane_invalid_speed_scale"].as<double>();
+    if (node["target_heading_slow_start_deg"])
+      target_heading_slow_start_rad_ =
+        node["target_heading_slow_start_deg"].as<double>() * M_PI / 180.0;
+    else if (node["path_curvature_slow_start"])
+      target_heading_slow_start_rad_ = node["path_curvature_slow_start"].as<double>();
+    else if (node["steer_slow_start_rad"])
+      target_heading_slow_start_rad_ = node["steer_slow_start_rad"].as<double>();
+    if (node["target_heading_slow_full_deg"])
+      target_heading_slow_full_rad_ =
+        node["target_heading_slow_full_deg"].as<double>() * M_PI / 180.0;
+    else if (node["path_curvature_slow_full"])
+      target_heading_slow_full_rad_ = node["path_curvature_slow_full"].as<double>();
+    else if (node["steer_slow_full_rad"])
+      target_heading_slow_full_rad_ = node["steer_slow_full_rad"].as<double>();
+    if (node["target_heading_min_scale"])
+      target_heading_min_scale_ = node["target_heading_min_scale"].as<double>();
+    else if (node["path_curvature_min_scale"])
+      target_heading_min_scale_ = node["path_curvature_min_scale"].as<double>();
+    else if (node["steer_slow_min_scale"])
+      target_heading_min_scale_ = node["steer_slow_min_scale"].as<double>();
     if (node["lane_large_error_y"])
       lane_large_error_y_ = node["lane_large_error_y"].as<double>();
-    if (node["lane_large_error_speed_scale"])
-      lane_large_error_speed_scale_ = node["lane_large_error_speed_scale"].as<double>();
+    if (node["steer_cmd_alpha"])
+      steer_cmd_alpha_ = node["steer_cmd_alpha"].as<double>();
+    if (node["steer_cmd_max_rate"])
+      steer_cmd_max_rate_ = node["steer_cmd_max_rate"].as<double>();
+    if (node["steer_cmd_flip_rate"])
+      steer_cmd_flip_rate_ = node["steer_cmd_flip_rate"].as<double>();
     if (node["speed_cmd_alpha"])
       speed_cmd_alpha_ = node["speed_cmd_alpha"].as<double>();
     if (node["speed_cmd_max_up_per_s"])
       speed_cmd_max_up_per_s_ = node["speed_cmd_max_up_per_s"].as<double>();
     if (node["speed_cmd_max_down_per_s"])
       speed_cmd_max_down_per_s_ = node["speed_cmd_max_down_per_s"].as<double>();
+    if (node["pose_aging_threshold_s"])
+      pose_aging_threshold_s_ = node["pose_aging_threshold_s"].as<double>();
+    if (node["pose_stale_threshold_s"])
+      pose_stale_threshold_s_ = node["pose_stale_threshold_s"].as<double>();
+    if (node["pose_stop_threshold_s"])
+      pose_stop_threshold_s_ = node["pose_stop_threshold_s"].as<double>();
+    if (node["pose_age_relax_index_limit_enable"])
+      pose_age_relax_index_limit_enable_ = node["pose_age_relax_index_limit_enable"].as<bool>();
+    if (node["pose_age_relax_gain"])
+      pose_age_relax_gain_ = node["pose_age_relax_gain"].as<double>();
+    if (node["pose_age_relax_extra_adv_max"])
+      pose_age_relax_extra_adv_max_ = node["pose_age_relax_extra_adv_max"].as<int>();
+    if (node["pose_age_relax_extra_tgt_max"])
+      pose_age_relax_extra_tgt_max_ = node["pose_age_relax_extra_tgt_max"].as<int>();
+    if (node["pose_stale_limit_speed_enable"])
+      pose_stale_limit_speed_enable_ = node["pose_stale_limit_speed_enable"].as<bool>();
+    if (node["pose_stale_limit_speed_mps"])
+      pose_stale_limit_speed_mps_ = node["pose_stale_limit_speed_mps"].as<double>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
@@ -1159,7 +1409,9 @@ void GlobalControlNode::LoadParam()
     if (node["control_rate_hz"])
       control_rate_hz_    = node["control_rate_hz"].as<double>();
 
-    std::cout << "Success to Load GlobalControl Parameter!" << std::endl;
+    if (control_debug_logs_) {
+      std::cout << "Success to Load GlobalControl Parameter!" << std::endl;
+    }
   }
   catch (const std::exception & e)
   {
