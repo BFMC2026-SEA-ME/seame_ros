@@ -63,17 +63,6 @@ Visualization Manager:
       Alpha: 1
     - Class: rviz_default_plugins/Pose
       Enabled: true
-      Name: Planning Raw Pose
-      Topic:
-        Value: /global_pose_raw
-      Color: 255; 255; 0
-      Shaft Length: 0.28
-      Shaft Radius: 0.015
-      Head Length: 0.08
-      Head Radius: 0.035
-      Alpha: 0.8
-    - Class: rviz_default_plugins/Pose
-      Enabled: true
       Name: PF Raw Pose
       Topic:
         Value: /global_pose_pf_raw
