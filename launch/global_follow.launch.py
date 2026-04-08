@@ -100,6 +100,7 @@ def generate_launch_description() -> LaunchDescription:
         parameters=[{
             "use_sim_time": use_sim_time,
             "use_gps": LaunchConfiguration("use_gps"),
+            "publish_visual_debug_topics": LaunchConfiguration("use_rviz"),
         }],
     )
 

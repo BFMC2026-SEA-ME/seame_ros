@@ -162,6 +162,7 @@ struct LanePFConfig
   std::string odom_topic = "/odometry/filtered";
   std::string lane_center_topic = "/lane_points_base";
   std::string global_pose_stamped_topic = "/global_pose";
+  bool publish_visual_debug_topics = true;
   bool use_gps = false;
   std::string gps_topic = "/gps";
   double gps_position_sigma_m = 0.25;
@@ -303,6 +304,8 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
     assign_yaml_if_present(node, "lane_center_topic", cfg.lane_center_topic);
     assign_yaml_if_present(
       node, "global_pose_stamped_topic", cfg.global_pose_stamped_topic);
+    assign_yaml_if_present(
+      node, "publish_visual_debug_topics", cfg.publish_visual_debug_topics);
     assign_yaml_if_present(node, "use_gps", cfg.use_gps);
     assign_yaml_if_present(node, "gps_topic", cfg.gps_topic);
     assign_yaml_if_present(node, "gps_position_sigma_m", cfg.gps_position_sigma_m);
@@ -1424,6 +1427,8 @@ public:
     rng_(std::random_device{}())
   {
     cfg_ = load_lane_pf_config(config_file_path_);
+    cfg_.publish_visual_debug_topics =
+      this->declare_parameter("publish_visual_debug_topics", cfg_.publish_visual_debug_topics);
     cfg_.use_gps = this->declare_parameter("use_gps", cfg_.use_gps);
     if (cfg_.use_gps) {
       cfg_.gps_topic = this->declare_parameter("gps_topic", cfg_.gps_topic);
@@ -1556,9 +1561,11 @@ public:
       cfg_.global_path_topic,
       rclcpp::QoS(10),
       std::bind(&LanePFLocalizer::path_callback, this, _1));
-    if (cfg_.use_gps) {
+    if (cfg_.use_gps && cfg_.publish_visual_debug_topics) {
       gps_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
         "/global_pose_gps_raw", 10);
+    }
+    if (cfg_.use_gps) {
       gps_sub_ = this->create_subscription<GpsMsg>(
         cfg_.gps_topic,
         rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
@@ -1567,12 +1574,14 @@ public:
 
     global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
       cfg_.global_pose_stamped_topic, 10);
-    raw_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
-      "/global_pose_pf_raw", 10);
-    path_filtered_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
-      "/global_pose_pf_path_filtered", 10);
-    particles_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
-      "/lane_pf_particles", 10);
+    if (cfg_.publish_visual_debug_topics) {
+      raw_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+        "/global_pose_pf_raw", 10);
+      path_filtered_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+        "/global_pose_pf_path_filtered", 10);
+      particles_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
+        "/lane_pf_particles", 10);
+    }
 
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
   }
@@ -2199,7 +2208,9 @@ private:
     geometry_msgs::msg::PoseStamped gps_pose_msg;
     gps_pose_msg.header = gps_msg->header;
     gps_pose_msg.pose = gps_msg->pose.pose;
-    gps_pose_pub_->publish(gps_pose_msg);
+    if (gps_pose_pub_) {
+      gps_pose_pub_->publish(gps_pose_msg);
+    }
 
     GpsMeasurement gps;
     gps.stamp = rclcpp::Time(gps_msg->header.stamp);
@@ -3088,6 +3099,9 @@ private:
     auto publish_debug_pose =
       [&](const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr &pub,
           const LanePFPoseEstimate &pose) {
+        if (!pub) {
+          return;
+        }
         geometry_msgs::msg::PoseStamped pose_msg;
         pose_msg.header = msg.header;
         pose_msg.pose.position.x = pose.x;
@@ -3286,7 +3300,7 @@ private:
       }
     }
 
-    if (particles_pub_->get_subscription_count() > 0) {
+    if (particles_pub_ && particles_pub_->get_subscription_count() > 0) {
       geometry_msgs::msg::PoseArray pa;
       pa.header = msg.header;
       pa.poses.reserve(cfg_.num_particles);
