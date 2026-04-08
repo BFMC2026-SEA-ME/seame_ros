@@ -21,7 +21,13 @@ planning_graphml_path: "src/map/bfmc/track.graphml"
 
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
-planning_default_path_file: "src/map/bfmc/precomputed_path_start_point.csv"
+
+# 시작 위치 고정 상태 
+# planning_default_path_file: "src/map/bfmc/precomputed_path_start_point.csv"
+
+# 91번 랜덤포인트 패스 시작 
+planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
+
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"
@@ -75,10 +81,6 @@ planning_odom_frame: "odom"
 # odom 입력 토픽
 # map->odom 정렬과 raw global pose 계산에 사용한다.
 planning_odom_topic: "/odometry/filtered"
-
-# global_planning이 publish하는 raw pose 토픽
-# PF가 publish하는 /global_pose와 충돌하지 않도록 기본값은 /global_pose_raw로 둔다.
-planning_global_pose_topic: "/global_pose_raw"
 
 # 그래프 경로에서 허용할 최대 꺾임 각도 [deg]
 # 값 ↓ : 급회전 edge를 더 공격적으로 배제
@@ -280,6 +282,18 @@ lane_guard_activation_y: 0.05
 
 # 이 정도 lateral 오차부터 PP departure guard를 시작 [m]
 lane_inside_guard_y: 0.02
+
+# path가 차선 가장자리로 붙어 있어도 centerline 방향으로 추가 조향을 줄지 여부
+lane_centering_assist_enable: true
+
+# 이 lateral 오차 이상이면 centerline 기반 추가 조향 시작 [m]
+lane_centering_assist_y: 0.035
+
+# centerline 기반 추가 조향 gain
+lane_centering_assist_gain: 0.95
+
+# centerline 기반 추가 조향 최대치 [rad]
+lane_centering_assist_max_add: 0.05
 
 # departure guard가 활성화됐을 때 reduction을 얼마나 증폭할지
 # 값 ↑ : 차선 밖으로 더 가려는 steer를 더 강하게 깎는다.

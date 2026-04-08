@@ -162,6 +162,7 @@ struct LanePFConfig
   std::string odom_topic = "/odometry/filtered";
   std::string lane_center_topic = "/lane_points_base";
   std::string global_pose_stamped_topic = "/global_pose";
+  bool publish_visual_debug_topics = true;
   bool use_gps = false;
   std::string gps_topic = "/gps";
   double gps_position_sigma_m = 0.25;
@@ -178,6 +179,11 @@ struct LanePFConfig
   double gps_lane_hop_longitudinal_gate_m = 0.55;
   int gps_lane_hop_required_updates = 1;
   double gps_lane_hop_cooldown_s = 0.20;
+  double gps_lane_hop_soft_reseed_fraction = 0.10;
+  double gps_lane_hop_soft_reseed_sigma_m = 0.12;
+  double gps_lane_hop_soft_reseed_yaw_sigma_deg = 8.0;
+  double gps_lane_hop_soft_reseed_prior_mix = 0.92;
+  bool gps_lane_hop_reset_stabilized_pose = true;
   double gps_soft_reseed_fraction = 0.30;
   double gps_soft_reseed_sigma_m = 0.20;
   double gps_soft_reseed_yaw_sigma_deg = 12.0;
@@ -298,6 +304,8 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
     assign_yaml_if_present(node, "lane_center_topic", cfg.lane_center_topic);
     assign_yaml_if_present(
       node, "global_pose_stamped_topic", cfg.global_pose_stamped_topic);
+    assign_yaml_if_present(
+      node, "publish_visual_debug_topics", cfg.publish_visual_debug_topics);
     assign_yaml_if_present(node, "use_gps", cfg.use_gps);
     assign_yaml_if_present(node, "gps_topic", cfg.gps_topic);
     assign_yaml_if_present(node, "gps_position_sigma_m", cfg.gps_position_sigma_m);
@@ -322,6 +330,16 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
       node, "gps_lane_hop_required_updates", cfg.gps_lane_hop_required_updates);
     assign_yaml_if_present(
       node, "gps_lane_hop_cooldown_s", cfg.gps_lane_hop_cooldown_s);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_soft_reseed_fraction", cfg.gps_lane_hop_soft_reseed_fraction);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_soft_reseed_sigma_m", cfg.gps_lane_hop_soft_reseed_sigma_m);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_soft_reseed_yaw_sigma_deg", cfg.gps_lane_hop_soft_reseed_yaw_sigma_deg);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_soft_reseed_prior_mix", cfg.gps_lane_hop_soft_reseed_prior_mix);
+    assign_yaml_if_present(
+      node, "gps_lane_hop_reset_stabilized_pose", cfg.gps_lane_hop_reset_stabilized_pose);
     assign_yaml_if_present(node, "gps_soft_reseed_fraction", cfg.gps_soft_reseed_fraction);
     assign_yaml_if_present(node, "gps_soft_reseed_sigma_m", cfg.gps_soft_reseed_sigma_m);
     assign_yaml_if_present(
@@ -455,6 +473,10 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
   if (cfg.gps_lane_hop_longitudinal_gate_m < 0.05) cfg.gps_lane_hop_longitudinal_gate_m = 0.05;
   if (cfg.gps_lane_hop_required_updates < 1) cfg.gps_lane_hop_required_updates = 1;
   if (cfg.gps_lane_hop_cooldown_s < 0.0) cfg.gps_lane_hop_cooldown_s = 0.0;
+  cfg.gps_lane_hop_soft_reseed_fraction = std::clamp(cfg.gps_lane_hop_soft_reseed_fraction, 0.0, 1.0);
+  if (cfg.gps_lane_hop_soft_reseed_sigma_m < 0.03) cfg.gps_lane_hop_soft_reseed_sigma_m = 0.03;
+  if (cfg.gps_lane_hop_soft_reseed_yaw_sigma_deg < 1.0) cfg.gps_lane_hop_soft_reseed_yaw_sigma_deg = 1.0;
+  cfg.gps_lane_hop_soft_reseed_prior_mix = std::clamp(cfg.gps_lane_hop_soft_reseed_prior_mix, 0.0, 1.0);
   cfg.gps_soft_reseed_fraction = std::clamp(cfg.gps_soft_reseed_fraction, 0.0, 1.0);
   if (cfg.gps_soft_reseed_sigma_m < 0.03) cfg.gps_soft_reseed_sigma_m = 0.03;
   if (cfg.gps_soft_reseed_yaw_sigma_deg < 1.0) cfg.gps_soft_reseed_yaw_sigma_deg = 1.0;
@@ -1405,6 +1427,8 @@ public:
     rng_(std::random_device{}())
   {
     cfg_ = load_lane_pf_config(config_file_path_);
+    cfg_.publish_visual_debug_topics =
+      this->declare_parameter("publish_visual_debug_topics", cfg_.publish_visual_debug_topics);
     cfg_.use_gps = this->declare_parameter("use_gps", cfg_.use_gps);
     if (cfg_.use_gps) {
       cfg_.gps_topic = this->declare_parameter("gps_topic", cfg_.gps_topic);
@@ -1436,6 +1460,16 @@ public:
         "gps_lane_hop_required_updates", cfg_.gps_lane_hop_required_updates);
       cfg_.gps_lane_hop_cooldown_s = this->declare_parameter(
         "gps_lane_hop_cooldown_s", cfg_.gps_lane_hop_cooldown_s);
+      cfg_.gps_lane_hop_soft_reseed_fraction = this->declare_parameter(
+        "gps_lane_hop_soft_reseed_fraction", cfg_.gps_lane_hop_soft_reseed_fraction);
+      cfg_.gps_lane_hop_soft_reseed_sigma_m = this->declare_parameter(
+        "gps_lane_hop_soft_reseed_sigma_m", cfg_.gps_lane_hop_soft_reseed_sigma_m);
+      cfg_.gps_lane_hop_soft_reseed_yaw_sigma_deg = this->declare_parameter(
+        "gps_lane_hop_soft_reseed_yaw_sigma_deg", cfg_.gps_lane_hop_soft_reseed_yaw_sigma_deg);
+      cfg_.gps_lane_hop_soft_reseed_prior_mix = this->declare_parameter(
+        "gps_lane_hop_soft_reseed_prior_mix", cfg_.gps_lane_hop_soft_reseed_prior_mix);
+      cfg_.gps_lane_hop_reset_stabilized_pose = this->declare_parameter(
+        "gps_lane_hop_reset_stabilized_pose", cfg_.gps_lane_hop_reset_stabilized_pose);
       cfg_.gps_soft_reseed_fraction =
         this->declare_parameter("gps_soft_reseed_fraction", cfg_.gps_soft_reseed_fraction);
       cfg_.gps_soft_reseed_sigma_m =
@@ -1465,6 +1499,13 @@ public:
       cfg_.gps_lane_hop_longitudinal_gate_m = std::max(0.05, cfg_.gps_lane_hop_longitudinal_gate_m);
       cfg_.gps_lane_hop_required_updates = std::max(1, cfg_.gps_lane_hop_required_updates);
       cfg_.gps_lane_hop_cooldown_s = std::max(0.0, cfg_.gps_lane_hop_cooldown_s);
+      cfg_.gps_lane_hop_soft_reseed_fraction =
+        std::clamp(cfg_.gps_lane_hop_soft_reseed_fraction, 0.0, 1.0);
+      cfg_.gps_lane_hop_soft_reseed_sigma_m = std::max(0.03, cfg_.gps_lane_hop_soft_reseed_sigma_m);
+      cfg_.gps_lane_hop_soft_reseed_yaw_sigma_deg =
+        std::max(1.0, cfg_.gps_lane_hop_soft_reseed_yaw_sigma_deg);
+      cfg_.gps_lane_hop_soft_reseed_prior_mix =
+        std::clamp(cfg_.gps_lane_hop_soft_reseed_prior_mix, 0.0, 1.0);
       cfg_.gps_soft_reseed_fraction = std::clamp(cfg_.gps_soft_reseed_fraction, 0.0, 1.0);
       cfg_.gps_soft_reseed_sigma_m = std::max(0.03, cfg_.gps_soft_reseed_sigma_m);
       cfg_.gps_soft_reseed_yaw_sigma_deg = std::max(1.0, cfg_.gps_soft_reseed_yaw_sigma_deg);
@@ -1520,9 +1561,11 @@ public:
       cfg_.global_path_topic,
       rclcpp::QoS(10),
       std::bind(&LanePFLocalizer::path_callback, this, _1));
-    if (cfg_.use_gps) {
+    if (cfg_.use_gps && cfg_.publish_visual_debug_topics) {
       gps_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
         "/global_pose_gps_raw", 10);
+    }
+    if (cfg_.use_gps) {
       gps_sub_ = this->create_subscription<GpsMsg>(
         cfg_.gps_topic,
         rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
@@ -1531,12 +1574,14 @@ public:
 
     global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
       cfg_.global_pose_stamped_topic, 10);
-    raw_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
-      "/global_pose_pf_raw", 10);
-    path_filtered_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
-      "/global_pose_pf_path_filtered", 10);
-    particles_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
-      "/lane_pf_particles", 10);
+    if (cfg_.publish_visual_debug_topics) {
+      raw_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+        "/global_pose_pf_raw", 10);
+      path_filtered_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
+        "/global_pose_pf_path_filtered", 10);
+      particles_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
+        "/lane_pf_particles", 10);
+    }
 
     tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
   }
@@ -1847,22 +1892,27 @@ private:
     const LanePFPoseEstimate &recover_pose,
     const rclcpp::Time &measurement_stamp,
     const rclcpp::Time &target_pf_stamp,
-    const char *reason)
+    const char *reason,
+    double reseed_fraction,
+    double reseed_sigma_m,
+    double reseed_yaw_sigma_deg,
+    double reseed_prior_mix,
+    bool reset_stabilized_pose)
   {
     filter.inject_pose_hypothesis(
       gps.x,
       gps.y,
       recover_pose.yaw,
-      cfg_.gps_soft_reseed_fraction,
-      cfg_.gps_soft_reseed_sigma_m,
-      cfg_.gps_soft_reseed_yaw_sigma_deg * M_PI / 180.0,
+      reseed_fraction,
+      reseed_sigma_m,
+      reseed_yaw_sigma_deg * M_PI / 180.0,
       rng_);
     filter.reset_new_weights_from_current();
     filter.apply_position_prior(
       gps.x,
       gps.y,
-      std::min(gps.position_sigma, cfg_.gps_soft_reseed_sigma_m),
-      std::max(cfg_.gps_position_mix, cfg_.gps_soft_reseed_prior_mix));
+      std::min(gps.position_sigma, reseed_sigma_m),
+      std::max(cfg_.gps_position_mix, reseed_prior_mix));
     filter.normalize_weights(
       cfg_.reset_on_weight_collapse,
       last_odom_valid_,
@@ -1891,9 +1941,15 @@ private:
     pf_history_.clear();
     push_pf_snapshot(pf_state_stamp_);
     reset_publish_filter_to_pf_state();
+    if (reset_stabilized_pose) {
+      stabilized_pose_valid_ = false;
+      prev_best_weight_valid_ = false;
+    }
 
     gps_relocalize_count_ = 0;
     gps_drift_guard_count_ = 0;
+    gps_lane_hop_count_ = 0;
+    jump_consistent_count_ = 0;
     last_gps_relocalize_stamp_ = gps.stamp;
     last_gps_relocalize_stamp_valid_ = true;
 
@@ -2152,7 +2208,9 @@ private:
     geometry_msgs::msg::PoseStamped gps_pose_msg;
     gps_pose_msg.header = gps_msg->header;
     gps_pose_msg.pose = gps_msg->pose.pose;
-    gps_pose_pub_->publish(gps_pose_msg);
+    if (gps_pose_pub_) {
+      gps_pose_pub_->publish(gps_pose_msg);
+    }
 
     GpsMeasurement gps;
     gps.stamp = rclcpp::Time(gps_msg->header.stamp);
@@ -2314,8 +2372,11 @@ private:
       gps_lane_hop_count_ = 0;
     }
 
-    if (lane_hop_candidate &&
-        gps_lane_hop_count_ >= cfg_.gps_lane_hop_required_updates)
+    const bool lane_hop_confirmed =
+      lane_hop_candidate &&
+      (gps_lane_hop_count_ >= cfg_.gps_lane_hop_required_updates);
+
+    if (lane_hop_confirmed)
     {
       if (apply_gps_soft_recovery(
             gps,
@@ -2323,7 +2384,12 @@ private:
             LanePFPoseEstimate{gps.x, gps.y, residual_yaw},
             measurement_stamp,
             target_pf_stamp,
-            "lane-hop corrected PF from GPS"))
+            "lane-hop corrected PF from GPS",
+            cfg_.gps_lane_hop_soft_reseed_fraction,
+            cfg_.gps_lane_hop_soft_reseed_sigma_m,
+            cfg_.gps_lane_hop_soft_reseed_yaw_sigma_deg,
+            cfg_.gps_lane_hop_soft_reseed_prior_mix,
+            cfg_.gps_lane_hop_reset_stabilized_pose))
       {
         return;
       }
@@ -2338,7 +2404,12 @@ private:
             LanePFPoseEstimate{gps.x, gps.y, residual_yaw},
             measurement_stamp,
             target_pf_stamp,
-            "drift-corrected PF from GPS"))
+            "drift-corrected PF from GPS",
+            cfg_.gps_soft_reseed_fraction,
+            cfg_.gps_soft_reseed_sigma_m,
+            cfg_.gps_soft_reseed_yaw_sigma_deg,
+            cfg_.gps_soft_reseed_prior_mix,
+            false))
       {
         return;
       }
@@ -2353,7 +2424,12 @@ private:
             LanePFPoseEstimate{gps.x, gps.y, residual_yaw},
             measurement_stamp,
             target_pf_stamp,
-            "recovered PF from GPS"))
+            "recovered PF from GPS",
+            cfg_.gps_soft_reseed_fraction,
+            cfg_.gps_soft_reseed_sigma_m,
+            cfg_.gps_soft_reseed_yaw_sigma_deg,
+            cfg_.gps_soft_reseed_prior_mix,
+            false))
       {
         return;
       }
@@ -2363,7 +2439,7 @@ private:
     double gps_sigma_for_prior = gps.position_sigma;
     double gps_mix_for_prior = cfg_.gps_position_mix;
     if (drift_guard_blocked_by_cooldown || lane_hop_blocked_by_cooldown ||
-        gps_recovery_hold_active(gps.stamp) || lane_hop_candidate)
+        gps_recovery_hold_active(gps.stamp) || lane_hop_confirmed)
     {
       gps_sigma_for_prior = std::min(gps_sigma_for_prior, cfg_.gps_recovery_prior_sigma_m);
       gps_mix_for_prior = std::max(gps_mix_for_prior, cfg_.gps_recovery_prior_mix);
@@ -2407,7 +2483,7 @@ private:
         this->get_logger(),
         *this->get_clock(),
         1000,
-        "[gps] prior residual=(%.3f, %.3f) dist=%.3f lat=%.3f lon=%.3f sigma=%.3f mix=%.2f lane_unstable=%d relocalize=%d/%d drift_guard=%d/%d lane_hop=%d/%d",
+        "[gps] prior residual=(%.3f, %.3f) dist=%.3f lat=%.3f lon=%.3f sigma=%.3f mix=%.2f lane_unstable=%d relocalize=%d/%d drift_guard=%d/%d lane_hop=%d/%d confirmed=%d",
         residual_x,
         residual_y,
         residual_dist,
@@ -2421,7 +2497,8 @@ private:
         gps_drift_guard_count_,
         cfg_.gps_drift_guard_required_updates,
         gps_lane_hop_count_,
-        cfg_.gps_lane_hop_required_updates);
+        cfg_.gps_lane_hop_required_updates,
+        lane_hop_confirmed ? 1 : 0);
     }
   }
 
@@ -3022,6 +3099,9 @@ private:
     auto publish_debug_pose =
       [&](const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr &pub,
           const LanePFPoseEstimate &pose) {
+        if (!pub) {
+          return;
+        }
         geometry_msgs::msg::PoseStamped pose_msg;
         pose_msg.header = msg.header;
         pose_msg.pose.position.x = pose.x;
@@ -3220,7 +3300,7 @@ private:
       }
     }
 
-    if (particles_pub_->get_subscription_count() > 0) {
+    if (particles_pub_ && particles_pub_->get_subscription_count() > 0) {
       geometry_msgs::msg::PoseArray pa;
       pa.header = msg.header;
       pa.poses.reserve(cfg_.num_particles);

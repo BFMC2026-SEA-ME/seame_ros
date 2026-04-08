@@ -30,14 +30,19 @@ LanePFLocalizer:
   gps_drift_guard_dist_m: 0.60
   gps_drift_guard_required_updates: 2
   gps_drift_guard_cooldown_s: 0.25
-  gps_lane_hop_lateral_dist_m: 0.22
-  gps_lane_hop_longitudinal_gate_m: 0.55
+  gps_lane_hop_lateral_dist_m: 0.22 # gps 데이터 비교 기준. 옆차선에 있다고 판단되는 거리 좌우. 
+  gps_lane_hop_longitudinal_gate_m: 0.45 # 앞뒤 기준 
   gps_lane_hop_required_updates: 1
   gps_lane_hop_cooldown_s: 0.20
-  gps_soft_reseed_fraction: 0.30
-  gps_soft_reseed_sigma_m: 0.20
-  gps_soft_reseed_yaw_sigma_deg: 12.0
-  gps_soft_reseed_prior_mix: 0.85
+  gps_lane_hop_soft_reseed_fraction: 0.05
+  gps_lane_hop_soft_reseed_sigma_m: 0.09
+  gps_lane_hop_soft_reseed_yaw_sigma_deg: 8.0
+  gps_lane_hop_soft_reseed_prior_mix: 0.92
+  gps_lane_hop_reset_stabilized_pose: true
+  gps_soft_reseed_fraction: 0.12
+  gps_soft_reseed_sigma_m: 0.14
+  gps_soft_reseed_yaw_sigma_deg: 9.0
+  gps_soft_reseed_prior_mix: 0.92
   gps_recovery_hold_s: 1.00
   gps_recovery_prior_sigma_m: 0.18
   gps_recovery_prior_mix: 0.90
@@ -169,13 +174,13 @@ LanePFLocalizer:
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.
-  use_path_prior: false
+  use_path_prior: false  # gps 데이터 없는 상황에서 이 가중치 때문에 시스템이 불안정해짐 
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
-  path_prior_sigma_m: 0.18
-  path_prior_mix_base: 0.12
-  path_prior_uncertainty_gain: 0.25
+  path_prior_sigma_m: 0.14
+  path_prior_mix_base: 0.20
+  path_prior_uncertainty_gain: 0.40
 
   # path_downsample_stride:
   # path를 내부적으로 몇 점마다 샘플링해 사용할지.
