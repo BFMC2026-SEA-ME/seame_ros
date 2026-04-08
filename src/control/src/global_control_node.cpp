@@ -952,6 +952,11 @@ void GlobalControlNode::on_timer()
         lane_points >= std::max(6, lane_min_points_ + 2);
       const bool lane_heading_stable =
         std::abs(lheading) <= (25.0 * M_PI / 180.0);
+      const bool lane_centering_candidate =
+        lane_centering_assist_enable_ &&
+        strong_lane_support &&
+        lane_heading_stable &&
+        (std::abs(ly_bias) >= lane_centering_assist_y_);
       const bool inside_cutting =
         lane_use_curve_cap_ &&
         large_lane_error &&
@@ -1009,6 +1014,27 @@ void GlobalControlNode::on_timer()
         }
       } else if (lane_debug_reason.empty() || lane_debug_reason == "disabled") {
         lane_debug_reason = "ok";
+      }
+
+      if (lane_centering_candidate) {
+        const double soft_y = std::max(deadband, lane_centering_assist_y_);
+        const double hard_y = std::max(soft_y + 1e-3, lane_large_error_y_);
+        double severity = 1.0;
+        if (hard_y > soft_y) {
+          severity = std::clamp((std::abs(ly_bias) - soft_y) / (hard_y - soft_y), 0.0, 1.0);
+        }
+
+        const double assist_mag = std::min(
+          std::max(0.0, lane_centering_assist_max_add_),
+          severity * std::max(0.0, lane_centering_assist_gain_) * std::abs(lane_guard));
+        if (assist_mag > 1e-4) {
+          steer_cmd += std::copysign(assist_mag, lane_guard);
+          lane_steer_lp_ = steer_cmd - pp_steer;
+          lane_debug_reason =
+            (lane_debug_reason == "limit_hard" || lane_debug_reason == "limit_soft")
+            ? "limit+assist"
+            : "assist";
+        }
       }
     } else {
       lane_steer_lp_ = 0.0;
@@ -1267,6 +1293,14 @@ void GlobalControlNode::LoadParam()
       lane_guard_activation_y_ = node["lane_guard_activation_y"].as<double>();
     if (node["lane_inside_guard_y"])
       lane_inside_guard_y_ = node["lane_inside_guard_y"].as<double>();
+    if (node["lane_centering_assist_enable"])
+      lane_centering_assist_enable_ = node["lane_centering_assist_enable"].as<bool>();
+    if (node["lane_centering_assist_y"])
+      lane_centering_assist_y_ = node["lane_centering_assist_y"].as<double>();
+    if (node["lane_centering_assist_gain"])
+      lane_centering_assist_gain_ = node["lane_centering_assist_gain"].as<double>();
+    if (node["lane_centering_assist_max_add"])
+      lane_centering_assist_max_add_ = node["lane_centering_assist_max_add"].as<double>();
     if (node["lane_departure_reduction_gain"])
       lane_departure_reduction_gain_ = node["lane_departure_reduction_gain"].as<double>();
     if (node["lane_departure_hard_cap_ratio"])

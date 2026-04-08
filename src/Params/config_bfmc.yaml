@@ -281,6 +281,18 @@ lane_guard_activation_y: 0.05
 # 이 정도 lateral 오차부터 PP departure guard를 시작 [m]
 lane_inside_guard_y: 0.02
 
+# path가 차선 가장자리로 붙어 있어도 centerline 방향으로 추가 조향을 줄지 여부
+lane_centering_assist_enable: true
+
+# 이 lateral 오차 이상이면 centerline 기반 추가 조향 시작 [m]
+lane_centering_assist_y: 0.035
+
+# centerline 기반 추가 조향 gain
+lane_centering_assist_gain: 0.95
+
+# centerline 기반 추가 조향 최대치 [rad]
+lane_centering_assist_max_add: 0.05
+
 # departure guard가 활성화됐을 때 reduction을 얼마나 증폭할지
 # 값 ↑ : 차선 밖으로 더 가려는 steer를 더 강하게 깎는다.
 lane_departure_reduction_gain: 1.0
