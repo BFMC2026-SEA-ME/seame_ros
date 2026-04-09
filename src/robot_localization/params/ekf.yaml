@@ -207,23 +207,23 @@ ekf_filter_node:
 # this to true, and *make sure* your data conforms to REP-103, specifically, that the data is in ENU frame.
         imu0_remove_gravitational_acceleration: true
 
-        # imu1: /d455f/d455f/imu
+        imu1: /d455f/d455f/imu
 # [한국어] imu1: RealSense D455 raw IMU.
 # TF가 불안정하거나 camera_imu_optical_frame -> base_link 변환이 없으면
 # launch에서 start_replace_imu:=true imu1_topic:=/imu_base 조합으로 테스트하세요.
-        # imu1_config: [false, false, false,
-        #               false, false, false,
-        #               false, false, false,
-        #               false, false, true,
-        #               false, false, false]
-        # imu1_nodelay: true
-        # imu1_differential: false
-        # imu1_relative: false
-        # imu1_queue_size: 5
-        # imu1_pose_rejection_threshold: 0.8
-        # imu1_twist_rejection_threshold: 0.8
-        # imu1_linear_acceleration_rejection_threshold: 0.8
-        # imu1_remove_gravitational_acceleration: true
+        imu1_config: [false, false, false,
+                      false, false, false,
+                      false, false, false,
+                      false, false, true,
+                      false, false, false]
+        imu1_nodelay: true
+        imu1_differential: false
+        imu1_relative: false
+        imu1_queue_size: 5
+        imu1_pose_rejection_threshold: 0.8
+        imu1_twist_rejection_threshold: 0.8
+        imu1_linear_acceleration_rejection_threshold: 0.8
+        imu1_remove_gravitational_acceleration: true
 
 # [ADVANCED]  The EKF and UKF models follow a standard predict/correct cycle. During prediction, if there is no
 # acceleration reference, the velocity at time t+1 is simply predicted to be the same as the velocity at time t. During
