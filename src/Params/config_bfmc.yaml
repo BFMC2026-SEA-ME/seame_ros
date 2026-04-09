@@ -322,6 +322,11 @@ lane_speed_slow_full_y: 0.10
 # lane 오차 기반 감속의 최소 속도 배율
 lane_speed_min_scale: 0.60
 
+# lane 오차 감속 곡선 지수
+# 값 ↑ : 작은 lane 오차에서는 속도를 덜 줄이고,
+# 큰 오차에서만 더 빠르게 감속한다.
+lane_speed_gamma: 1.8
+
 # path 곡률에 따라 자동 감속/가속할지 여부
 adaptive_speed_enable: true
 
@@ -333,6 +338,11 @@ target_heading_slow_full_deg: 15.0
 
 # target heading 기반 감속의 최소 속도 배율 (0~1)
 target_heading_min_scale: 0.38
+
+# target heading 감속 곡선 지수
+# 값 ↑ : 완만한 코너는 base speed에 더 가깝게 유지하고,
+# 급코너에서만 감속이 급격히 커진다.
+target_heading_speed_gamma: 2.2
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
@@ -351,7 +361,7 @@ steer_cmd_flip_rate: 1.20
 speed_cmd_alpha: 0.55
 
 # 속도 명령 상승 rate limit [m/s^2]
-speed_cmd_max_up_per_s: 0.70
+speed_cmd_max_up_per_s: 20.0
 
 # 속도 명령 하강 rate limit [m/s^2]
 speed_cmd_max_down_per_s: 8.0
