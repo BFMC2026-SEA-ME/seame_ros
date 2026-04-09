@@ -18,7 +18,7 @@ ekf_filter_node:
 
 # 최신 measurement 시각까지만 멈추지 않고, 현재 시각까지 한 번 더 예측해서
 # 출력 odometry가 샘플-앤-홀드처럼 보이는 현상을 줄인다.
-        predict_to_current_time: true
+        predict_to_current_time: false
 
 # The period, in seconds, after which we consider a sensor to have timed out. In this event, we carry out a predict
 # cycle on the EKF without correcting it. This parameter can be thought of as the minimum frequency with which the
