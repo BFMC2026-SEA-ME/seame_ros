@@ -244,8 +244,6 @@ def generate_launch_description() -> LaunchDescription:
         description="Runtime parking mode exit topic (std_msgs/Bool).",
     )
     # ===========================
-        description="Planning mode: default | click_node | local",
-    )
     planning_manual_start_x_arg = DeclareLaunchArgument(
         "planning_manual_start_x",
         default_value="",
