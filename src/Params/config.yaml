@@ -323,7 +323,7 @@ lane_speed_slow_start_y: 0.02
 lane_speed_slow_full_y: 0.10
 
 # lane 오차 기반 감속의 최소 속도 배율
-lane_speed_min_scale: 0.80
+lane_speed_min_scale: 0.60
 
 # path 곡률에 따라 자동 감속/가속할지 여부
 adaptive_speed_enable: true
@@ -335,7 +335,7 @@ target_heading_slow_start_deg: 10.0
 target_heading_slow_full_deg: 30.0
 
 # target heading 기반 감속의 최소 속도 배율 (0~1)
-target_heading_min_scale: 0.80
+target_heading_min_scale: 0.55
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
@@ -354,7 +354,7 @@ steer_cmd_flip_rate: 0.55
 speed_cmd_alpha: 0.35
 
 # 속도 명령 상승 rate limit [m/s^2]
-speed_cmd_max_up_per_s: 8.00
+speed_cmd_max_up_per_s: 0.70
 
 # 속도 명령 하강 rate limit [m/s^2]
 speed_cmd_max_down_per_s: 1.20
@@ -401,7 +401,7 @@ pose_age_relax_extra_tgt_max: 80
 pose_stale_limit_speed_enable: true
 
 # stale pose일 때 허용할 최종 속도 상한 [m/s]
-pose_stale_limit_speed_mps: 5.0
+pose_stale_limit_speed_mps: 0.5
 
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
 steer_debug: false # debugging
