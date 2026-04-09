@@ -171,6 +171,12 @@ LanePFLocalizer:
   path_start_init_x_offset: 0.0
   path_start_init_y_offset: 0.0
   path_start_init_yaw_offset: 0.0
+  # parking 테스트
+  # ============================
+  # path_start_init_x_offset: -4.74
+  # path_start_init_y_offset: -1.16
+  # path_start_init_yaw_offset: 0.0
+  # ============================
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.

@@ -129,6 +129,12 @@ def _build_runtime_nodes(
             "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
             "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
             "planning_mode": LaunchConfiguration("planning_mode"),
+            # parking parameters
+            # =========================== 
+            "planning_parking_path_file": LaunchConfiguration("planning_parking_path_file"),
+            "planning_parking_mode_enter_topic": LaunchConfiguration("planning_parking_mode_enter_topic"),
+            "planning_parking_mode_exit_topic": LaunchConfiguration("planning_parking_mode_exit_topic"),
+            # ===========================
             "publish_start_goal_markers": use_rviz,
         }],
     )
@@ -218,6 +224,26 @@ def generate_launch_description() -> LaunchDescription:
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode",
         default_value="default",
+        description="Planning mode: default | click_node | local | parking",
+    )
+    # parking parameters
+    # ===========================
+    planning_parking_path_file_arg = DeclareLaunchArgument(
+        "planning_parking_path_file",
+        default_value="src/lab_parking_system/config/parking_path_391_536.csv",
+        description="Parking mode precomputed path file.",
+    )
+    planning_parking_mode_enter_topic_arg = DeclareLaunchArgument(
+        "planning_parking_mode_enter_topic",
+        default_value="/parking/mode_enter",
+        description="Runtime parking mode enter topic (std_msgs/Bool).",
+    )
+    planning_parking_mode_exit_topic_arg = DeclareLaunchArgument(
+        "planning_parking_mode_exit_topic",
+        default_value="/parking/mode_exit",
+        description="Runtime parking mode exit topic (std_msgs/Bool).",
+    )
+    # ===========================
         description="Planning mode: default | click_node | local",
     )
     planning_manual_start_x_arg = DeclareLaunchArgument(
@@ -279,6 +305,12 @@ def generate_launch_description() -> LaunchDescription:
         control_debug_logs_arg,
         use_gps_arg,
         planning_mode_arg,
+        # parking parameters
+        # ===========================
+        planning_parking_path_file_arg,
+        planning_parking_mode_enter_topic_arg,
+        planning_parking_mode_exit_topic_arg,
+        # ===========================
         planning_manual_start_x_arg,
         planning_manual_start_y_arg,
         runtime_nodes,

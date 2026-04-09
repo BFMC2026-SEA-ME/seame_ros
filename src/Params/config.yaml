@@ -22,6 +22,11 @@ planning_graphml_path: "src/map/lab/lab_track_v1.graphml"
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
 planning_default_path_file: "src/map/lab/precomputed_path.csv"
+# Parking Test
+# planning_default_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
+# parking 모드 진입 시 강제로 스위칭할 path 파일 경로
+# 비우면 parking 모드에서도 planning_default_path_file을 그대로 사용한다.
+planning_parking_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"
@@ -41,6 +46,12 @@ planning_lane_change_started_topic: "/lane_change_started"
 
 # local 모드에서 차선 복귀 완료 이벤트를 받을 토픽
 planning_lane_return_completed_topic: "/lane_return_completed"
+
+# parking 모드 진입 이벤트 토픽
+planning_parking_mode_enter_topic: "/parking/mode_enter"
+
+# parking 모드 종료(복귀) 이벤트 토픽
+planning_parking_mode_exit_topic: "/parking/mode_exit"
 
 # true면 lane-change 토픽에 따라 global/local path를 전환한다.
 # false면 이 토픽들을 받아도 경로 스위칭은 하지 않는다.
@@ -172,12 +183,19 @@ pose_topic: "/global_pose"
 # Ackermann 조향 명령 publish 토픽
 cmd_topic: "/ackermann_cmd"
 
+# 외부 모드(예: parking)에서 global_control를 잠시 멈추는 토픽
+control_pause_topic: "/parking/control_pause"
+
 # lane centerline steering correction
 # center_line_points는 base_link 프레임 기준 사용한다.
 center_line_topic: "/center_line_points"
 
 # longitudinal speed 명령을 받을 토픽
 longitudinal_cmd_topic: "/longitudinal_cmd"
+
+# longitudinal speed 명령 유효 시간 [s]
+# 이 시간 이상 새 명령이 없으면 base_speed로 복귀한다.
+longitudinal_cmd_timeout_s: 0.8
 
 
 ############################# centerline-based 보정 #####################3
