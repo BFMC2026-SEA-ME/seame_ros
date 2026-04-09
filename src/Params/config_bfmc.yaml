@@ -21,7 +21,14 @@ planning_graphml_path: "src/map/bfmc/track.graphml"
 
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
-planning_default_path_file: "src/map/bfmc/precomputed_path_start_point.csv"
+# parking 집중 테스트에서는 아래 parking path를 기본 경로로 사용한다.
+planning_default_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
+# 전체 트랙 default 주행으로 되돌릴 때:
+# planning_default_path_file: "src/map/bfmc/precomputed_path_start_point.csv"
+
+# parking 모드에서 사용할 precomputed path 파일 경로
+# 비어 있으면 planning_default_path_file을 사용한다.
+planning_parking_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"

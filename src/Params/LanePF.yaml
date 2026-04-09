@@ -94,11 +94,11 @@ LanePFLocalizer:
   # map_odom_*_smoothing_gain:
   # x/y와 yaw를 별도 gain으로 부드럽게 업데이트한다.
   map_odom_xy_smoothing_gain: 0.28
-  map_odom_yaw_smoothing_gain: 0.12
+  map_odom_yaw_smoothing_gain: 0.18
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 3.0
+  max_map_odom_yaw_step_deg: 5.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
@@ -108,7 +108,7 @@ LanePFLocalizer:
   jump_yaw_thresh_deg: 45.0
   max_pose_speed_mps: 1.20
   max_pose_yaw_rate_deg_s: 100.0
-  relocalize_required_frames: 5
+  relocalize_required_frames: 3
 
   # ema_alpha_min / ema_alpha_max:
   # 최종 pose를 안정화할 때 사용하는 EMA 범위.
@@ -149,12 +149,14 @@ LanePFLocalizer:
 
   # path_start_init_*_offset:
   # path 시작점과 실제 차량 시작점 사이의 초기 오차를 수동 보정하는 값.
-  # path_start_init_x_offset: 0.0
-  path_start_init_x_offset: 5.7910
-  # path_start_init_y_offset: 0.0
-  path_start_init_y_offset: 4.7021
+  path_start_init_x_offset: 0.0
+  path_start_init_y_offset: 0.0
+  path_start_init_yaw_offset: 0.0
+  # parking mode test offsets 
+  # parking 테스트
+  # path_start_init_x_offset: -4.74
+  # path_start_init_y_offset: -1.16
   # path_start_init_yaw_offset: 0.0
-  path_start_init_yaw_offset: 3.14
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.

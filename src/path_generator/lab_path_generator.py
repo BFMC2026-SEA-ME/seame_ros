@@ -33,7 +33,8 @@ RES_X = DX_M / abs(PX_B - PX_A)  # m/px
 # =========================
 # Settings
 # =========================
-START_NODE_ID = "45"
+START_NODE_ID = "1"
+# START_NODE_ID = "45" # parking test start
 OUTPUT_PATH = "../map/lab/precomputed_path.csv"
 RESAMPLE_DS = 0.03  # [m] same as global_planning RESAMPLE_DS
 MAX_TURN_DEG = 170.0
