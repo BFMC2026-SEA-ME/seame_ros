@@ -103,12 +103,12 @@ planning_turn_penalty: 0.0
 # Pure Pursuit 기본 lookahead 거리 [m]
 # 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
 # 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
-lookahead_distance: 0.45
+lookahead_distance: 0.38
 
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
 # 조향이 과민해지므로 최소값을 제한한다.
-min_lookahead: 0.41
+min_lookahead: 0.32
 
 # lookahead 상한 [m]
 # 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
@@ -122,7 +122,7 @@ car_L: 0.26
 # 기본 주행 속도(기본값) - longitudinal command 없을 때 사용
 base_speed: 35.0
 # 최소 속도 제한 (너무 느리면 조향 제어가 불안정해질 수 있음)
-min_speed: 25.0
+min_speed: 20.0
 # 최대 속도 제한 (하드웨어/안전 상한)
 max_speed: 50.0
 
@@ -326,35 +326,35 @@ lane_speed_min_scale: 0.60
 adaptive_speed_enable: true
 
 # lookahead target과 현재 heading의 각도 오프셋이 이 값 이상이면 감속 시작 [deg]
-target_heading_slow_start_deg: 10.0
+target_heading_slow_start_deg: 5.0
 
 # lookahead target 각도 오프셋이 이 값에 도달하면 최소 배율까지 감속 [deg]
-target_heading_slow_full_deg: 30.0
+target_heading_slow_full_deg: 15.0
 
 # target heading 기반 감속의 최소 속도 배율 (0~1)
-target_heading_min_scale: 0.55
+target_heading_min_scale: 0.38
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
 lane_large_error_y: 0.10
 
 # 조향 명령 저역통과 alpha (0~1)
-steer_cmd_alpha: 0.40
+steer_cmd_alpha: 0.50
 
 # 조향 명령 기본 rate limit [rad/s]
-steer_cmd_max_rate: 1.20
+steer_cmd_max_rate: 1.80
 
 # 조향 부호가 바뀔 때 적용하는 더 보수적인 rate limit [rad/s]
-steer_cmd_flip_rate: 0.55
+steer_cmd_flip_rate: 1.20
 
 # 속도 명령 저역통과 alpha (0~1)
-speed_cmd_alpha: 0.35
+speed_cmd_alpha: 0.55
 
 # 속도 명령 상승 rate limit [m/s^2]
 speed_cmd_max_up_per_s: 0.70
 
 # 속도 명령 하강 rate limit [m/s^2]
-speed_cmd_max_down_per_s: 1.20
+speed_cmd_max_down_per_s: 8.0
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias
@@ -401,4 +401,4 @@ pose_stale_limit_speed_enable: true
 pose_stale_limit_speed_mps: 0.5
 
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
-steer_debug: false # debugging
+steer_debug: false # terminal debugging
