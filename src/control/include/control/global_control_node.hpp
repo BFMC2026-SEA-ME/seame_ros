@@ -128,6 +128,10 @@ private:
   double lane_turn_heading_scale_ = 0.25; // scale centerline heading before using it as a guard term
   double lane_guard_activation_y_ = 0.05; // do not alter PP steer unless lateral error is clearly meaningful
   double lane_inside_guard_y_ = 0.02; // soft lateral-error threshold for lane-departure guard
+  bool lane_centering_assist_enable_ = false; // optionally add bounded steer toward centerline
+  double lane_centering_assist_y_ = 0.04; // start active assist above this lateral error
+  double lane_centering_assist_gain_ = 0.8; // scale the additive centerline assist
+  double lane_centering_assist_max_add_ = 0.05; // max additive steer from active centering assist
   double lane_departure_reduction_gain_ = 1.8; // amplify steer reduction when lane departure is detected
   double lane_departure_hard_cap_ratio_ = 0.25; // hard departure keeps at most this fraction of PP steer
   bool lane_use_curve_cap_ = false; // keep PP dominant by default; curve cap is opt-in

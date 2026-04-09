@@ -21,14 +21,16 @@ planning_graphml_path: "src/map/bfmc/track.graphml"
 
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
-# parking 집중 테스트에서는 아래 parking path를 기본 경로로 사용한다.
-planning_default_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
-# 전체 트랙 default 주행으로 되돌릴 때:
+
+# 시작 위치 고정 상태 
 # planning_default_path_file: "src/map/bfmc/precomputed_path_start_point.csv"
 
-# parking 모드에서 사용할 precomputed path 파일 경로
-# 비어 있으면 planning_default_path_file을 사용한다.
-planning_parking_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
+# 91번 랜덤포인트 패스 시작 
+planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
+
+# parking 집중 테스트
+# planning_default_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
+# planning_parking_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"
@@ -83,10 +85,6 @@ planning_odom_frame: "odom"
 # map->odom 정렬과 raw global pose 계산에 사용한다.
 planning_odom_topic: "/odometry/filtered"
 
-# global_planning이 publish하는 raw pose 토픽
-# PF가 publish하는 /global_pose와 충돌하지 않도록 기본값은 /global_pose_raw로 둔다.
-planning_global_pose_topic: "/global_pose_raw"
-
 # 그래프 경로에서 허용할 최대 꺾임 각도 [deg]
 # 값 ↓ : 급회전 edge를 더 공격적으로 배제
 planning_max_turn_deg: 120.0
@@ -108,12 +106,12 @@ planning_turn_penalty: 0.0
 # Pure Pursuit 기본 lookahead 거리 [m]
 # 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
 # 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
-lookahead_distance: 0.38
+lookahead_distance: 0.45
 
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
 # 조향이 과민해지므로 최소값을 제한한다.
-min_lookahead: 0.36
+min_lookahead: 0.41
 
 # lookahead 상한 [m]
 # 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
@@ -125,9 +123,9 @@ car_L: 0.26
 
 # speed: cmd_vel.linear.x = 0 ~ 50 근처 사용
 # 기본 주행 속도(기본값) - longitudinal command 없을 때 사용
-base_speed: 30.0
+base_speed: 35.0
 # 최소 속도 제한 (너무 느리면 조향 제어가 불안정해질 수 있음)
-min_speed: 20.0
+min_speed: 25.0
 # 최대 속도 제한 (하드웨어/안전 상한)
 max_speed: 50.0
 
@@ -287,6 +285,18 @@ lane_guard_activation_y: 0.05
 
 # 이 정도 lateral 오차부터 PP departure guard를 시작 [m]
 lane_inside_guard_y: 0.02
+
+# path가 차선 가장자리로 붙어 있어도 centerline 방향으로 추가 조향을 줄지 여부
+lane_centering_assist_enable: true
+
+# 이 lateral 오차 이상이면 centerline 기반 추가 조향 시작 [m]
+lane_centering_assist_y: 0.035
+
+# centerline 기반 추가 조향 gain
+lane_centering_assist_gain: 0.95
+
+# centerline 기반 추가 조향 최대치 [rad]
+lane_centering_assist_max_add: 0.05
 
 # departure guard가 활성화됐을 때 reduction을 얼마나 증폭할지
 # 값 ↑ : 차선 밖으로 더 가려는 steer를 더 강하게 깎는다.

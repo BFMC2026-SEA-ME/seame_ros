@@ -322,6 +322,15 @@ public:
     }
 
     planning_mode_str_ = declare_parameter("planning_mode", planning_mode_str_);
+    use_gps_ = declare_parameter("use_gps", use_gps_);
+    manual_start_enabled_ =
+      declare_parameter("planning_manual_start_enabled", manual_start_enabled_);
+    manual_start_x_ = declare_parameter("planning_manual_start_x", manual_start_x_);
+    manual_start_y_ = declare_parameter("planning_manual_start_y", manual_start_y_);
+    default_start_match_dist_m_ =
+      declare_parameter("planning_default_start_match_dist_m", default_start_match_dist_m_);
+    default_connector_merge_dist_m_ =
+      declare_parameter("planning_default_connector_merge_dist_m", default_connector_merge_dist_m_);
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
@@ -339,7 +348,6 @@ public:
       "track_path_edge_ids", rclcpp::QoS(1).transient_local().reliable());
     node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
       "track_path_node_ids", rclcpp::QoS(1).transient_local().reliable());
-    global_pose_pub_ = create_publisher<geometry_msgs::msg::PoseStamped>(global_pose_topic_, rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
     if (publish_start_goal_markers_) {
@@ -399,7 +407,7 @@ public:
       ? load_graphml_safe(graphml_path_)
       : load_default_path_safe(path_file_for_mode(planning_mode_));
     if (initial_load_ok) {
-      set_active_path_from_global();
+      prepare_default_mode_entry_resolution();
     }
 
     RCLCPP_INFO(get_logger(), "global_planning node started.");
@@ -435,8 +443,15 @@ public:
                 map_odom_x_offset_, map_odom_y_offset_, map_odom_yaw_offset_,
                 map_frame_.c_str(), odom_frame_.c_str());
     RCLCPP_INFO(get_logger(),
-                "global_pose: topic=%s odom_topic=%s",
-                global_pose_topic_.c_str(), odom_topic_.c_str());
+                "planner odom source: odom_topic=%s",
+                odom_topic_.c_str());
+    RCLCPP_INFO(
+      get_logger(),
+      "default entry: use_gps=%s manual_start=%s start_match=%.2f merge_dist=%.2f",
+      use_gps_ ? "true" : "false",
+      manual_start_enabled_ ? "true" : "false",
+      default_start_match_dist_m_,
+      default_connector_merge_dist_m_);
     RCLCPP_INFO(get_logger(), "local mode topics: local_path=%s lane_start=%s lane_return=%s",
                 local_path_topic_.c_str(),
                 lane_change_started_topic_.c_str(),
@@ -549,9 +564,6 @@ private:
       load_string(map_frame_, {"planning_map_frame", "map_frame"});
       load_string(odom_frame_, {"planning_odom_frame", "odom_frame"});
       load_string(odom_topic_, {"planning_odom_topic", "odom_topic"});
-      load_string(
-        global_pose_topic_,
-        {"planning_global_pose_topic", "global_pose_topic"});
       load_double(max_turn_deg_, {"planning_max_turn_deg", "max_turn_deg"});
       load_bool(forbid_backtrack_, {"planning_forbid_backtrack", "forbid_backtrack"});
       load_double(turn_penalty_, {"planning_turn_penalty", "turn_penalty"});
@@ -1578,10 +1590,56 @@ private:
     }
   }
 
-  // ---------------------------
-  // Build cached nav_msgs/Path (never throw)
-  // ---------------------------
-  bool build_path_cached_safe(const std::string& start, const std::string& goal)
+  geometry_msgs::msg::PoseStamped make_pose_xy(double x, double y) const
+  {
+    geometry_msgs::msg::PoseStamped pose;
+    pose.header.stamp = now();
+    pose.header.frame_id = map_frame_;
+    pose.pose.position.x = x;
+    pose.pose.position.y = y;
+    pose.pose.position.z = 0.0;
+    pose.pose.orientation.w = 1.0;
+    return pose;
+  }
+
+  double pose_point_distance(const geometry_msgs::msg::PoseStamped& pose, const NodeXY& point) const
+  {
+    return dist2d(pose.pose.position.x, pose.pose.position.y, point.x, point.y);
+  }
+
+  std::string resolve_default_path_start_node_id()
+  {
+    if (!default_path_start_node_id_.empty() && nodes_.count(default_path_start_node_id_)) {
+      return default_path_start_node_id_;
+    }
+
+    if (!load_graph_index_only_safe(graphml_path_)) {
+      return {};
+    }
+
+    if (!cached_node_ids_.empty() && cached_node_ids_.front() >= 0) {
+      const std::string candidate = std::to_string(cached_node_ids_.front());
+      if (nodes_.count(candidate)) {
+        default_path_start_node_id_ = candidate;
+        return default_path_start_node_id_;
+      }
+    }
+
+    if (!path_start_valid_) {
+      return {};
+    }
+
+    default_path_start_node_id_ = find_nearest_node_id(path_start_.x, path_start_.y);
+    return default_path_start_node_id_;
+  }
+
+  bool build_path_message_from_nodes(
+    const std::string& start,
+    const std::string& goal,
+    nav_msgs::msg::Path& out_path,
+    std::vector<int>& out_edge_ids,
+    std::vector<int>& out_node_ids,
+    NodeXY* out_start_raw = nullptr)
   {
     std::vector<std::string> node_ids;
     if (!astar_safe(start, goal, node_ids)) {
@@ -1589,7 +1647,6 @@ private:
       return false;
     }
 
-    // TF 앵커는 raw start node 좌표를 사용 (스무딩/리샘플 영향 제거)
     const NodeXY start_raw = nodes_.at(start);
 
     std::vector<NodeXY> pts;
@@ -1606,7 +1663,6 @@ private:
     } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
       pts = bspline_smooth(pts, spline_sample_ds_);
     }
-    // Always resample once at the end for uniform spacing
     pts = resample(pts, RESAMPLE_DS);
 
     std::vector<int> edge_ids;
@@ -1631,7 +1687,257 @@ private:
       msg.poses.push_back(ps);
     }
 
-    cached_path_ = msg;
+    out_path = std::move(msg);
+    out_edge_ids = std::move(edge_ids);
+    out_node_ids = std::move(node_ids_dense);
+    if (out_start_raw) {
+      *out_start_raw = start_raw;
+    }
+    return true;
+  }
+
+  void clear_selected_path()
+  {
+    selected_path_ = nav_msgs::msg::Path{};
+    selected_edge_ids_.clear();
+    selected_node_ids_.clear();
+    local_active_ = false;
+    default_connector_active_ = false;
+  }
+
+  bool resolve_default_entry_start_pose(geometry_msgs::msg::PoseStamped& out_pose) const
+  {
+    if (use_gps_) {
+      if (!latest_start_pose_.has_value()) {
+        return false;
+      }
+      out_pose = latest_start_pose_.value();
+      return true;
+    }
+
+    if (!manual_start_enabled_) {
+      return false;
+    }
+
+    out_pose = make_pose_xy(manual_start_x_, manual_start_y_);
+    return true;
+  }
+
+  bool combine_entry_path_with_default(
+    const geometry_msgs::msg::PoseStamped& start_pose,
+    const nav_msgs::msg::Path& connector_path)
+  {
+    if (cached_path_.poses.size() < 2) {
+      return false;
+    }
+
+    nav_msgs::msg::Path merged;
+    merged.header.frame_id = cached_path_.header.frame_id;
+    merged.header.stamp = now();
+    merged.poses.reserve(
+      connector_path.poses.size() + cached_path_.poses.size() + 2);
+
+    geometry_msgs::msg::PoseStamped start_ps = start_pose;
+    start_ps.header = merged.header;
+    start_ps.pose.position.z = 0.0;
+    start_ps.pose.orientation.x = 0.0;
+    start_ps.pose.orientation.y = 0.0;
+    start_ps.pose.orientation.z = 0.0;
+    start_ps.pose.orientation.w = 1.0;
+
+    if (connector_path.poses.empty() ||
+        dist2d(start_ps.pose.position.x, start_ps.pose.position.y,
+               connector_path.poses.front().pose.position.x,
+               connector_path.poses.front().pose.position.y) > 1e-3) {
+      merged.poses.push_back(start_ps);
+    }
+
+    for (auto ps : connector_path.poses) {
+      ps.header = merged.header;
+      merged.poses.push_back(ps);
+    }
+
+    size_t default_begin = 0;
+    if (!merged.poses.empty() && !cached_path_.poses.empty()) {
+      const auto& last = merged.poses.back().pose.position;
+      const auto& first_default = cached_path_.poses.front().pose.position;
+      if (dist2d(last.x, last.y, first_default.x, first_default.y) < 1e-3) {
+        default_begin = 1;
+      }
+    }
+
+    for (size_t i = default_begin; i < cached_path_.poses.size(); ++i) {
+      auto ps = cached_path_.poses[i];
+      ps.header = merged.header;
+      merged.poses.push_back(ps);
+    }
+
+    if (merged.poses.size() < 2) {
+      return false;
+    }
+
+    selected_path_ = std::move(merged);
+    selected_edge_ids_.clear();
+    selected_node_ids_.clear();
+    local_active_ = false;
+    default_connector_active_ = true;
+    return true;
+  }
+
+  bool try_build_default_entry_connector(const geometry_msgs::msg::PoseStamped& start_pose)
+  {
+    const double start_dist = pose_point_distance(start_pose, path_start_);
+    if (start_dist <= default_start_match_dist_m_) {
+      set_active_path_from_global();
+      default_connector_resolved_ = true;
+      RCLCPP_INFO(
+        get_logger(),
+        "default mode: current pose already near path start (dist=%.3f). use default path directly.",
+        start_dist);
+      return true;
+    }
+
+    const std::string default_start_id = resolve_default_path_start_node_id();
+    if (default_start_id.empty()) {
+      RCLCPP_WARN(
+        get_logger(),
+        "default mode: failed to resolve default path start node. fallback to default path.");
+      set_active_path_from_global();
+      default_connector_resolved_ = true;
+      return false;
+    }
+
+    const std::string connector_start_id =
+      find_nearest_node_id(start_pose.pose.position.x, start_pose.pose.position.y);
+    if (connector_start_id.empty()) {
+      RCLCPP_WARN(
+        get_logger(),
+        "default mode: failed to resolve nearest graph node from start pose. fallback to default path.");
+      set_active_path_from_global();
+      default_connector_resolved_ = true;
+      return false;
+    }
+
+    if (connector_start_id == default_start_id) {
+      set_active_path_from_global();
+      default_connector_resolved_ = true;
+      RCLCPP_INFO(
+        get_logger(),
+        "default mode: start node already matches default path start node (%s).",
+        default_start_id.c_str());
+      return true;
+    }
+
+    nav_msgs::msg::Path connector_path;
+    std::vector<int> connector_edge_ids;
+    std::vector<int> connector_node_ids;
+    if (!build_path_message_from_nodes(
+          connector_start_id,
+          default_start_id,
+          connector_path,
+          connector_edge_ids,
+          connector_node_ids,
+          nullptr)) {
+      RCLCPP_WARN(
+        get_logger(),
+        "default mode: connector path build failed (%s -> %s). fallback to default path.",
+        connector_start_id.c_str(),
+        default_start_id.c_str());
+      set_active_path_from_global();
+      default_connector_resolved_ = true;
+      return false;
+    }
+
+    if (!combine_entry_path_with_default(start_pose, connector_path)) {
+      RCLCPP_WARN(
+        get_logger(),
+        "default mode: failed to combine connector path with default path. fallback to default path.");
+      set_active_path_from_global();
+      default_connector_resolved_ = true;
+      return false;
+    }
+
+    default_connector_resolved_ = true;
+    RCLCPP_INFO(
+      get_logger(),
+      "default mode: built connector path from current pose to default path start. start_dist=%.3f start_node=%s target_node=%s merged_poses=%zu",
+      start_dist,
+      connector_start_id.c_str(),
+      default_start_id.c_str(),
+      selected_path_.poses.size());
+    return true;
+  }
+
+  void maybe_finish_default_entry_connector()
+  {
+    if (planning_mode_ != PlanningMode::Default || !default_connector_active_) {
+      return;
+    }
+    if (!latest_start_pose_.has_value() || !path_start_valid_) {
+      return;
+    }
+
+    const double d = pose_point_distance(latest_start_pose_.value(), path_start_);
+
+    if (d > default_connector_merge_dist_m_) {
+      return;
+    }
+
+    set_active_path_global_trimmed_from_pose();
+    RCLCPP_INFO(
+      get_logger(),
+      "default mode: switched from connector path back to default path near path start dist=%.3f",
+      d);
+  }
+
+  void prepare_default_mode_entry_resolution()
+  {
+    if (planning_mode_ != PlanningMode::Default || !graph_loaded_) {
+      return;
+    }
+
+    default_connector_resolved_ = false;
+    default_connector_active_ = false;
+    default_path_start_node_id_.clear();
+
+    geometry_msgs::msg::PoseStamped start_pose;
+    if (!resolve_default_entry_start_pose(start_pose)) {
+      if (use_gps_) {
+        clear_selected_path();
+        RCLCPP_INFO_THROTTLE(
+          get_logger(),
+          *get_clock(),
+          3000 /*ms*/,
+          "default mode: waiting for start pose on %s before building entry connector.",
+          start_pose_topic_.c_str());
+      } else {
+        RCLCPP_WARN(
+          get_logger(),
+          "default mode: manual start pose not provided while use_gps=false. fallback to default path.");
+        set_active_path_from_global();
+        default_connector_resolved_ = true;
+      }
+      return;
+    }
+
+    try_build_default_entry_connector(start_pose);
+  }
+
+  // ---------------------------
+  // Build cached nav_msgs/Path (never throw)
+  // ---------------------------
+  bool build_path_cached_safe(const std::string& start, const std::string& goal)
+  {
+    NodeXY start_raw{0.0, 0.0};
+    nav_msgs::msg::Path path_msg;
+    std::vector<int> edge_ids;
+    std::vector<int> node_ids_dense;
+    if (!build_path_message_from_nodes(
+          start, goal, path_msg, edge_ids, node_ids_dense, &start_raw)) {
+      return false;
+    }
+
+    cached_path_ = std::move(path_msg);
     cached_edge_ids_ = std::move(edge_ids);
     cached_node_ids_ = std::move(node_ids_dense);
     graph_loaded_ = true;
@@ -1641,10 +1947,15 @@ private:
 
     path_start_ = start_raw;
     path_start_valid_ = true;
-    path_start_yaw_valid_ = compute_start_yaw(pts, path_start_yaw_);
+    std::vector<NodeXY> cached_pts;
+    cached_pts.reserve(cached_path_.poses.size());
+    for (const auto& ps : cached_path_.poses) {
+      cached_pts.push_back(NodeXY{ps.pose.position.x, ps.pose.position.y});
+    }
+    path_start_yaw_valid_ = compute_start_yaw(cached_pts, path_start_yaw_);
 
-    RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu (raw nodes=%zu)",
-                cached_path_.poses.size(), node_ids.size());
+    RCLCPP_INFO(get_logger(), "Cached path built. poses=%zu",
+                cached_path_.poses.size());
     if (!cached_edge_ids_.empty() && cached_edge_ids_.size() != cached_path_.poses.size()) {
       RCLCPP_WARN(get_logger(), "edge_ids size(%zu) != path poses(%zu)",
                   cached_edge_ids_.size(), cached_path_.poses.size());
@@ -1719,6 +2030,7 @@ private:
     selected_edge_ids_ = cached_edge_ids_;
     selected_node_ids_ = cached_node_ids_;
     local_active_ = false;
+    default_connector_active_ = false;
   }
 
   bool nearest_path_index_from_pose(const nav_msgs::msg::Path& path,
@@ -1778,6 +2090,7 @@ private:
       selected_node_ids_.clear();
     }
     local_active_ = false;
+    default_connector_active_ = false;
     RCLCPP_INFO(get_logger(), "Switched to global path from nearest index=%zu/%zu",
                 idx, cached_path_.poses.size());
   }
@@ -1792,6 +2105,7 @@ private:
     selected_edge_ids_ = local_edge_ids_;
     selected_node_ids_ = local_node_ids_;
     local_active_ = true;
+    default_connector_active_ = false;
     RCLCPP_INFO(get_logger(), "Switched to local path. poses=%zu", selected_path_.poses.size());
   }
 
@@ -1828,9 +2142,7 @@ private:
   {
     if (!msg || !msg->data) return;
     if (!enable_lane_change_switch_) return;
-    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) {
-      return;
-    }
+    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) return;
     if (planning_mode_ != PlanningMode::Local) {
       pre_lane_change_mode_ = planning_mode_;
       set_runtime_planning_mode(PlanningMode::Local);
@@ -1844,9 +2156,7 @@ private:
   {
     if (!msg || !msg->data) return;
     if (!enable_lane_change_switch_) return;
-    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) {
-      return;
-    }
+    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) return;
     lane_change_active_ = false;
     set_active_path_global_trimmed_from_pose();
     if (pre_lane_change_mode_.has_value()) {
@@ -1930,14 +2240,20 @@ private:
     if (!msg) return;
     latest_start_pose_ = *msg;
     has_external_start_pose_ = true;
+    if (planning_mode_ == PlanningMode::Default) {
+      if (!default_connector_resolved_) {
+        prepare_default_mode_entry_resolution();
+      }
+      maybe_finish_default_entry_connector();
+    }
   }
 
   void on_goal_msg(const std_msgs::msg::String::SharedPtr msg)
   {
     if (!msg) return;
-    const bool goal_update_enabled =
+    const bool allow_goal_update =
       (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking);
-    if (!goal_update_enabled) {
+    if (!allow_goal_update) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000 /*ms*/,
                            "Ignoring goal update (planning_mode is not click_node/parking).");
       return;
@@ -2071,7 +2387,9 @@ private:
                             (planning_mode_ == PlanningMode::ClickNode)
                               ? graphml_path_.c_str()
                               : retry_path.c_str());
+      return;
     }
+    prepare_default_mode_entry_resolution();
   }
 
   void on_replan_timer()
@@ -2090,6 +2408,16 @@ private:
     if (!graph_loaded_) {
       // 아직 로드 안 됐으면 publish 안 함
       return;
+    }
+
+    if (planning_mode_ == PlanningMode::Default) {
+      if (!default_connector_resolved_) {
+        prepare_default_mode_entry_resolution();
+      }
+      if (!default_connector_resolved_) {
+        return;
+      }
+      maybe_finish_default_entry_connector();
     }
 
     if (selected_path_.poses.empty()) {
@@ -2146,8 +2474,6 @@ private:
     out.pose.orientation.z = std::sin(map_yaw * 0.5);
     out.pose.orientation.w = std::cos(map_yaw * 0.5);
 
-    global_pose_pub_->publish(out);
-
     // Fallback source for click-node replanning if external start pose is absent.
     if (!has_external_start_pose_) {
       latest_start_pose_ = out;
@@ -2197,7 +2523,15 @@ private:
   std::string map_frame_{"map"};
   std::string odom_frame_{"odom"};
   std::string odom_topic_{"/odometry/filtered"};
-  std::string global_pose_topic_{"/global_pose"};
+  bool use_gps_{false};
+  bool manual_start_enabled_{false};
+  double manual_start_x_{0.0};
+  double manual_start_y_{0.0};
+  double default_start_match_dist_m_{0.30};
+  double default_connector_merge_dist_m_{0.35};
+  bool default_connector_resolved_{false};
+  bool default_connector_active_{false};
+  std::string default_path_start_node_id_;
   bool publish_start_goal_markers_{true};
   std::string start_pose_topic_{"/global_pose"};
   std::string goal_topic_{"/global_planning/goal_node_id"};
@@ -2233,7 +2567,6 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
   rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr edge_ids_pub_;
   rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr node_ids_pub_;
-  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr global_pose_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
