@@ -20,14 +20,6 @@ double normalize_angle(double angle)
   return std::atan2(std::sin(angle), std::cos(angle));
 }
 
-double shaped_speed_scale(double t, double min_scale, double gamma)
-{
-  const double tc = std::clamp(t, 0.0, 1.0);
-  const double floor = std::clamp(min_scale, 0.0, 1.0);
-  const double g = std::max(0.1, gamma);
-  return 1.0 - std::pow(tc, g) * (1.0 - floor);
-}
-
 }  // namespace
 
 GlobalControlNode::GlobalControlNode()
@@ -1123,8 +1115,7 @@ void GlobalControlNode::on_timer()
         (target_heading_error - target_heading_slow_start_rad_) /
         (target_heading_slow_full_rad_ - target_heading_slow_start_rad_),
         0.0, 1.0);
-      speed_scale = shaped_speed_scale(
-        t, target_heading_min_scale_, target_heading_speed_gamma_);
+      speed_scale = 1.0 - t * (1.0 - target_heading_min_scale_);
     }
   }
   if (lane_error_mag > lane_speed_slow_start_y_ &&
@@ -1133,8 +1124,7 @@ void GlobalControlNode::on_timer()
       (lane_error_mag - lane_speed_slow_start_y_) /
       (lane_speed_slow_full_y_ - lane_speed_slow_start_y_),
       0.0, 1.0);
-    const double lane_speed_scale = shaped_speed_scale(
-      t, lane_speed_min_scale_, lane_speed_gamma_);
+    const double lane_speed_scale = 1.0 - t * (1.0 - lane_speed_min_scale_);
     speed_scale = std::min(speed_scale, lane_speed_scale);
     speed_debug_reason = "target_heading+lane";
   }
@@ -1327,8 +1317,6 @@ void GlobalControlNode::LoadParam()
       lane_speed_slow_full_y_ = node["lane_speed_slow_full_y"].as<double>();
     if (node["lane_speed_min_scale"])
       lane_speed_min_scale_ = node["lane_speed_min_scale"].as<double>();
-    if (node["lane_speed_gamma"])
-      lane_speed_gamma_ = node["lane_speed_gamma"].as<double>();
     if (node["adaptive_speed_enable"])
       adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
     if (node["target_heading_slow_start_deg"])
@@ -1351,8 +1339,6 @@ void GlobalControlNode::LoadParam()
       target_heading_min_scale_ = node["path_curvature_min_scale"].as<double>();
     else if (node["steer_slow_min_scale"])
       target_heading_min_scale_ = node["steer_slow_min_scale"].as<double>();
-    if (node["target_heading_speed_gamma"])
-      target_heading_speed_gamma_ = node["target_heading_speed_gamma"].as<double>();
     if (node["lane_large_error_y"])
       lane_large_error_y_ = node["lane_large_error_y"].as<double>();
     if (node["steer_cmd_alpha"])

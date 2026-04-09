@@ -136,12 +136,10 @@ private:
   double lane_speed_slow_start_y_ = 0.02; // start slowing down when lane error grows
   double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
   double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
-  double lane_speed_gamma_ = 1.8; // keep small lane noise near base speed, slow sharply only when large
   bool adaptive_speed_enable_ = true;
   double target_heading_slow_start_rad_ = 10.0 * M_PI / 180.0;
   double target_heading_slow_full_rad_ = 30.0 * M_PI / 180.0;
   double target_heading_min_scale_ = 0.55;
-  double target_heading_speed_gamma_ = 2.2; // nonlinear corner slowdown: mild turns stay fast, hard turns slow down hard
   double lane_large_error_y_ = 0.08;
   double steer_cmd_alpha_ = 0.40;
   double steer_cmd_max_rate_ = 1.20;
