@@ -18,7 +18,7 @@ ekf_filter_node:
 
 # 최신 measurement 시각까지만 멈추지 않고, 현재 시각까지 한 번 더 예측해서
 # 출력 odometry가 샘플-앤-홀드처럼 보이는 현상을 줄인다.
-        predict_to_current_time: false
+        predict_to_current_time: true
 
 # The period, in seconds, after which we consider a sensor to have timed out. In this event, we carry out a predict
 # cycle on the EKF without correcting it. This parameter can be thought of as the minimum frequency with which the
@@ -185,7 +185,7 @@ ekf_filter_node:
                         false, false, false]
         twist0_queue_size: 3
         twist0_rejection_threshold: 2.0
-        twist0_nodelay: false
+        twist0_nodelay: true
 
         imu0: /Imu
 # [한국어] imu0: BNO055 (absolute yaw)
@@ -194,7 +194,7 @@ ekf_filter_node:
                       false, false, false,
                       false, false, false,
                       false, false, false]
-        imu0_nodelay: false
+        imu0_nodelay: true
         imu0_differential: false
 # [한국어] 시작 시점 yaw를 odom 축 기준 0으로 맞추려면 true가 더 안전하다.
         imu0_relative: true
@@ -216,7 +216,7 @@ ekf_filter_node:
                       false, false, false,
                       false, false, true,
                       false, false, false]
-        imu1_nodelay: false
+        imu1_nodelay: true
         imu1_differential: false
         imu1_relative: false
         imu1_queue_size: 5
