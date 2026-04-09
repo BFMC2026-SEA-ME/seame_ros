@@ -23,10 +23,10 @@ planning_graphml_path: "src/map/lab/lab_track_v1.graphml"
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
 # planning_default_path_file: "src/map/lab/precomputed_path.csv"
 # Parking Test
-planning_default_path_file: "src/parking_system/config/parking_path_391_536.csv"
+planning_default_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
 # parking 모드 진입 시 강제로 스위칭할 path 파일 경로
 # 비우면 parking 모드에서도 planning_default_path_file을 그대로 사용한다.
-planning_parking_path_file: "src/parking_system/config/parking_path_391_536.csv"
+planning_parking_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"
