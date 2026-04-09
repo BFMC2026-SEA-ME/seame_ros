@@ -1894,23 +1894,6 @@ private:
     }
   }
 
-  bool try_init_from_pending_gps(const char *reason)
-  {
-    if (!cfg_.use_gps || !last_gps_valid_ || particle_filter_.initialized()) {
-      return false;
-    }
-    if (cfg_.use_path_start_init_map_odom && !path_start_valid_) {
-      return false;
-    }
-
-    const double init_yaw = resolve_startup_gps_yaw(last_gps_.stamp);
-    finalize_gps_reset(
-      last_gps_,
-      LanePFPoseEstimate{last_gps_.x, last_gps_.y, init_yaw},
-      reason);
-    return true;
-  }
-
   bool apply_gps_soft_recovery(
     const GpsMeasurement &gps,
     LaneParticleFilter &filter,
