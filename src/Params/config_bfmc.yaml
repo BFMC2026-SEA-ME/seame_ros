@@ -326,7 +326,7 @@ lane_speed_min_scale: 0.60
 adaptive_speed_enable: true
 
 # lookahead target과 현재 heading의 각도 오프셋이 이 값 이상이면 감속 시작 [deg]
-target_heading_slow_start_deg: 7.0
+target_heading_slow_start_deg: 5.0
 
 # lookahead target 각도 오프셋이 이 값에 도달하면 최소 배율까지 감속 [deg]
 target_heading_slow_full_deg: 15.0
