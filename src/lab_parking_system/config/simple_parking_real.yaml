@@ -13,7 +13,7 @@ simple_parking_orchestrator:
     parking_mode_exit_topic: /parking/mode_exit
     succeeded_topic: /parking/succeeded
     command_topic: /parking/legacy_command
-    parking_target_speed: 12.0
+    parking_target_speed: 20.0
     parking_speed_publish_hz: 10.0
     sign_stop_sec: 2.0
     checkpoint_reach_dist: 0.10
@@ -26,11 +26,11 @@ simple_parking_orchestrator:
     # [steer_deg, speed_mps, duration_sec, ...]
     park_in_steps:
       [0.0,   0.0,  1.0,
-       25.0, -10.0, 3.5,
+       25.0, -10.0, 4.0,
        0.0,   0.0,  0.5,
        0.0,  -10.0, 1.5,
        0.0,   0.0,  0.5,
-       -25.0, -10.0, 3.5,
+       -25.0, -10.0, 4.0,
        0.0,   0.0,  0.5,
        25.0,  10.0, 1.2,
        0.0,   0.0,  0.5]
@@ -38,11 +38,11 @@ simple_parking_orchestrator:
     park_out_steps:
       [0.0,  -10.0, 2.0,
        0.0,   0.0,  0.5,
-       -25.0, 10.0, 3.5,
+       -25.0, 10.0, 4.0,
        0.0,   0.0,  0.5,
        0.0,   10.0, 2.0,
        0.0,   0.0,  0.5,
-       +25.0, 10.0, 3.0,
+       +25.0, 10.0, 3.5,
        0.0,   0.0,  0.5]
     use_park_out_final_align: false
     park_out_final_target_yaw: -3.139
