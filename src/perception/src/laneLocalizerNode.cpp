@@ -1766,6 +1766,14 @@ private:
     return 0.0;
   }
 
+  double resolve_startup_gps_yaw(const rclcpp::Time &stamp) const
+  {
+    if (cfg_.use_path_start_init_map_odom && path_start_valid_) {
+      return normalize_angle(path_start_.yaw + cfg_.path_start_init_yaw_offset);
+    }
+    return resolve_non_gps_global_yaw(stamp);
+  }
+
   bool update_map_odom_from_global_pose(
     const LanePFPoseEstimate &global_pose,
     const OdomPoseSample &odom_pose,
@@ -2254,8 +2262,17 @@ private:
     last_gps_valid_ = true;
 
     if (!particle_filter_.initialized()) {
-      const double init_yaw = resolve_non_gps_global_yaw(gps.stamp);
-      finalize_gps_reset(gps, LanePFPoseEstimate{gps.x, gps.y, init_yaw}, "initialized PF from GPS");
+      if (cfg_.use_path_start_init_map_odom && !path_start_valid_) {
+        if (cfg_.debug) {
+          RCLCPP_INFO_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "[gps] delaying startup GPS init until global path start yaw is available");
+        }
+        return;
+      }
+      try_init_from_pending_gps("initialized PF from GPS");
       return;
     }
 
@@ -2775,7 +2792,11 @@ private:
 
     path_start_ = path_points_.front();
     path_start_valid_ = true;
-    if (!particle_filter_.initialized() && last_odom_valid_) {
+    if (!particle_filter_.initialized() &&
+        try_init_from_pending_gps("initialized PF from GPS after path ready"))
+    {
+      // Startup GPS init consumed after path yaw became available.
+    } else if (!particle_filter_.initialized() && last_odom_valid_) {
       try_init_from_path_start(last_odom_);
     }
     if (last_path_nearest_idx_ < 0) {
