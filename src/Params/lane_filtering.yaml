@@ -78,7 +78,7 @@
 
     # polar_nearest_filter:
     # true면 lane_points_base를 라이다처럼 각도 bin별 가장 가까운 점만 남긴다.
-    polar_nearest_filter: true
+    polar_nearest_filter: false
 
     # polar_num_bins:
     # 차량 기준 theta 방향을 몇 개 bin으로 나눌지 결정한다.
