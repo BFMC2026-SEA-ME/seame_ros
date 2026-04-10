@@ -201,7 +201,7 @@ longitudinal_cmd_timeout_s: 0.8
 ############################# centerline-based 보정 #####################3
 # lane departure guard 사용 여부
 # true면 centerline을 이용해 PP 조향이 차선 밖으로 더 가려 할 때만 제한한다.
-lane_enable: true
+lane_enable: false
 
 # lane departure guard 기본 강도
 # 값 ↑ : centerline에서 멀어지는 PP steer를 더 빠르게 줄인다.
