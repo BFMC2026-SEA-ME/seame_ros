@@ -1,0 +1,85 @@
+bfmc_parking_orchestrator:
+  ros__parameters:
+    parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
+    checkpoint_x_values: [9.0455, 9.8345, 10.6235, 11.4125, 12.2015]
+    forward_x_values: [10.229, 11.000, 11.807, 12.596, 13.368147]
+    sign_topic: /parking/sign
+    map_pose_topic: /global_pose
+    odom_topic: /odometry/filtered
+    detection_topic: /vehicle_detection
+    longitudinal_cmd_topic: /longitudinal_cmd
+    control_pause_topic: /parking/control_pause
+    parking_mode_enter_topic: /parking/mode_enter
+    parking_mode_exit_topic: /parking/mode_exit
+    succeeded_topic: /parking/succeeded
+    command_topic: /parking/legacy_command
+    parking_target_speed: 25.0
+    # Checkpoint/forward cruise speed used by /longitudinal_cmd during parking mode.
+    # In bfmc_sim, ackermann_to_automobile_command uses speed_scale=0.01,
+    # so 30.0 here is about 0.3 m/s at /automobile/command.
+    checkpoint_target_speed: 30.0
+    # none: checkpoint/forward cruise will not use parking reason in global_control.
+    # parking: keep previous behavior.
+    checkpoint_cruise_reason: none
+    parking_speed_publish_hz: 10.0
+    sign_stop_sec: 2.0
+    checkpoint_reach_dist: 0.10
+    checkpoint_stop_sec: 3.0
+    forward_stop_sec: 0.5
+    distance_mode: x_only
+    autostart: false
+    allow_restart: false
+    # legacy fallback (unused when directional steps are configured):
+    # park_in_steps:
+    #   [0.0,   0.0,  1.0,
+    #    25.0, -10.0, 3.5,
+    #    0.0,   0.0,  0.5,
+    #    0.0,  -10.0, 1.5,
+    #    0.0,   0.0,  0.5,
+    #    -25.0, -10.0, 3.5,
+    #    0.0,   0.0,  0.5,
+    #    25.0,  10.0, 1.2,
+    #    0.0,   0.0,  0.5]
+    # detection=right -> park_in_left_steps / detection=left,none -> park_in_right_steps
+    park_in_left_steps:
+      [-25.0, -10.0, 4.0,
+       0.0,   -10.0, 2.2,
+       25.0,  -10.0, 3.8,
+       0.0,   10.0,  1.5]
+    park_in_right_steps:
+      [25.0,  -10.0, 4.0,
+       0.0,   -10.0, 2.2,
+       -25.0, -10.0, 3.8,
+       0.0,   10.0,  1.5]
+    park_in_to_park_out_wait_sec: 3.0
+    # legacy fallback (unused when directional steps are configured):
+    # park_out_steps:
+    #   [0.0,  -10.0, 2.0,
+    #    0.0,   0.0,  0.5,
+    #    -25.0, 10.0, 3.5,
+    #    0.0,   0.0,  0.5,
+    #    0.0,   10.0, 2.0,
+    #    0.0,   0.0,  0.5,
+    #    25.0,  10.0, 3.0,
+    #    0.0,   0.0,  0.5]
+    park_out_left_steps:
+      [0.0,  0.0,   2.0,
+       0.0, -10.0,  1.5,
+       25.0, 10.0,  4.0,
+       0.0,  10.0,  2.0]
+    park_out_right_steps:
+      [0.0,   0.0,  2.0,
+       0.0,  -10.0, 1.5,
+       -25.0, 10.0, 4.0,
+       0.0,   10.0, 2.0]
+    use_park_out_final_align: false
+    park_out_final_target_yaw: 0.0
+    park_out_final_steer_deg: 25.0
+    park_out_final_speed: 10.0
+    park_out_final_yaw_tol: 0.05
+    park_out_final_yaw_max_sec: 8.0
+
+bfmc_legacy2ackermann:
+  ros__parameters:
+    publish_rate_hz: 20.0
+    command_timeout_sec: 0.5
