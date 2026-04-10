@@ -80,6 +80,7 @@ def _build_runtime_nodes(
     lane_detection_params = [{
         "use_sim_time": use_sim_time,
         "config_file": lane_filtering_param,
+        "trackbar_debug": LaunchConfiguration("ipm_trackbar_debug"),
     }]
     lane_detection_ipm = Node(
         package="perception",
@@ -210,9 +211,14 @@ def generate_launch_description() -> LaunchDescription:
         default_value="false",
         description="Enable non-steer debug/info logs for global_control_node",
     )
+    ipm_trackbar_debug_arg = DeclareLaunchArgument(
+        "ipm_trackbar_debug",
+        default_value="true",
+        description="Enable OpenCV IPM trackbar window and /debug/bev_image publishing",
+    )
     use_gps_arg = DeclareLaunchArgument(
         "use_gps",
-        default_value="true",
+        default_value="false",
         description="Enable GPS-assisted localization in lane_pf_localizer",
     )
     planning_mode_arg = DeclareLaunchArgument(
@@ -277,6 +283,7 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
         control_debug_logs_arg,
+        ipm_trackbar_debug_arg,
         use_gps_arg,
         planning_mode_arg,
         planning_manual_start_x_arg,

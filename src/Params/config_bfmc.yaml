@@ -188,7 +188,7 @@ longitudinal_cmd_topic: "/longitudinal_cmd"
 
 ############################# centerline-based 보정 #####################3
 # lane departure guard 사용 여부
-# true면 centerline을 이용해 PP 조향이 차선 밖으로 더 가려 할 때만 제한한다.
+# true면 centerline을 이용해 PP 조향이 차선 밖으로 더 가려 할 때만 제한한다.--> 이걸 한번에 꺼버리면 너무달라진다.
 lane_enable: true
 
 # lane departure guard 기본 강도
@@ -265,7 +265,7 @@ lane_reject_heading_jump_rad: 0.30
 lane_max_fit_rms: 0.05
 
 # centerline 기반 departure guard 활성화
-lane_consistency_enable: true
+lane_consistency_enable: false
 
 # pure pursuit 조향 절대값이 이 값 이상일 때만 lane guard 적용
 lane_consistency_min_pp_rad: 0.06
@@ -284,7 +284,7 @@ lane_guard_activation_y: 0.05
 lane_inside_guard_y: 0.02
 
 # path가 차선 가장자리로 붙어 있어도 centerline 방향으로 추가 조향을 줄지 여부
-lane_centering_assist_enable: true
+lane_centering_assist_enable: false
 
 # 이 lateral 오차 이상이면 centerline 기반 추가 조향 시작 [m]
 lane_centering_assist_y: 0.035
