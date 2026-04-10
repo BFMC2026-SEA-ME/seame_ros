@@ -86,8 +86,8 @@
 
     # polar_angle_min_deg / polar_angle_max_deg:
     # polar nearest filter를 적용할 각도 범위 [deg].
-    polar_angle_min_deg: -70.0
-    polar_angle_max_deg: 70.0
+    polar_angle_min_deg: -90.0
+    polar_angle_max_deg: 90.0
 
     # morph_kernel_size:
     # 차선 마스크 morphology 커널 크기.
