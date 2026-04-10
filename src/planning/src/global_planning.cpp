@@ -445,8 +445,14 @@ public:
     RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
-    RCLCPP_INFO(get_logger(), "Path smoothing: method=%s iterations=%d spline_ds=%.3f alpha=%.2f",
-                smoothing_method_.c_str(), smoothing_iterations_, spline_sample_ds_, spline_alpha_);
+    RCLCPP_INFO(
+      get_logger(),
+      "Path smoothing: method=%s iterations=%d spline_ds=%.3f alpha=%.2f path_file_apply=%s",
+      smoothing_method_.c_str(),
+      smoothing_iterations_,
+      spline_sample_ds_,
+      spline_alpha_,
+      path_file_apply_smoothing_ ? "true" : "false");
     RCLCPP_INFO(get_logger(),
                 "map->odom: publish=%s use_path_yaw=%s offset=(%.3f,%.3f, yaw=%.3f) map=%s odom=%s",
                 publish_map_odom_tf_ ? "true" : "false",
@@ -568,6 +574,9 @@ private:
         enable_lane_change_switch_,
         {"planning_enable_lane_change_switch", "enable_lane_change_switch"});
       load_double(replan_rate_hz_, {"planning_replan_rate_hz", "replan_rate_hz"});
+      load_bool(
+        path_file_apply_smoothing_,
+        {"planning_path_file_apply_smoothing", "path_file_apply_smoothing"});
       load_int(
         smoothing_iterations_,
         {"planning_smoothing_iterations", "smoothing_iterations"});
@@ -1299,14 +1308,21 @@ private:
       return false;
     }
 
-    // default mode path를 click_node와 동일 파이프라인으로 후처리
+    // file-backed path는 이미 오프라인에서 정제된 경우가 많아서
+    // 기본값으로는 추가 smoothing 없이 resample만 적용한다.
     const std::vector<NodeXY> raw_pts = pts;
-    if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
-      pts = chaikin_smooth(pts, smoothing_iterations_);
-    } else if (smoothing_method_ == "catmull") {
-      pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
-    } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
-      pts = bspline_smooth(pts, spline_sample_ds_);
+    std::string applied_smoothing = "none";
+    if (path_file_apply_smoothing_) {
+      if (smoothing_method_ == "chaikin" && smoothing_iterations_ > 0) {
+        pts = chaikin_smooth(pts, smoothing_iterations_);
+        applied_smoothing = "chaikin";
+      } else if (smoothing_method_ == "catmull") {
+        pts = catmull_rom_spline(pts, spline_sample_ds_, spline_alpha_);
+        applied_smoothing = "catmull";
+      } else if (smoothing_method_ == "bspline" || smoothing_method_ == "cubic") {
+        pts = bspline_smooth(pts, spline_sample_ds_);
+        applied_smoothing = smoothing_method_;
+      }
     }
     pts = resample(pts, RESAMPLE_DS);
 
@@ -1414,7 +1430,7 @@ private:
     }
 
     RCLCPP_INFO(get_logger(), "Loaded default path file: %s (raw=%zu -> poses=%zu, smooth=%s)",
-                path.c_str(), raw_pts.size(), cached_path_.poses.size(), smoothing_method_.c_str());
+                path.c_str(), raw_pts.size(), cached_path_.poses.size(), applied_smoothing.c_str());
     if (!cached_edge_ids_.empty() && cached_edge_ids_.size() != cached_path_.poses.size()) {
       RCLCPP_WARN(get_logger(), "edge_ids size(%zu) != path poses(%zu)",
                   cached_edge_ids_.size(), cached_path_.poses.size());
@@ -2859,6 +2875,7 @@ private:
   std::string parking_mode_enter_topic_{"/parking/mode_enter"};
   std::string parking_mode_exit_topic_{"/parking/mode_exit"};
   double replan_rate_hz_{0.0};
+  bool path_file_apply_smoothing_{false};
   int smoothing_iterations_{1};
   std::string smoothing_method_{"cubic"};
   double spline_sample_ds_{0.03};
