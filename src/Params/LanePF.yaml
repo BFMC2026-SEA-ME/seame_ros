@@ -224,8 +224,8 @@ LanePFLocalizer:
   lane_update_reject_match_confidence_thresh: 0.18
   lane_update_reject_required_drop: 0.18
   lane_update_reject_path_dist_increase_m: 0.12
-  match_confidence_min_for_tf_update: 0.30
-  match_confidence_min_for_jump_accept: 0.40
+  match_confidence_min_for_tf_update: 0.24
+  match_confidence_min_for_jump_accept: 0.32
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
@@ -238,15 +238,15 @@ LanePFLocalizer:
 
   # lane_fresh_timeout_s:
   # lane callback이 너무 오래 안 들어오면 lane 업데이트를 잠시 멈춘다.
-  lane_fresh_timeout_s: 0.24
+  lane_fresh_timeout_s: 0.30
 
   # lane_min_points_for_update:
   # lane point가 너무 적으면 PF correction을 하지 않는다.
-  lane_min_points_for_update: 8
+  lane_min_points_for_update: 5
 
   # lane_min_points_for_yaw_update:
   # yaw는 xy보다 적은 포인트에서도 TF 정렬을 조금 더 빨리 허용한다.
-  lane_min_points_for_yaw_update: 5
+  lane_min_points_for_yaw_update: 4
 
   # dominance_thresh:
   # particle 최고 가중치가 얼마나 우세해야 confident하다고 볼지 기준.
@@ -263,10 +263,10 @@ LanePFLocalizer:
 
   # pose_jump_accept_*:
   # 큰 pose 점프를 받아들일 최소 lane/pf 신뢰도 기준.
-  pose_jump_accept_min_lane_points: 8
-  pose_jump_accept_dominance_thresh: 0.18
-  pose_jump_accept_cluster_mass_thresh: 0.72
+  pose_jump_accept_min_lane_points: 5
+  pose_jump_accept_dominance_thresh: 0.14
+  pose_jump_accept_cluster_mass_thresh: 0.65
 
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.
-  debug: false
+  debug: true
