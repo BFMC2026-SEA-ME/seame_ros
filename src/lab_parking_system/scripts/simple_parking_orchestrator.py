@@ -765,10 +765,14 @@ class SimpleParkingOrchestrator(Node):
         self._set_speed(speed_mps)
         start = self.get_clock().now()
         duration = max(0.01, duration_sec)
+        fired = [False]
 
         def _cb():
+            if fired[0]:
+                return
             elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
             if elapsed >= duration:
+                fired[0] = True
                 self._cancel_hardcoded_timer()
                 if on_complete:
                     on_complete()
