@@ -69,6 +69,19 @@ private:
     geometry_msgs::msg::Point & target_map_out,
     double & actual_ld) const;
 
+  bool compute_path_segment_heading(
+    const nav_msgs::msg::Path & path_map,
+    int anchor_idx,
+    double & heading) const;
+
+  bool compute_speed_preview_heading_error(
+    const nav_msgs::msg::Path & path_map,
+    double preview_dist,
+    double & heading_error,
+    double & current_path_heading,
+    double & preview_path_heading,
+    double & preview_actual_dist) const;
+
   static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q);
 
   void publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id);
@@ -141,6 +154,7 @@ private:
   double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
   double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
   bool adaptive_speed_enable_ = true;
+  double speed_preview_distance_ = 0.90;
   double target_heading_slow_start_rad_ = 10.0 * M_PI / 180.0;
   double target_heading_slow_full_rad_ = 30.0 * M_PI / 180.0;
   double target_heading_min_scale_ = 0.55;

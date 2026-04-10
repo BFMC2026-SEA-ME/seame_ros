@@ -337,13 +337,17 @@ lane_speed_min_scale: 0.60
 # path 곡률에 따라 자동 감속/가속할지 여부
 adaptive_speed_enable: true
 
-# lookahead target과 현재 heading의 각도 오프셋이 이 값 이상이면 감속 시작 [deg]
+# 속도 판단용 path preview 거리 [m]
+# 조향용 lookahead보다 조금 더 멀리 보면서 코너 진입 전 감속 타이밍을 당긴다.
+speed_preview_distance: 0.90
+
+# 현재 path heading과 preview path heading의 차이가 이 값 이상이면 감속 시작 [deg]
 target_heading_slow_start_deg: 5.0
 
-# lookahead target 각도 오프셋이 이 값에 도달하면 최소 배율까지 감속 [deg]
+# preview heading 차이가 이 값에 도달하면 최소 배율까지 감속 [deg]
 target_heading_slow_full_deg: 15.0
 
-# target heading 기반 감속의 최소 속도 배율 (0~1)
+# preview heading 기반 감속의 최소 속도 배율 (0~1)
 target_heading_min_scale: 0.38
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고

@@ -636,6 +636,80 @@ bool GlobalControlNode::compute_lookahead_target_base(
   return true;
 }
 
+bool GlobalControlNode::compute_path_segment_heading(
+  const nav_msgs::msg::Path & path_map,
+  int anchor_idx,
+  double & heading) const
+{
+  const int N = static_cast<int>(path_map.poses.size());
+  if (N < 2) return false;
+
+  const int idx = std::clamp(anchor_idx, 0, N - 1);
+
+  for (int i = idx; i < N - 1; ++i) {
+    const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
+    const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    if (std::hypot(dx, dy) > 1e-4) {
+      heading = std::atan2(dy, dx);
+      return true;
+    }
+  }
+
+  for (int i = idx - 1; i >= 0; --i) {
+    const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
+    const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    if (std::hypot(dx, dy) > 1e-4) {
+      heading = std::atan2(dy, dx);
+      return true;
+    }
+  }
+
+  return false;
+}
+
+bool GlobalControlNode::compute_speed_preview_heading_error(
+  const nav_msgs::msg::Path & path_map,
+  double preview_dist,
+  double & heading_error,
+  double & current_path_heading,
+  double & preview_path_heading,
+  double & preview_actual_dist) const
+{
+  const int N = static_cast<int>(path_map.poses.size());
+  if (N < 2) return false;
+
+  const int start_idx = std::clamp(last_nearest_idx_, 0, N - 1);
+  if (!compute_path_segment_heading(path_map, start_idx, current_path_heading)) {
+    return false;
+  }
+
+  const double clamped_preview_dist = std::max(0.0, preview_dist);
+  int preview_idx = start_idx;
+  double acc = 0.0;
+
+  for (int i = start_idx; i < N - 1; ++i) {
+    const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
+    const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
+    acc += std::hypot(b.x - a.x, b.y - a.y);
+    preview_idx = i + 1;
+    if (acc >= clamped_preview_dist) {
+      break;
+    }
+  }
+
+  preview_actual_dist = acc;
+  if (!compute_path_segment_heading(path_map, preview_idx, preview_path_heading)) {
+    return false;
+  }
+
+  heading_error = std::abs(normalize_angle(preview_path_heading - current_path_heading));
+  return std::isfinite(heading_error);
+}
+
 void GlobalControlNode::publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id)
 {
   if (!target_marker_pub_) return;
@@ -1145,14 +1219,26 @@ void GlobalControlNode::on_timer()
       (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
   }
   double speed_scale = 1.0;
-  std::string speed_debug_reason = "target_heading";
+  std::string speed_debug_reason = "path_preview";
+  double speed_heading_error = std::abs(std::atan2(target_base.x, std::max(1e-3, target_base.y)));
+  double speed_preview_now_heading = pose_yaw;
+  double speed_preview_future_heading = pose_yaw;
+  double speed_preview_actual_dist = actual_ld;
   if (adaptive_speed_enable_) {
-    const double target_heading_error =
-      std::abs(std::atan2(target_base.x, std::max(1e-3, target_base.y)));
+    if (!compute_speed_preview_heading_error(
+          path,
+          std::max(lookahead_distance_, speed_preview_distance_),
+          speed_heading_error,
+          speed_preview_now_heading,
+          speed_preview_future_heading,
+          speed_preview_actual_dist)) {
+      speed_debug_reason = "target_heading_fallback";
+    }
+
     if (target_heading_slow_full_rad_ > target_heading_slow_start_rad_ &&
-        target_heading_error > target_heading_slow_start_rad_) {
+        speed_heading_error > target_heading_slow_start_rad_) {
       const double t = std::clamp(
-        (target_heading_error - target_heading_slow_start_rad_) /
+        (speed_heading_error - target_heading_slow_start_rad_) /
         (target_heading_slow_full_rad_ - target_heading_slow_start_rad_),
         0.0, 1.0);
       speed_scale = 1.0 - t * (1.0 - target_heading_min_scale_);
@@ -1166,7 +1252,7 @@ void GlobalControlNode::on_timer()
       0.0, 1.0);
     const double lane_speed_scale = 1.0 - t * (1.0 - lane_speed_min_scale_);
     speed_scale = std::min(speed_scale, lane_speed_scale);
-    speed_debug_reason = "target_heading+lane";
+    speed_debug_reason += "+lane";
   }
 
   double target_v = 0.0;
@@ -1212,11 +1298,15 @@ void GlobalControlNode::on_timer()
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "speed_dbg req=%.1f scale=%.2f target=%.1f cmd=%.1f reason=%s",
+      "speed_dbg req=%.1f scale=%.2f target=%.1f cmd=%.1f err=%.1fdeg prev=%.2fm hdg=(%.1f->%.1f) reason=%s",
       requested_speed,
       speed_scale,
       target_v,
       v,
+      speed_heading_error * 180.0 / M_PI,
+      speed_preview_actual_dist,
+      speed_preview_now_heading * 180.0 / M_PI,
+      speed_preview_future_heading * 180.0 / M_PI,
       speed_debug_reason.c_str());
   }
 
@@ -1364,6 +1454,8 @@ void GlobalControlNode::LoadParam()
       lane_speed_min_scale_ = node["lane_speed_min_scale"].as<double>();
     if (node["adaptive_speed_enable"])
       adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
+    if (node["speed_preview_distance"])
+      speed_preview_distance_ = node["speed_preview_distance"].as<double>();
     if (node["target_heading_slow_start_deg"])
       target_heading_slow_start_rad_ =
         node["target_heading_slow_start_deg"].as<double>() * M_PI / 180.0;
