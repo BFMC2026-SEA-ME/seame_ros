@@ -2272,7 +2272,6 @@ private:
         }
         return;
       }
-      try_init_from_pending_gps("initialized PF from GPS");
       return;
     }
 
@@ -2792,11 +2791,7 @@ private:
 
     path_start_ = path_points_.front();
     path_start_valid_ = true;
-    if (!particle_filter_.initialized() &&
-        try_init_from_pending_gps("initialized PF from GPS after path ready"))
-    {
-      // Startup GPS init consumed after path yaw became available.
-    } else if (!particle_filter_.initialized() && last_odom_valid_) {
+    if (!particle_filter_.initialized() && last_odom_valid_) {
       try_init_from_path_start(last_odom_);
     }
     if (last_path_nearest_idx_ < 0) {

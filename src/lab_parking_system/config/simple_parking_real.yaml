@@ -2,7 +2,7 @@ simple_parking_orchestrator:
   ros__parameters:
     parking_path_file: parking_system/config/parking_path_391_536.csv
     checkpoint_indices: [50, 70, 98]  # original default_path lines: 442, 461, 489
-    forward_indices: [86, 113, 144]
+    forward_indices: [86, 115, 137]
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
@@ -26,23 +26,23 @@ simple_parking_orchestrator:
     # [steer_deg, speed_mps, duration_sec, ...]
     park_in_steps:
       [0.0,   0.0,  1.0,
-       25.0, -10.0, 4.0,
+       25.0, -10.0, 3.5,
        0.0,   0.0,  0.5,
        0.0,  -10.0, 1.5,
        0.0,   0.0,  0.5,
-       -25.0, -10.0, 4.0,
+       -25.0, -10.0, 3.5,
        0.0,   0.0,  0.5,
        25.0,  10.0, 1.2,
        0.0,   0.0,  0.5]
     park_in_to_park_out_wait_sec: 3.0
     park_out_steps:
-      [0.0,  -10.0, 1.5,
+      [0.0,  -10.0, 2.0,
        0.0,   0.0,  0.5,
-       -25.0, 10.0, 4.0,
+       -25.0, 10.0, 3.5,
        0.0,   0.0,  0.5,
-       0.0,   10.0, 3.0,
+       0.0,   10.0, 2.0,
        0.0,   0.0,  0.5,
-       +25.0, 10.0, 1.0,
+       +25.0, 10.0, 1.5,
        0.0,   0.0,  0.5]
     use_park_out_final_align: false
     park_out_final_target_yaw: -3.139
