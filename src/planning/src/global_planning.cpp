@@ -1901,7 +1901,6 @@ private:
       return false;
     }
 
-    const double start_dist = pose_point_distance(start_pose, path_start_);
     if (connector_start_id == default_start_id &&
         start_dist <= default_start_match_dist_m_) {
       set_active_path_from_global();
