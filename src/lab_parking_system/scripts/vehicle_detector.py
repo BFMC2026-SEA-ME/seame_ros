@@ -27,9 +27,11 @@ class VehicleDetector(Node):
         self.declare_parameter("depth_topic", "/camera/aligned_depth_to_color/image_raw")
         self.declare_parameter("camera_info_topic", "/camera/color/camera_info")
         self.declare_parameter("detection_topic", "/vehicle_detection")
+        self.declare_parameter("detection_detail_topic", "/vehicle_detection/detail")
         self.depth_topic = str(self.get_parameter("depth_topic").value)
         self.camera_info_topic = str(self.get_parameter("camera_info_topic").value)
         self.detection_topic = str(self.get_parameter("detection_topic").value)
+        self.detection_detail_topic = str(self.get_parameter("detection_detail_topic").value)
 
         # Detection params (base_link forward distance)
         self.declare_parameter("detect_min_xb", 0.40)
@@ -91,9 +93,9 @@ class VehicleDetector(Node):
         self.cy = None
 
         self.bridge = CvBridge()
-        self.last_log_time = self.get_clock().now()
 
         self.detection_pub = self.create_publisher(String, self.detection_topic, 10)
+        self.detection_detail_pub = self.create_publisher(String, self.detection_detail_topic, 10)
 
         qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
@@ -107,6 +109,8 @@ class VehicleDetector(Node):
         self.get_logger().info("vehicle_detector started")
         self.get_logger().info(f"depth topic: {self.depth_topic}")
         self.get_logger().info(f"camera info topic: {self.camera_info_topic}")
+        self.get_logger().info(f"detection topic: {self.detection_topic}")
+        self.get_logger().info(f"detection detail topic: {self.detection_detail_topic}")
         self.get_logger().info(
             f"camera->base_link: tx={self.cam_tx:.3f}, ty={self.cam_ty:.3f}, "
             f"tz={self.cam_tz:.3f}, pitch={math.degrees(self.cam_pitch):.2f}deg"
@@ -223,6 +227,27 @@ class VehicleDetector(Node):
 
         return close_ratio >= self.occupancy_ratio, info
 
+    @staticmethod
+    def _format_optional_meter(v):
+        return f"{v:.2f}m" if v is not None else "None"
+
+    @staticmethod
+    def _format_optional_threshold(v):
+        return f"{v:.2f}m" if v is not None else "N/A"
+
+    def _build_detail_text(self, status, left_occupied, left_info, right_occupied, right_info):
+        ldist_str = self._format_optional_meter(left_info["median_xb"])
+        rdist_str = self._format_optional_meter(right_info["median_xb"])
+        lz_str = self._format_optional_threshold(left_info["z_threshold"])
+        rz_str = self._format_optional_threshold(right_info["z_threshold"])
+        return (
+            f"left={left_occupied}({ldist_str}, range={left_info['range_ratio']:.2f}, "
+            f"conf={left_info['close_ratio']:.2f}, z>{lz_str}) "
+            f"right={right_occupied}({rdist_str}, range={right_info['range_ratio']:.2f}, "
+            f"conf={right_info['close_ratio']:.2f}, z>{rz_str}) "
+            f"status={status}"
+        )
+
     def depth_callback(self, msg: Image):
         if self.fx is None:
             return
@@ -255,24 +280,15 @@ class VehicleDetector(Node):
             out.data = status
             self.detection_pub.publish(out)
 
-            now = self.get_clock().now()
-            if (now - self.last_log_time).nanoseconds >= 1_000_000_000:
-                ldist = left_info["median_xb"]
-                rdist = right_info["median_xb"]
-                lz = left_info["z_threshold"]
-                rz = right_info["z_threshold"]
-                ldist_str = f"{ldist:.2f}m" if ldist is not None else "None"
-                rdist_str = f"{rdist:.2f}m" if rdist is not None else "None"
-                lz_str = f"{lz:.2f}m" if lz is not None else "N/A"
-                rz_str = f"{rz:.2f}m" if rz is not None else "N/A"
-                self.get_logger().info(
-                    f"left={left_occupied}({ldist_str}, range={left_info['range_ratio']:.2f}, "
-                    f"conf={left_info['close_ratio']:.2f}, z>{lz_str}) "
-                    f"right={right_occupied}({rdist_str}, range={right_info['range_ratio']:.2f}, "
-                    f"conf={right_info['close_ratio']:.2f}, z>{rz_str}) "
-                    f"status={status}"
-                )
-                self.last_log_time = now
+            detail = String()
+            detail.data = self._build_detail_text(
+                status=status,
+                left_occupied=left_occupied,
+                left_info=left_info,
+                right_occupied=right_occupied,
+                right_info=right_info,
+            )
+            self.detection_detail_pub.publish(detail)
 
         except Exception as exc:
             self.get_logger().error(f"depth callback error: {exc}")

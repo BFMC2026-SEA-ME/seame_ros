@@ -50,6 +50,7 @@ class SimpleParkingOrchestrator(Node):
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.detection_result: Optional[str] = None
+        self.detection_detail: Optional[str] = None
         self.mission_started = False
         self.mission_done = False
         self.parking_mode_active = False
@@ -61,6 +62,7 @@ class SimpleParkingOrchestrator(Node):
         self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
         self.create_subscription(Odometry, self.odom_topic, self.on_odom, 10)
         self.create_subscription(String, self.detection_topic, self.on_detection, 10)
+        self.create_subscription(String, self.detection_detail_topic, self.on_detection_detail, 10)
 
         self.longitudinal_cmd_pub = self.create_publisher(
             LongitudinalCommand, self.longitudinal_cmd_topic, 10
@@ -98,6 +100,7 @@ class SimpleParkingOrchestrator(Node):
             "map_pose_topic": "/global_pose",
             "odom_topic": "/odometry/filtered",
             "detection_topic": "/vehicle_detection",
+            "detection_detail_topic": "/vehicle_detection/detail",
             "longitudinal_cmd_topic": "/longitudinal_cmd",
             "control_pause_topic": "/parking/control_pause",
             "parking_mode_enter_topic": "/parking/mode_enter",
@@ -195,6 +198,7 @@ class SimpleParkingOrchestrator(Node):
         self.map_pose_topic = str(self.get_parameter("map_pose_topic").value)
         self.odom_topic = str(self.get_parameter("odom_topic").value)
         self.detection_topic = str(self.get_parameter("detection_topic").value)
+        self.detection_detail_topic = str(self.get_parameter("detection_detail_topic").value)
         self.longitudinal_cmd_topic = str(self.get_parameter("longitudinal_cmd_topic").value)
         self.control_pause_topic = str(self.get_parameter("control_pause_topic").value)
         self.parking_mode_enter_topic = str(self.get_parameter("parking_mode_enter_topic").value)
@@ -378,6 +382,23 @@ class SimpleParkingOrchestrator(Node):
     def on_detection(self, msg: String):
         self.detection_result = str(msg.data)
 
+    def on_detection_detail(self, msg: String):
+        self.detection_detail = str(msg.data)
+
+    def _log_detection_snapshot(self):
+        idx = self.current_idx + 1
+        total = len(self.checkpoints_xy)
+        if self.detection_detail:
+            self.get_logger().info(
+                f"Checkpoint {idx}/{total}: vehicle detect -> {self.detection_detail}"
+            )
+            return
+        det = self._normalized_detection(self.detection_result)
+        status = det if det is not None else "unknown"
+        self.get_logger().info(
+            f"Checkpoint {idx}/{total}: vehicle detect -> status={status} (detail unavailable)"
+        )
+
     def on_sign(self, msg: Bool):
         if not msg.data:
             return
@@ -420,6 +441,7 @@ class SimpleParkingOrchestrator(Node):
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.detection_result = None
+        self.detection_detail = None
 
         if self.current_idx >= len(self.checkpoints_xy):
             self.get_logger().info("All checkpoints are already behind current position. Mission done.")
@@ -497,6 +519,7 @@ class SimpleParkingOrchestrator(Node):
                     f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} reached "
                     f"(target=({tx:.4f}, {ty:.4f}), dist={dist:.3f}) -> stop {self.checkpoint_stop_sec:.1f}s"
                 )
+                self._log_detection_snapshot()
                 self.detection_result = None
                 self.control_pause_pub.publish(Bool(data=False))
                 self.publish_stop_speed()
@@ -573,6 +596,7 @@ class SimpleParkingOrchestrator(Node):
         self._clear_forward_target()
         self.stop_start_time = None
         self.detection_result = None
+        self.detection_detail = None
 
         if self.current_idx >= len(self.checkpoints_xy):
             self.get_logger().info(f"All checkpoints checked (last decision={reason}).")
