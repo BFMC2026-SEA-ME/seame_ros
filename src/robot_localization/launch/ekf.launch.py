@@ -17,19 +17,49 @@ from launch import LaunchDescription
 from ament_index_python.packages import get_package_share_directory
 import launch_ros.actions
 import os
-import yaml
-from launch.substitutions import EnvironmentVariable
-import pathlib
 import launch.actions
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
+from launch.substitutions import LaunchConfiguration
 
 def generate_launch_description():
+    default_params = os.path.join(
+        get_package_share_directory("robot_localization"),
+        'params',
+        'ekf.yaml',
+    )
+
     return LaunchDescription([
+        DeclareLaunchArgument(
+            'params_file',
+            default_value=default_params,
+            description='EKF parameter file',
+        ),
+        DeclareLaunchArgument(
+            'start_replace_imu',
+            default_value='false',
+            description='Start planning/replace_imu.py to republish D455 IMU as /imu_base',
+        ),
+        DeclareLaunchArgument(
+            'imu1_topic',
+            default_value='/d455f/d455f/imu',
+            description='imu1 topic override for ekf_node',
+        ),
+        launch_ros.actions.Node(
+            package='planning',
+            executable='replace_imu.py',
+            name='imu_to_base_link',
+            output='screen',
+            condition=IfCondition(LaunchConfiguration('start_replace_imu')),
+        ),
         launch_ros.actions.Node(
             package='robot_localization',
             executable='ekf_node',
             name='ekf_filter_node',
             output='screen',
-            parameters=[os.path.join(get_package_share_directory("robot_localization"), 'params', 'ekf.yaml')],
+            parameters=[
+                LaunchConfiguration('params_file'),
+                {'imu1': LaunchConfiguration('imu1_topic')},
+            ],
            ),
 ])

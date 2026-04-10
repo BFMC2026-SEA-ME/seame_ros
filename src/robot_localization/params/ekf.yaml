@@ -208,7 +208,9 @@ ekf_filter_node:
         imu0_remove_gravitational_acceleration: true
 
         imu1: /d455f/d455f/imu
-# [한국어] imu1: RealSense D455 (yaw_rate만 사용)
+# [한국어] imu1: RealSense D455 raw IMU.
+# TF가 불안정하거나 camera_imu_optical_frame -> base_link 변환이 없으면
+# launch에서 start_replace_imu:=true imu1_topic:=/imu_base 조합으로 테스트하세요.
         imu1_config: [false, false, false,
                       false, false, false,
                       false, false, false,
