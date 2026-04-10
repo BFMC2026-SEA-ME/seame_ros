@@ -1179,6 +1179,10 @@ void GlobalControlNode::on_timer()
   double v = target_v;
   if (requested_speed <= 0.0) {
     prev_speed_cmd_ = 0.0;
+  } else if (parking_reason_override) {
+    // Parking mode: bypass speed filter and rate limiter for immediate response.
+    v = std::clamp(target_v, speed_floor, max_speed_);
+    prev_speed_cmd_ = v;
   } else {
     const double alpha = std::clamp(speed_cmd_alpha_, 0.0, 1.0);
     const double filtered_v = (1.0 - alpha) * prev_speed_cmd_ + alpha * target_v;
