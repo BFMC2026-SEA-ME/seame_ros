@@ -2,7 +2,7 @@ LanePFLocalizer:
   # num_particles:
   # particle filter에서 유지할 particle 개수.
   # 값이 크면 안정적이지만 계산량이 늘어난다.
-  num_particles: 700
+  num_particles: 500
 
   # odom_topic:
   # 예측 단계에 사용할 odometry 입력 토픽.
@@ -63,7 +63,7 @@ LanePFLocalizer:
 
   # max_lane_points:
   # lane point cloud에서 PF 업데이트에 사용할 최대 포인트 수.
-  max_lane_points: 80
+  max_lane_points: 50
 
   # lane_point_*:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
@@ -190,6 +190,34 @@ LanePFLocalizer:
   # path 최근접점 탐색 시 지역 검색 범위와 failover 거리.
   path_local_search_window: 220
   path_local_failover_dist_m: 1.00
+
+  # match_*:
+  # 현재 lane 관측이 map lane과 절대적으로 얼마나 잘 맞는지 평가하는 기준.
+  match_score_bad_thresh: 0.18
+  match_score_good_thresh: 0.45
+  match_inlier_score_thresh: 0.35
+  match_inlier_ratio_bad_thresh: 0.25
+  match_inlier_ratio_good_thresh: 0.55
+  match_forward_bins: 4
+  match_forward_weight_gain: 0.60
+  match_forward_coverage_bad_thresh: 0.20
+  match_forward_coverage_good_thresh: 0.75
+  reject_bad_lane_updates: false
+  lane_update_reject_min_pre_match_confidence: 0.45
+  lane_update_reject_match_confidence_thresh: 0.18
+  lane_update_reject_required_drop: 0.18
+  lane_update_reject_path_dist_increase_m: 0.12
+  match_confidence_min_for_tf_update: 0.30
+  match_confidence_min_for_jump_accept: 0.40
+
+  # use_low_confidence_path_recovery:
+  # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
+  use_low_confidence_path_recovery: false
+  low_confidence_path_recovery_match_confidence_max: 0.25
+  low_confidence_path_recovery_min_path_dist_m: 0.18
+  low_confidence_path_recovery_required_frames: 3
+  low_confidence_path_recovery_prior_sigma_m: 0.18
+  low_confidence_path_recovery_prior_mix: 0.12
 
   # lane_fresh_timeout_s:
   # lane callback이 너무 오래 안 들어오면 lane 업데이트를 잠시 멈춘다.

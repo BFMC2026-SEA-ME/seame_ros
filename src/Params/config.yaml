@@ -116,7 +116,7 @@ car_L: 0.26
 # 기본 주행 속도(기본값) - longitudinal command 없을 때 사용
 base_speed: 35.0
 # 최소 속도 제한 (너무 느리면 조향 제어가 불안정해질 수 있음)
-min_speed: 20.0
+min_speed: 25.0
 # 최대 속도 제한 (하드웨어/안전 상한)
 max_speed: 50.0
 
@@ -200,7 +200,7 @@ lane_timeout_s: 0.22
 # lane centerline 대표값으로 사용할 x 범위 최소값 [m]
 # 차량 기준 전방거리 x가 이 값보다 작은 포인트는 무시한다.
 # 너무 작으면 차량 바로 앞 노이즈를 따라 흔들릴 수 있다.
-lane_min_x: 0.30
+lane_min_x: 0.41
 
 # lane centerline 대표값으로 사용할 x 범위 최대값 [m]
 # 너무 먼 점(원근 왜곡/오검출)을 제외하기 위한 상한
@@ -259,7 +259,7 @@ lane_reject_heading_jump_rad: 0.30
 lane_max_fit_rms: 0.05
 
 # centerline 기반 departure guard 활성화
-lane_consistency_enable: true
+lane_consistency_enable: false
 
 # pure pursuit 조향 절대값이 이 값 이상일 때만 lane guard 적용
 lane_consistency_min_pp_rad: 0.06
@@ -276,6 +276,18 @@ lane_guard_activation_y: 0.05
 
 # 이 정도 lateral 오차부터 PP departure guard를 시작 [m]
 lane_inside_guard_y: 0.02
+
+# path가 차선 가장자리로 붙어 있어도 centerline 방향으로 추가 조향을 줄지 여부
+lane_centering_assist_enable: false
+
+# 이 lateral 오차 이상이면 centerline 기반 추가 조향 시작 [m]
+lane_centering_assist_y: 0.035
+
+# centerline 기반 추가 조향 gain
+lane_centering_assist_gain: 0.95
+
+# centerline 기반 추가 조향 최대치 [rad]
+lane_centering_assist_max_add: 0.05
 
 # departure guard가 활성화됐을 때 reduction을 얼마나 증폭할지
 # 값 ↑ : 차선 밖으로 더 가려는 steer를 더 강하게 깎는다.
@@ -308,35 +320,35 @@ lane_speed_min_scale: 0.60
 adaptive_speed_enable: true
 
 # lookahead target과 현재 heading의 각도 오프셋이 이 값 이상이면 감속 시작 [deg]
-target_heading_slow_start_deg: 10.0
+target_heading_slow_start_deg: 5.0
 
 # lookahead target 각도 오프셋이 이 값에 도달하면 최소 배율까지 감속 [deg]
-target_heading_slow_full_deg: 30.0
+target_heading_slow_full_deg: 15.0
 
 # target heading 기반 감속의 최소 속도 배율 (0~1)
-target_heading_min_scale: 0.55
+target_heading_min_scale: 0.38
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
 lane_large_error_y: 0.10
 
 # 조향 명령 저역통과 alpha (0~1)
-steer_cmd_alpha: 0.40
+steer_cmd_alpha: 0.50
 
 # 조향 명령 기본 rate limit [rad/s]
-steer_cmd_max_rate: 1.20
+steer_cmd_max_rate: 1.80
 
 # 조향 부호가 바뀔 때 적용하는 더 보수적인 rate limit [rad/s]
-steer_cmd_flip_rate: 0.55
+steer_cmd_flip_rate: 1.20
 
 # 속도 명령 저역통과 alpha (0~1)
-speed_cmd_alpha: 0.35
+speed_cmd_alpha: 0.70
 
 # 속도 명령 상승 rate limit [m/s^2]
-speed_cmd_max_up_per_s: 0.70
+speed_cmd_max_up_per_s: 5.0
 
 # 속도 명령 하강 rate limit [m/s^2]
-speed_cmd_max_down_per_s: 1.20
+speed_cmd_max_down_per_s: 8.0
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias
@@ -383,4 +395,4 @@ pose_stale_limit_speed_enable: true
 pose_stale_limit_speed_mps: 0.5
 
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
-steer_debug: false # debugging
+steer_debug: false # terminal debugging
