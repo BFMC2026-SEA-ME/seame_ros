@@ -18,7 +18,7 @@ simple_parking_orchestrator:
     sign_stop_sec: 2.0
     checkpoint_reach_dist: 0.05
     checkpoint_stop_sec: 3.0
-    forward_stop_sec: 0.5
+    forward_stop_sec: 1.0
     distance_mode: x_only
     autostart: false
     allow_restart: false
