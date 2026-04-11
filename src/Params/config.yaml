@@ -421,4 +421,4 @@ pose_stale_limit_speed_enable: true
 pose_stale_limit_speed_mps: 0.5
 
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
-steer_debug: true # terminal debugging
+steer_debug: false # terminal debugging
