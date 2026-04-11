@@ -362,7 +362,7 @@ steer_cmd_flip_rate: 1.20
 speed_cmd_alpha: 0.70
 
 # 속도 명령 상승 rate limit [m/s^2] --> 직선구간에서 초당 이만큼의 속도씩 증가한다. 
-speed_cmd_max_up_per_s: 5.0
+speed_cmd_max_up_per_s: 0.70
 
 # 속도 명령 하강 rate limit [m/s^2]
 speed_cmd_max_down_per_s: 8.0
