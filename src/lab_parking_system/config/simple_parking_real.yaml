@@ -2,7 +2,7 @@ simple_parking_orchestrator:
   ros__parameters:
     parking_path_file: parking_system/config/parking_path_391_536.csv
     checkpoint_indices: [50, 70, 98]  # original default_path lines: 442, 461, 489
-    forward_indices: [85, 120, 141]
+    forward_indices: [85, 116, 136]
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
@@ -16,7 +16,7 @@ simple_parking_orchestrator:
     parking_target_speed: 15.0
     parking_speed_publish_hz: 10.0
     # 주차 표지판 발견 후 멈춤 시간
-    sign_stop_sec: 1.0
+    sign_stop_sec: 0.0
     checkpoint_reach_dist: 0.05
     checkpoint_stop_sec: 3.0
     forward_stop_sec: 1.0
