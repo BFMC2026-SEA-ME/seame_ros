@@ -1,6 +1,7 @@
 #include "control/global_control_node.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -35,8 +36,20 @@ GlobalControlNode::GlobalControlNode()
   path_topic_  = declare_parameter("path_topic",  path_topic_);
   pose_topic_  = declare_parameter("pose_topic",  pose_topic_);
   pause_topic_ = declare_parameter("pause_topic", pause_topic_);
+  parking_mode_enter_topic_ =
+    declare_parameter("parking_mode_enter_topic", parking_mode_enter_topic_);
+  parking_mode_exit_topic_ =
+    declare_parameter("parking_mode_exit_topic", parking_mode_exit_topic_);
+  planning_mode_ = declare_parameter("planning_mode", planning_mode_);
   longitudinal_cmd_timeout_s_ =
     declare_parameter("longitudinal_cmd_timeout_s", longitudinal_cmd_timeout_s_);
+  {
+    std::string normalized_mode = planning_mode_;
+    std::transform(
+      normalized_mode.begin(), normalized_mode.end(), normalized_mode.begin(),
+      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    parking_mode_active_ = (normalized_mode == "parking");
+  }
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
   auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
@@ -61,6 +74,12 @@ GlobalControlNode::GlobalControlNode()
   pause_sub_ = create_subscription<std_msgs::msg::Bool>(
     pause_topic_, cmd_qos,
     std::bind(&GlobalControlNode::on_external_pause, this, std::placeholders::_1));
+  parking_mode_enter_sub_ = create_subscription<std_msgs::msg::Bool>(
+    parking_mode_enter_topic_, cmd_qos,
+    std::bind(&GlobalControlNode::on_parking_mode_enter, this, std::placeholders::_1));
+  parking_mode_exit_sub_ = create_subscription<std_msgs::msg::Bool>(
+    parking_mode_exit_topic_, cmd_qos,
+    std::bind(&GlobalControlNode::on_parking_mode_exit, this, std::placeholders::_1));
 
   cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
 
@@ -433,6 +452,18 @@ void GlobalControlNode::on_external_pause(const std_msgs::msg::Bool::SharedPtr m
   if (!external_pause_) {
     pause_stop_sent_ = false;
   }
+}
+
+void GlobalControlNode::on_parking_mode_enter(const std_msgs::msg::Bool::SharedPtr msg)
+{
+  if (!msg || !msg->data) return;
+  parking_mode_active_ = true;
+}
+
+void GlobalControlNode::on_parking_mode_exit(const std_msgs::msg::Bool::SharedPtr msg)
+{
+  if (!msg || !msg->data) return;
+  parking_mode_active_ = false;
 }
 
 double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q)
@@ -1194,8 +1225,8 @@ void GlobalControlNode::on_timer()
 
   prev_steer_cmd_ = steer_cmd;
 
-  // 속도: 기본은 base_speed_, fresh longitudinal command가 있으면 target_speed로 override
-  double requested_speed = base_speed_;
+  // parking runtime mode에서는 explicit longitudinal command가 없으면 default speed를 다시 쓰지 않는다.
+  double requested_speed = parking_mode_active_ ? 0.0 : base_speed_;
   bool use_longitudinal_cmd = false;
   if (latest_longitudinal_cmd_.has_value() && latest_longitudinal_cmd_stamp_.has_value()) {
     const double age = (now - latest_longitudinal_cmd_stamp_.value()).seconds();
@@ -1378,6 +1409,14 @@ void GlobalControlNode::LoadParam()
       longitudinal_cmd_timeout_s_ = node["longitudinal_cmd_timeout_s"].as<double>();
     if (node["control_pause_topic"])
       pause_topic_ = node["control_pause_topic"].as<std::string>();
+    if (node["planning_parking_mode_enter_topic"])
+      parking_mode_enter_topic_ = node["planning_parking_mode_enter_topic"].as<std::string>();
+    else if (node["parking_mode_enter_topic"])
+      parking_mode_enter_topic_ = node["parking_mode_enter_topic"].as<std::string>();
+    if (node["planning_parking_mode_exit_topic"])
+      parking_mode_exit_topic_ = node["planning_parking_mode_exit_topic"].as<std::string>();
+    else if (node["parking_mode_exit_topic"])
+      parking_mode_exit_topic_ = node["parking_mode_exit_topic"].as<std::string>();
     if (node["lane_enable"])
       lane_enable_        = node["lane_enable"].as<bool>();
     if (node["lane_kp"])

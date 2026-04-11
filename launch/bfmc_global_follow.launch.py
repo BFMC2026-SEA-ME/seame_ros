@@ -144,6 +144,7 @@ def _build_runtime_nodes(
             "config_file": config_path,
             "pose_topic": "/global_pose",
             "path_topic": "/global_path",
+            "planning_mode": LaunchConfiguration("planning_mode"),
             "publish_markers": use_rviz,
             "control_debug_logs": LaunchConfiguration("control_debug_logs"),
         }],
