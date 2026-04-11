@@ -149,6 +149,9 @@ def _build_runtime_nodes(
             "config_file": config_path,
             "pose_topic": "/global_pose",
             "path_topic": "/global_path",
+            "planning_mode": LaunchConfiguration("planning_mode"),
+            "parking_mode_enter_topic": LaunchConfiguration("planning_parking_mode_enter_topic"),
+            "parking_mode_exit_topic": LaunchConfiguration("planning_parking_mode_exit_topic"),
             "publish_markers": use_rviz,
             "control_debug_logs": LaunchConfiguration("control_debug_logs"),
         }],
@@ -213,7 +216,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     control_debug_logs_arg = DeclareLaunchArgument(
         "control_debug_logs",
-        default_value="true",
+        default_value="false",
         description="Enable non-steer debug/info logs for global_control_node",
     )
     use_gps_arg = DeclareLaunchArgument(
