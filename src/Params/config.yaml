@@ -21,7 +21,7 @@ planning_graphml_path: "src/map/lab/lab_track_v1.graphml"
 
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
-planning_default_path_file: "src/map/lab/precomputed_path_1.csv"
+planning_default_path_file: "src/map/lab/precomputed_path_3.csv"
 # Parking Test
 # planning_default_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
 # parking 모드 진입 시 강제로 스위칭할 path 파일 경로
