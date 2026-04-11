@@ -17,7 +17,7 @@ planning_goal_node_id: "244"
 
 # 그래프 기반 planning에 사용할 GraphML 파일 경로
 # click_node 모드에서 사용한다.
-planning_graphml_path: "src/map/bfmc/track.graphml"
+planning_graphml_path: "src/map/bfmc/track2.graphml"
 
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
@@ -106,7 +106,7 @@ planning_turn_penalty: 0.0
 # Pure Pursuit 기본 lookahead 거리 [m]
 # 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
 # 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
-lookahead_distance: 0.45
+lookahead_distance: 0.41
 
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
@@ -191,7 +191,7 @@ longitudinal_cmd_topic: "/longitudinal_cmd"
 
 ############################# centerline-based 보정 #####################3
 # lane departure guard 사용 여부
-# true면 centerline을 이용해 PP 조향이 차선 밖으로 더 가려 할 때만 제한한다.
+# true면 centerline을 이용해 PP 조향이 차선 밖으로 더 가려 할 때만 제한한다.--> 이걸 한번에 꺼버리면 너무달라진다.
 lane_enable: true
 
 # lane departure guard 기본 강도
@@ -209,7 +209,7 @@ lane_timeout_s: 0.22
 # lane centerline 대표값으로 사용할 x 범위 최소값 [m]
 # 차량 기준 전방거리 x가 이 값보다 작은 포인트는 무시한다.
 # 너무 작으면 차량 바로 앞 노이즈를 따라 흔들릴 수 있다.
-lane_min_x: 0.30
+lane_min_x: 0.41
 
 # lane centerline 대표값으로 사용할 x 범위 최대값 [m]
 # 너무 먼 점(원근 왜곡/오검출)을 제외하기 위한 상한
@@ -268,7 +268,7 @@ lane_reject_heading_jump_rad: 0.30
 lane_max_fit_rms: 0.05
 
 # centerline 기반 departure guard 활성화
-lane_consistency_enable: true
+lane_consistency_enable: false
 
 # pure pursuit 조향 절대값이 이 값 이상일 때만 lane guard 적용
 lane_consistency_min_pp_rad: 0.06
@@ -287,7 +287,7 @@ lane_guard_activation_y: 0.05
 lane_inside_guard_y: 0.02
 
 # path가 차선 가장자리로 붙어 있어도 centerline 방향으로 추가 조향을 줄지 여부
-lane_centering_assist_enable: true
+lane_centering_assist_enable: false
 
 # 이 lateral 오차 이상이면 centerline 기반 추가 조향 시작 [m]
 lane_centering_assist_y: 0.035
@@ -351,10 +351,10 @@ steer_cmd_max_rate: 1.80
 steer_cmd_flip_rate: 1.20
 
 # 속도 명령 저역통과 alpha (0~1)
-speed_cmd_alpha: 0.55
+speed_cmd_alpha: 0.70
 
-# 속도 명령 상승 rate limit [m/s^2]
-speed_cmd_max_up_per_s: 0.70
+# 속도 명령 상승 rate limit [m/s^2] --> 직선구간에서 초당 이만큼의 속도씩 증가한다. 
+speed_cmd_max_up_per_s: 5.0
 
 # 속도 명령 하강 rate limit [m/s^2]
 speed_cmd_max_down_per_s: 8.0
@@ -404,4 +404,4 @@ pose_stale_limit_speed_enable: true
 pose_stale_limit_speed_mps: 0.5
 
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
-steer_debug: false # terminal debugging
+steer_debug: true # terminal debugging

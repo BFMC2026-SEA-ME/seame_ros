@@ -2,7 +2,7 @@ LanePFLocalizer:
   # num_particles:
   # particle filter에서 유지할 particle 개수.
   # 값이 크면 안정적이지만 계산량이 늘어난다.
-  num_particles: 700
+  num_particles: 500
 
   # odom_topic:
   # 예측 단계에 사용할 odometry 입력 토픽.
@@ -32,13 +32,13 @@ LanePFLocalizer:
   gps_drift_guard_cooldown_s: 0.25
   gps_lane_hop_lateral_dist_m: 0.22 # gps 데이터 비교 기준. 옆차선에 있다고 판단되는 거리 좌우. 
   gps_lane_hop_longitudinal_gate_m: 0.45 # 앞뒤 기준 
-  gps_lane_hop_required_updates: 1
+  gps_lane_hop_required_updates: 2
   gps_lane_hop_cooldown_s: 0.20
   gps_lane_hop_soft_reseed_fraction: 0.05
   gps_lane_hop_soft_reseed_sigma_m: 0.09
   gps_lane_hop_soft_reseed_yaw_sigma_deg: 8.0
   gps_lane_hop_soft_reseed_prior_mix: 0.92
-  gps_lane_hop_reset_stabilized_pose: true
+  gps_lane_hop_reset_stabilized_pose: false
   gps_soft_reseed_fraction: 0.12
   gps_soft_reseed_sigma_m: 0.14
   gps_soft_reseed_yaw_sigma_deg: 9.0
@@ -63,7 +63,7 @@ LanePFLocalizer:
 
   # max_lane_points:
   # lane point cloud에서 PF 업데이트에 사용할 최대 포인트 수.
-  max_lane_points: 80
+  max_lane_points: 50
 
   # lane_point_*:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
@@ -113,11 +113,11 @@ LanePFLocalizer:
   # map_odom_*_smoothing_gain:
   # x/y와 yaw를 별도 gain으로 부드럽게 업데이트한다.
   map_odom_xy_smoothing_gain: 0.28
-  map_odom_yaw_smoothing_gain: 0.22
+  map_odom_yaw_smoothing_gain: 0.45
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 6.0
+  max_map_odom_yaw_step_deg: 10.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
@@ -197,13 +197,45 @@ LanePFLocalizer:
   path_local_search_window: 220
   path_local_failover_dist_m: 1.00
 
+  # match_*:
+  # 현재 lane 관측이 map lane과 절대적으로 얼마나 잘 맞는지 평가하는 기준.
+  match_score_bad_thresh: 0.18
+  match_score_good_thresh: 0.45
+  match_inlier_score_thresh: 0.35
+  match_inlier_ratio_bad_thresh: 0.25
+  match_inlier_ratio_good_thresh: 0.55
+  match_forward_bins: 4
+  match_forward_weight_gain: 0.60
+  match_forward_coverage_bad_thresh: 0.20
+  match_forward_coverage_good_thresh: 0.75
+  reject_bad_lane_updates: false
+  lane_update_reject_min_pre_match_confidence: 0.45
+  lane_update_reject_match_confidence_thresh: 0.18
+  lane_update_reject_required_drop: 0.18
+  lane_update_reject_path_dist_increase_m: 0.12
+  match_confidence_min_for_tf_update: 0.30
+  match_confidence_min_for_jump_accept: 0.40
+
+  # use_low_confidence_path_recovery:
+  # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
+  use_low_confidence_path_recovery: false
+  low_confidence_path_recovery_match_confidence_max: 0.25
+  low_confidence_path_recovery_min_path_dist_m: 0.18
+  low_confidence_path_recovery_required_frames: 3
+  low_confidence_path_recovery_prior_sigma_m: 0.18
+  low_confidence_path_recovery_prior_mix: 0.12
+
   # lane_fresh_timeout_s:
   # lane callback이 너무 오래 안 들어오면 lane 업데이트를 잠시 멈춘다.
-  lane_fresh_timeout_s: 0.18
+  lane_fresh_timeout_s: 0.20
 
   # lane_min_points_for_update:
   # lane point가 너무 적으면 PF correction을 하지 않는다.
-  lane_min_points_for_update: 12
+  lane_min_points_for_update: 10
+
+  # lane_min_points_for_yaw_update:
+  # yaw는 xy보다 적은 포인트에서도 TF 정렬을 조금 더 빨리 허용한다.
+  lane_min_points_for_yaw_update: 6
 
   # dominance_thresh:
   # particle 최고 가중치가 얼마나 우세해야 confident하다고 볼지 기준.
@@ -212,6 +244,17 @@ LanePFLocalizer:
   # cluster_mass_thresh:
   # top1/top2 차이가 작아도, 한 클러스터에 weight가 충분히 모이면 confident로 본다.
   cluster_mass_thresh: 0.60
+
+  # suppress_unreliable_pose_jumps:
+  # lane 포인트 부족/저신뢰 상태에서 PF 후보 pose가 크게 튀면
+  # odom 예측 pose를 유지해서 말도 안 되는 점프를 막는다.
+  suppress_unreliable_pose_jumps: true
+
+  # pose_jump_accept_*:
+  # 큰 pose 점프를 받아들일 최소 lane/pf 신뢰도 기준.
+  pose_jump_accept_min_lane_points: 10
+  pose_jump_accept_dominance_thresh: 0.18
+  pose_jump_accept_cluster_mass_thresh: 0.72
 
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.
