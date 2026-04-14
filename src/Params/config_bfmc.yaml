@@ -115,11 +115,11 @@ lookahead_distance: 0.30
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
 # 조향이 과민해지므로 최소값을 제한한다.
-min_lookahead: 0.41
+min_lookahead: 0.3
 
 # lookahead 상한 [m]
 # 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
-max_lookahead: 0.80
+max_lookahead: 0.65
 
 # 차량 wheelbase(축간거리) [m]
 # Pure Pursuit 곡률 -> 조향각 변환에 직접 사용, 차량 실측값과 맞아야 함
@@ -142,7 +142,7 @@ max_steering_angle: 0.436332
 
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
-control_point_x_offset: 0.03
+control_point_x_offset: 0.00
 
 # control loop 주기 [Hz]
 # 값 ↑ : 더 자주 조향 계산 / 값 ↓ : CPU 부담은 줄지만 반응이 느려질 수 있음
