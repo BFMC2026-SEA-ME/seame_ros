@@ -144,7 +144,7 @@ max_steering_angle: 0.436332
 
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
-control_point_x_offset: 0.04
+control_point_x_offset: 0.03
 
 # control loop 주기 [Hz]
 # 값 ↑ : 더 자주 조향 계산 / 값 ↓ : CPU 부담은 줄지만 반응이 느려질 수 있음
@@ -391,13 +391,13 @@ g_steergain: 1.05
 strict_path_order: true
 
 # 한 제어 주기당 최근접 인덱스가 앞으로 진행할 수 있는 최대 양
-max_index_advance_per_cycle: 16
+max_index_advance_per_cycle: 10
 
 # 한 제어 주기당 최근접 인덱스가 뒤로 복구할 수 있는 최대 양
 max_index_backtrack_per_cycle: 4
 
 # 한 제어 주기당 lookahead target 인덱스가 앞으로 진행할 수 있는 최대 양
-max_target_advance_per_cycle: 28
+max_target_advance_per_cycle: 18
 
 # 한 제어 주기당 lookahead target 인덱스가 뒤로 복구할 수 있는 최대 양
 max_target_backtrack_per_cycle: 4
@@ -406,13 +406,13 @@ max_target_backtrack_per_cycle: 4
 pose_age_relax_index_limit_enable: true
 
 # pose age 초과분을 index 추가 allowance로 바꾸는 gain
-pose_age_relax_gain: 2.8
+pose_age_relax_gain: 1.2
 
 # 최근접 인덱스에 추가로 허용할 최대 전진량
-pose_age_relax_extra_adv_max: 55
+pose_age_relax_extra_adv_max: 20
 
 # target 인덱스에 추가로 허용할 최대 전진량
-pose_age_relax_extra_tgt_max: 100
+pose_age_relax_extra_tgt_max: 40
 
 # stale pose일 때 최종 속도를 제한할지 여부
 pose_stale_limit_speed_enable: true
