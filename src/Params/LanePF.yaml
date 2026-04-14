@@ -239,11 +239,11 @@ LanePFLocalizer:
 
   # lane_min_points_for_update:
   # lane point가 너무 적으면 PF correction을 하지 않는다.
-  lane_min_points_for_update: 5
+  lane_min_points_for_update: 4
 
   # lane_min_points_for_yaw_update:
   # yaw는 xy보다 적은 포인트에서도 TF 정렬을 조금 더 빨리 허용한다.
-  lane_min_points_for_yaw_update: 4
+  lane_min_points_for_yaw_update: 3
 
   # dominance_thresh:
   # particle 최고 가중치가 얼마나 우세해야 confident하다고 볼지 기준.
