@@ -124,11 +124,11 @@ LanePFLocalizer:
   # map_odom_*_coast_gain:
   # lane gate가 잠시 닫혔을 때도 odom 예측을 따라 완만하게 추종하는 gain.
   map_odom_xy_coast_gain: 0.30
-  map_odom_yaw_coast_gain: 0.30
+  map_odom_yaw_coast_gain: 0.36
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 12.0
+  max_map_odom_yaw_step_deg: 16.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
@@ -238,7 +238,7 @@ LanePFLocalizer:
 
   # lane_fresh_timeout_s:
   # lane callback이 너무 오래 안 들어오면 lane 업데이트를 잠시 멈춘다.
-  lane_fresh_timeout_s: 0.30
+  lane_fresh_timeout_s: 0.38
 
   # lane_min_points_for_update:
   # lane point가 너무 적으면 PF correction을 하지 않는다.
