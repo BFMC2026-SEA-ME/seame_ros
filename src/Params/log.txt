@@ -1,59 +1,66 @@
-[global_control_node-5] [INFO] [1776185713.333123762] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.7deg prev=0.87m hdg=(12.5->76.2) reason=path_preview
-[global_control_node-5] [INFO] [1776185713.532679898] [global_control_node]: steer_dbg pp=0.128 guard=0.000 total=0.128 target=(lat=0.025,fwd=0.315) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185713.532760795] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.7deg prev=0.87m hdg=(12.8->76.6) reason=path_preview
-[lane_pf_localizer-3] [INFO] [1776185713.684327942] [LanePFLocalizer]: [gate] fresh=0 recent_xy=0 age=0.880 pts=2(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.074(compact=1 th=0.16) match=0.11 inlier=0.00 cov=0.00 mconf=0.00(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=0 allow_xy=0 coast_yaw=1 coast_xy=1 map_odom_valid=1
-[global_control_node-5] [INFO] [1776185713.732824630] [global_control_node]: steer_dbg pp=0.218 guard=0.000 total=0.218 target=(lat=0.046,fwd=0.324) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185713.732894174] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=64.0deg prev=0.87m hdg=(13.5->77.5) reason=path_preview
-[global_control_node-5] [INFO] [1776185713.932948993] [global_control_node]: steer_dbg pp=0.241 guard=0.000 total=0.241 target=(lat=0.045,fwd=0.307) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185713.933088839] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.9deg prev=0.87m hdg=(13.9->77.8) reason=path_preview
-[global_control_node-5] [INFO] [1776185714.132822002] [global_control_node]: steer_dbg pp=0.281 guard=0.000 total=0.281 target=(lat=0.058,fwd=0.317) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185714.132910127] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=61.6deg prev=0.87m hdg=(16.8->78.4) reason=path_preview
-[lane_pf_localizer-3] [WARN] [1776185714.241359098] [LanePFLocalizer]: Lane stamp is 34.0 ms ahead of latest odom; clamping to odom time
-[global_control_node-5] [INFO] [1776185714.332661869] [global_control_node]: steer_dbg pp=0.277 guard=0.000 total=0.277 target=(lat=0.061,fwd=0.328) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185714.332718588] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=56.3deg prev=0.87m hdg=(23.3->79.6) reason=path_preview
-[global_control_node-5] [INFO] [1776185714.532689670] [global_control_node]: steer_dbg pp=0.291 guard=0.000 total=0.291 target=(lat=0.058,fwd=0.313) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185714.532743608] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=54.1deg prev=0.87m hdg=(26.1->80.2) reason=path_preview
-[lane_pf_localizer-3] [INFO] [1776185714.684946044] [LanePFLocalizer]: [gate] fresh=0 recent_xy=1 age=0.480 pts=30(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.089(compact=1 th=0.16) match=0.08 inlier=0.07 cov=0.00 mconf=0.00(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=0 allow_xy=0 coast_yaw=1 coast_xy=1 map_odom_valid=1
-[global_control_node-5] [INFO] [1776185714.732963830] [global_control_node]: steer_dbg pp=0.324 guard=0.000 total=0.324 target=(lat=0.071,fwd=0.323) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185714.733089038] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=51.5deg prev=0.87m hdg=(29.9->81.4) reason=path_preview
-[global_control_node-5] [INFO] [1776185714.933016761] [global_control_node]: steer_dbg pp=0.331 guard=0.000 total=0.331 target=(lat=0.066,fwd=0.309) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185714.933220475] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=49.5deg prev=0.87m hdg=(32.7->82.2) reason=path_preview
-[global_control_node-5] [INFO] [1776185715.132765792] [global_control_node]: steer_dbg pp=0.357 guard=0.000 total=0.357 target=(lat=0.078,fwd=0.320) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185715.132848529] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=43.7deg prev=0.87m hdg=(40.6->84.3) reason=path_preview
-[global_control_node-5] [INFO] [1776185715.332747842] [global_control_node]: steer_dbg pp=0.364 guard=0.000 total=0.364 target=(lat=0.073,fwd=0.307) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185715.332816636] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=41.9deg prev=0.87m hdg=(43.5->85.5) reason=path_preview
-[global_control_node-5] [INFO] [1776185715.532797086] [global_control_node]: steer_dbg pp=0.343 guard=0.000 total=0.343 target=(lat=0.074,fwd=0.321) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185715.532901661] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=40.1deg prev=0.87m hdg=(48.1->88.2) reason=path_preview
-[lane_pf_localizer-3] [INFO] [1776185715.686067978] [LanePFLocalizer]: [gate] fresh=1 recent_xy=1 age=0.080 pts=42(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.065(compact=1 th=0.16) match=0.05 inlier=0.00 cov=0.00 mconf=0.00(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=0 allow_xy=0 coast_yaw=1 coast_xy=1 map_odom_valid=1
-[global_control_node-5] [INFO] [1776185715.733008985] [global_control_node]: steer_dbg pp=0.358 guard=0.000 total=0.358 target=(lat=0.072,fwd=0.307) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185715.733140909] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=37.7deg prev=0.87m hdg=(51.5->89.2) reason=path_preview
-[global_control_node-5] [INFO] [1776185715.932725223] [global_control_node]: steer_dbg pp=0.368 guard=0.000 total=0.368 target=(lat=0.081,fwd=0.321) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185715.932804363] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=31.0deg prev=0.87m hdg=(58.9->89.9) reason=path_preview
-[global_control_node-5] [INFO] [1776185716.132700225] [global_control_node]: steer_dbg pp=-0.137 guard=0.000 total=-0.137 target=(lat=-0.028,fwd=0.323) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185716.132746712] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=27.2deg prev=0.87m hdg=(62.8->90.0) reason=path_preview
-[lane_pf_localizer-3] [WARN] [1776185716.242895942] [LanePFLocalizer]: Lane stamp is 35.0 ms ahead of latest odom; clamping to odom time
-[global_control_node-5] [INFO] [1776185716.332971300] [global_control_node]: steer_dbg pp=-0.252 guard=0.000 total=-0.252 target=(lat=-0.061,fwd=0.345) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185716.333084118] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=18.7deg prev=0.87m hdg=(71.3->90.0) reason=path_preview
-[global_control_node-5] [INFO] [1776185716.532858929] [global_control_node]: steer_dbg pp=-0.113 guard=0.000 total=-0.113 target=(lat=-0.027,fwd=0.352) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185716.532934420] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=14.7deg prev=0.87m hdg=(75.3->90.0) reason=path_preview
-[lane_pf_localizer-3] [INFO] [1776185716.687257847] [LanePFLocalizer]: [gate] fresh=1 recent_xy=1 age=0.140 pts=5(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.030(compact=1 th=0.16) match=0.90 inlier=1.00 cov=0.05 mconf=0.75(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=1 allow_xy=1 coast_yaw=0 coast_xy=0 map_odom_valid=1
-[global_control_node-5] [INFO] [1776185716.732810515] [global_control_node]: steer_dbg pp=0.053 guard=0.000 total=0.053 target=(lat=0.013,fwd=0.357) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185716.732920289] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=13.8deg prev=0.87m hdg=(76.2->90.0) reason=path_preview
-[global_control_node-5] [INFO] [1776185716.932809330] [global_control_node]: steer_dbg pp=0.098 guard=0.000 total=0.098 target=(lat=0.021,fwd=0.336) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185716.932885540] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=13.4deg prev=0.87m hdg=(76.6->90.0) reason=path_preview
-[global_control_node-5] [INFO] [1776185717.132899156] [global_control_node]: steer_dbg pp=0.175 guard=0.000 total=0.175 target=(lat=0.041,fwd=0.343) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185717.133033104] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=12.5deg prev=0.87m hdg=(77.5->90.0) reason=path_preview
-[global_control_node-5] [INFO] [1776185717.332740147] [global_control_node]: steer_dbg pp=0.174 guard=0.000 total=0.174 target=(lat=0.036,fwd=0.324) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185717.332793052] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=12.2deg prev=0.87m hdg=(77.8->90.0) reason=path_preview
-[global_control_node-5] [INFO] [1776185717.532965545] [global_control_node]: steer_dbg pp=0.241 guard=0.000 total=0.241 target=(lat=0.054,fwd=0.333) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
-[global_control_node-5] [INFO] [1776185717.533077965] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=11.6deg prev=0.87m hdg=(78.4->90.0) reason=path_preview
-[lane_pf_localizer-3] [INFO] [1776185717.687870861] [LanePFLocalizer]: [gate] fresh=1 recent_xy=1 age=0.040 pts=1(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.043(compact=1 th=0.16) match=1.00 inlier=1.00 cov=0.04 mconf=0.75(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=1 allow_xy=0 coast_yaw=0 coast_xy=1 map_odom_valid=1
+[global_control_node-5] [INFO] [1776186603.345021471] [global_control_node]: steer_dbg pp=0.094 guard=0.000 total=0.094 target=(lat=0.019,fwd=0.323) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186603.345077934] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=51.0deg prev=0.87m hdg=(10.1->61.2) reason=path_preview
+[lane_pf_localizer-3] [WARN] [1776186603.495859669] [LanePFLocalizer]: Lane stamp is 16.0 ms ahead of latest odom; clamping to odom time
+[global_control_node-5] [INFO] [1776186603.544979732] [global_control_node]: steer_dbg pp=0.077 guard=0.000 total=0.077 target=(lat=0.017,fwd=0.336) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186603.545070510] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=54.2deg prev=0.87m hdg=(10.8->65.0) reason=path_preview
+[global_control_node-5] [INFO] [1776186603.744910227] [global_control_node]: steer_dbg pp=0.056 guard=0.000 total=0.056 target=(lat=0.011,fwd=0.316) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186603.744999003] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=56.8deg prev=0.87m hdg=(11.2->68.0) reason=path_preview
+[global_control_node-5] [INFO] [1776186603.944881518] [global_control_node]: steer_dbg pp=0.095 guard=0.000 total=0.095 target=(lat=0.020,fwd=0.326) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186603.944943927] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=62.0deg prev=0.87m hdg=(11.9->73.9) reason=path_preview
+[global_control_node-5] [INFO] [1776186604.145054429] [global_control_node]: steer_dbg pp=0.107 guard=0.000 total=0.107 target=(lat=0.024,fwd=0.337) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186604.145111070] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.6deg prev=0.87m hdg=(12.2->75.9) reason=path_preview
+[lane_pf_localizer-3] [INFO] [1776186604.219040341] [LanePFLocalizer]: [gate] fresh=0 recent_xy=0 age=0.680 pts=5(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.050(compact=1 th=0.16) match=0.40 inlier=1.00 cov=0.05 mconf=0.65(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=1 allow_xy=0 coast_yaw=0 coast_xy=1 map_odom_valid=1
+[global_control_node-5] [INFO] [1776186604.345101416] [global_control_node]: steer_dbg pp=0.120 guard=0.000 total=0.120 target=(lat=0.024,fwd=0.318) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186604.345200031] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.7deg prev=0.87m hdg=(12.5->76.2) reason=path_preview
+[global_control_node-5] [INFO] [1776186604.544916211] [global_control_node]: steer_dbg pp=0.178 guard=0.000 total=0.178 target=(lat=0.037,fwd=0.327) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186604.544960094] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.9deg prev=0.87m hdg=(13.2->77.0) reason=path_preview
+[global_control_node-5] [INFO] [1776186604.744932830] [global_control_node]: steer_dbg pp=0.211 guard=0.000 total=0.211 target=(lat=0.047,fwd=0.336) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186604.744983089] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.9deg prev=0.87m hdg=(13.9->77.8) reason=path_preview
+[global_control_node-5] [INFO] [1776186604.944948944] [global_control_node]: steer_dbg pp=0.265 guard=0.000 total=0.265 target=(lat=0.054,fwd=0.317) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186604.945020979] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=63.2deg prev=0.87m hdg=(14.9->78.1) reason=path_preview
+[global_control_node-5] [INFO] [1776186605.144940756] [global_control_node]: steer_dbg pp=0.273 guard=0.000 total=0.273 target=(lat=0.060,fwd=0.328) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186605.145005238] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=59.0deg prev=0.87m hdg=(19.9->79.0) reason=path_preview
+[lane_pf_localizer-3] [INFO] [1776186605.220227692] [LanePFLocalizer]: [gate] fresh=1 recent_xy=1 age=0.100 pts=28(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.053(compact=1 th=0.16) match=0.05 inlier=0.00 cov=0.00 mconf=0.00(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=0 allow_xy=0 coast_yaw=1 coast_xy=1 map_odom_valid=1
+[global_control_node-5] [INFO] [1776186605.345096318] [global_control_node]: steer_dbg pp=0.292 guard=0.000 total=0.292 target=(lat=0.058,fwd=0.312) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186605.345181287] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=56.3deg prev=0.87m hdg=(23.3->79.6) reason=path_preview
+[lane_pf_localizer-3] [WARN] [1776186605.492797984] [LanePFLocalizer]: Lane stamp is 11.0 ms ahead of latest odom; clamping to odom time
+[global_control_node-5] [INFO] [1776186605.545054156] [global_control_node]: steer_dbg pp=0.316 guard=0.000 total=0.316 target=(lat=0.068,fwd=0.322) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186605.545119005] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=52.8deg prev=0.87m hdg=(28.0->80.7) reason=path_preview
+[global_control_node-5] [INFO] [1776186605.745019400] [global_control_node]: steer_dbg pp=0.331 guard=0.000 total=0.331 target=(lat=0.065,fwd=0.308) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186605.745068588] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=51.5deg prev=0.87m hdg=(29.9->81.4) reason=path_preview
+[global_control_node-5] [INFO] [1776186605.944980545] [global_control_node]: steer_dbg pp=0.354 guard=0.000 total=0.354 target=(lat=0.077,fwd=0.319) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186605.945062886] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=46.6deg prev=0.87m hdg=(36.7->83.2) reason=path_preview
+[global_control_node-5] [INFO] [1776186606.144976653] [global_control_node]: steer_dbg pp=0.369 guard=0.000 total=0.369 target=(lat=0.074,fwd=0.306) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186606.145049856] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=43.7deg prev=0.87m hdg=(40.6->84.3) reason=path_preview
+[lane_pf_localizer-3] [INFO] [1776186606.220149633] [LanePFLocalizer]: [gate] fresh=1 recent_xy=1 age=0.040 pts=43(xy=4 yaw=3) dom=0.03(th=0.06) mass=1.00(th=0.58) rms=0.086(compact=1 th=0.16) match=0.05 inlier=0.00 cov=0.00 mconf=0.00(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=0 allow_xy=0 coast_yaw=1 coast_xy=1 map_odom_valid=1
+[global_control_node-5] [INFO] [1776186606.344960790] [global_control_node]: steer_dbg pp=0.349 guard=0.000 total=0.349 target=(lat=0.076,fwd=0.321) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186606.345036939] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=41.1deg prev=0.87m hdg=(45.7->86.8) reason=path_preview
+[global_control_node-5] [INFO] [1776186606.545208560] [global_control_node]: steer_dbg pp=0.373 guard=0.000 total=0.373 target=(lat=0.075,fwd=0.307) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186606.545322260] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=40.1deg prev=0.87m hdg=(48.1->88.2) reason=path_preview
+[global_control_node-5] [INFO] [1776186606.745001115] [global_control_node]: steer_dbg pp=0.358 guard=0.000 total=0.358 target=(lat=0.080,fwd=0.323) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186606.745077950] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=34.2deg prev=0.87m hdg=(55.5->89.7) reason=path_preview
+[global_control_node-5] [INFO] [1776186606.945062545] [global_control_node]: steer_dbg pp=0.328 guard=0.000 total=0.328 target=(lat=0.067,fwd=0.312) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186606.945113821] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=31.0deg prev=0.87m hdg=(58.9->89.9) reason=path_preview
+[global_control_node-5] [INFO] [1776186607.145096222] [global_control_node]: steer_dbg pp=0.311 guard=0.000 total=0.311 target=(lat=0.069,fwd=0.328) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186607.145176637] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=27.2deg prev=0.87m hdg=(62.8->90.0) reason=path_preview
+[lane_pf_localizer-3] [INFO] [1776186607.221367246] [LanePFLocalizer]: [gate] fresh=0 recent_xy=0 age=0.540 pts=44(xy=4 yaw=3) dom=0.00(th=0.06) mass=1.00(th=0.58) rms=0.079(compact=1 th=0.16) match=0.08 inlier=0.04 cov=0.00 mconf=0.00(tf=0.18) jump_xy=0 jump_yaw=0 jc=0/2 allow_yaw=0 allow_xy=0 coast_yaw=1 coast_xy=1 map_odom_valid=1
+[global_control_node-5] [INFO] [1776186607.345118419] [global_control_node]: steer_dbg pp=0.300 guard=0.000 total=0.300 target=(lat=0.061,fwd=0.315) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186607.345247263] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=25.0deg prev=0.87m hdg=(65.0->90.0) reason=path_preview
+[lane_pf_localizer-3] [WARN] [1776186607.494584255] [LanePFLocalizer]: Lane stamp is 12.0 ms ahead of latest odom; clamping to odom time
+[global_control_node-5] [INFO] [1776186607.544995308] [global_control_node]: steer_dbg pp=-0.130 guard=0.000 total=-0.130 target=(lat=-0.025,fwd=0.317) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186607.545065806] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=22.0deg prev=0.87m hdg=(68.0->90.0) reason=path_preview
+[global_control_node-5] [INFO] [1776186607.745183714] [global_control_node]: steer_dbg pp=-0.154 guard=0.000 total=-0.154 target=(lat=-0.032,fwd=0.328) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186607.745277954] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=16.1deg prev=0.87m hdg=(73.9->90.0) reason=path_preview
+[global_control_node-5] [INFO] [1776186607.944946202] [global_control_node]: steer_dbg pp=-0.059 guard=0.000 total=-0.059 target=(lat=-0.013,fwd=0.336) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186607.944969296] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=14.1deg prev=0.87m hdg=(75.9->90.0) reason=path_preview
+[global_control_node-5] [INFO] [1776186608.145046835] [global_control_node]: steer_dbg pp=0.030 guard=0.000 total=0.030 target=(lat=0.007,fwd=0.343) lane=(ok=0,x=0.000,y=0.000,hdg=0.000,pts=0,age=-1.000,reason=disabled)
+[global_control_node-5] [INFO] [1776186608.145118632] [global_control_node]: speed_dbg req=35.0 scale=0.28 target=25.0 cmd=25.0 err=13.4deg prev=0.87m hdg=(76.6->90.0) reason=path_preview
 ^C[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
-[rviz2-6] [INFO] [1776185717.707471088] [rclcpp]: signal_handler(SIGINT/SIGTERM)
-[global_control_node-5] [INFO] [1776185717.707547722] [rclcpp]: signal_handler(SIGINT/SIGTERM)
-[global_planning-4] [INFO] [1776185717.707528350] [rclcpp]: signal_handler(SIGINT/SIGTERM)
-[ipm_lane_detection_cpp-2] [INFO] [1776185717.707569033] [rclcpp]: signal_handler(SIGINT/SIGTERM)
-[lane_pf_localizer-3] [INFO] [1776185717.707606433] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[rviz2-6] [INFO] [1776186608.217210970] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[ipm_lane_detection_cpp-2] [INFO] [1776186608.217242326] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[global_control_node-5] [INFO] [1776186608.217333606] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[global_planning-4] [INFO] [1776186608.217421209] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[lane_pf_localizer-3] [INFO] [1776186608.217435527] [rclcpp]: signal_handler(SIGINT/SIGTERM)
 [bfmc_map_making.py-1] Traceback (most recent call last):
 [bfmc_map_making.py-1]   File "/home/seame/cmh/seame_ros/install/perception/lib/perception/bfmc_map_making.py", line 184, in <module>
 [bfmc_map_making.py-1]     main()
@@ -66,9 +73,9 @@
 [bfmc_map_making.py-1]   File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/context.py", line 102, in shutdown
 [bfmc_map_making.py-1]     self.__context.shutdown()
 [bfmc_map_making.py-1] rclpy._rclpy_pybind11.RCLError: failed to shutdown: rcl_shutdown already called on the given context, at ./src/rcl/init.c:241
-[INFO] [global_control_node-5]: process has finished cleanly [pid 262646]
-[INFO] [global_planning-4]: process has finished cleanly [pid 262644]
-[INFO] [lane_pf_localizer-3]: process has finished cleanly [pid 262642]
-[INFO] [ipm_lane_detection_cpp-2]: process has finished cleanly [pid 262640]
-[ERROR] [bfmc_map_making.py-1]: process has died [pid 262638, exit code 1, cmd '/home/seame/cmh/seame_ros/install/perception/lib/perception/bfmc_map_making.py --ros-args -r __node:=map_making --params-file /tmp/launch_params_fomc2kuo'].
-[INFO] [rviz2-6]: process has finished cleanly [pid 262648]
+[INFO] [global_planning-4]: process has finished cleanly [pid 276471]
+[INFO] [global_control_node-5]: process has finished cleanly [pid 276473]
+[INFO] [ipm_lane_detection_cpp-2]: process has finished cleanly [pid 276467]
+[INFO] [lane_pf_localizer-3]: process has finished cleanly [pid 276469]
+[ERROR] [bfmc_map_making.py-1]: process has died [pid 276465, exit code 1, cmd '/home/seame/cmh/seame_ros/install/perception/lib/perception/bfmc_map_making.py --ros-args -r __node:=map_making --params-file /tmp/launch_params_gm842z95'].
+[INFO] [rviz2-6]: process has finished cleanly [pid 276475]
