@@ -13,6 +13,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <cmath>
 #include <optional>
 #include <string>
 #include <vector>
@@ -34,6 +35,22 @@ private:
     double y; // forward
   };
 
+  struct TargetSelection
+  {
+    int nearest_idx{-1};
+    int target_idx{-1};
+    Point2D target_base{0.0, 0.0};
+    geometry_msgs::msg::Point target_map{};
+    double actual_ld{0.0};
+    double nearest_heading{0.0};
+    double target_heading{0.0};
+    double nearest_heading_error{0.0};
+    double target_heading_error{0.0};
+    bool used_nearest_heading_fallback{false};
+    bool used_target_heading_fallback{false};
+    bool used_branch_hop_fallback{false};
+  };
+
   // ===== ROS callbacks / loop =====
   void on_path(const nav_msgs::msg::Path::SharedPtr msg);
   void on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
@@ -45,13 +62,19 @@ private:
   void on_timer();
 
   // ===== Pure pursuit helpers =====
-  int find_nearest_index_windowed(
+  bool find_nearest_index_windowed(
     const nav_msgs::msg::Path & path_map,
-    double map_x, double map_y,
+    double map_x, double map_y, double map_yaw,
     int last_idx,
     int back_window,
     int forward_window,
-    int extra_adv_limit = 0) const;
+    int extra_adv_limit,
+    const std::optional<double> & reference_heading,
+    bool enforce_heading_consistency,
+    int & best_idx,
+    double & best_heading,
+    double & best_heading_error,
+    bool & rejected_by_heading) const;
 
   bool compute_lookahead_target_base_windowed(
     const nav_msgs::msg::Path & path_map,
@@ -59,9 +82,7 @@ private:
     double lookahead_dist,
     int extra_adv_limit,
     int extra_tgt_limit,
-    Point2D & target_base,
-    geometry_msgs::msg::Point & target_map_out,
-    double & actual_ld);
+    TargetSelection & selection);
 
   bool compute_lookahead_target_base(
     const nav_msgs::msg::Path & path_map,
@@ -75,6 +96,42 @@ private:
     const nav_msgs::msg::Path & path_map,
     int anchor_idx,
     double & heading) const;
+
+  Point2D map_point_to_base(
+    double map_x,
+    double map_y,
+    double map_yaw,
+    const geometry_msgs::msg::Point & point) const;
+
+  bool compute_candidate_heading_error(
+    const nav_msgs::msg::Path & path_map,
+    int idx,
+    double vehicle_heading,
+    const std::optional<double> & reference_heading,
+    double & path_heading,
+    double & vehicle_heading_error,
+    double & reference_heading_error) const;
+
+  bool branch_hop_override_allowed(
+    double vehicle_heading,
+    const std::optional<double> & reference_heading,
+    double candidate_heading) const;
+
+  bool build_target_from_index(
+    const nav_msgs::msg::Path & path_map,
+    double map_x,
+    double map_y,
+    double map_yaw,
+    int nearest_idx,
+    int target_idx,
+    TargetSelection & selection) const;
+
+  bool try_reuse_previous_target(
+    const nav_msgs::msg::Path & path_map,
+    double map_x,
+    double map_y,
+    double map_yaw,
+    TargetSelection & selection) const;
 
   bool compute_speed_preview_heading_error(
     const nav_msgs::msg::Path & path_map,
@@ -179,6 +236,18 @@ private:
   int pose_age_relax_extra_tgt_max_ = 80;
   bool pose_stale_limit_speed_enable_ = true;
   double pose_stale_limit_speed_mps_ = 0.5;
+  bool heading_consistency_enable_ = true;
+  double heading_consistency_max_error_rad_ = 35.0 * M_PI / 180.0;
+  bool target_sign_flip_suppression_enable_ = true;
+  double target_sign_flip_min_abs_lat_ = 0.03;
+  double target_sign_flip_lateral_jump_thresh_ = 0.05;
+  double target_sign_flip_max_heading_error_rad_ = 18.0 * M_PI / 180.0;
+  int target_sign_flip_required_cycles_ = 2;
+  bool branch_hop_block_enable_ = true;
+  int branch_hop_neighborhood_nearest_ = 20;
+  int branch_hop_neighborhood_target_ = 60;
+  int branch_hop_max_index_jump_ = 24;
+  bool branch_hop_allow_on_large_heading_change_ = true;
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -204,6 +273,10 @@ private:
   int last_target_idx_{0};
   int max_target_advance_per_cycle_{20};
   int max_target_backtrack_per_cycle_{4};
+  bool has_prev_target_base_{false};
+  Point2D prev_target_base_{0.0, 0.0};
+  int pending_target_flip_sign_{0};
+  int pending_target_flip_cycles_{0};
 
   // 조향 튐 방지 
   double prev_steer_cmd_{0.0};

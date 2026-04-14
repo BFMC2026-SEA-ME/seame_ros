@@ -420,5 +420,45 @@ pose_stale_limit_speed_enable: true
 # stale pose일 때 허용할 최종 속도 상한 [m/s]
 pose_stale_limit_speed_mps: 0.5
 
+# nearest/target 후보의 local path heading이 현재 차의 heading 또는
+# 직전 경로 진행 heading과 너무 다르면 branch/segment hop 후보로 보고 우선 제외
+heading_consistency_enable: true
+
+# heading consistency에서 허용할 최대 heading 오차 [deg]
+heading_consistency_max_error_deg: 32.0
+
+# target lateral sign이 갑자기 뒤집히는 경우 즉시 받아들이지 않고
+# 몇 cycle 동안 같은 방향 후보가 지속되는지 확인할지 여부
+target_sign_flip_suppression_enable: true
+
+# 이 값보다 작은 lateral은 부호 flip 판단에서 무시 [m]
+target_sign_flip_min_abs_lat: 0.025
+
+# 이전 accepted target 대비 lateral jump가 이 값 이상일 때만 급격한 flip로 본다 [m]
+target_sign_flip_lateral_jump_thresh: 0.045
+
+# sign-flip를 즉시 허용할 수 있는 target heading 오차 상한 [deg]
+target_sign_flip_max_heading_error_deg: 14.0
+
+# sign-flip 후보가 이 횟수만큼 연속 관측돼야 억제를 해제
+target_sign_flip_required_cycles: 2
+
+# 최근 accepted target/nearest 주변 branch를 우선 유지하고
+# 멀리 떨어진 후보는 추가 조건 없이는 막을지 여부
+branch_hop_block_enable: true
+
+# nearest index는 우선 이 neighborhood 안에서만 찾는다 [index]
+branch_hop_neighborhood_nearest: 14
+
+# target index는 우선 이 neighborhood 안에서만 찾는다 [index]
+branch_hop_neighborhood_target: 26
+
+# 넓은 fallback search 결과가 이 index jump를 넘으면 branch hop로 의심
+branch_hop_max_index_jump: 18
+
+# 실제 차량 heading이 직전 path heading에서 크게 바뀐 경우에는
+# branch hop block을 부분적으로 풀어준다
+branch_hop_allow_on_large_heading_change: true
+
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
 steer_debug: false # terminal debugging

@@ -21,6 +21,17 @@ double normalize_angle(double angle)
   return std::atan2(std::sin(angle), std::cos(angle));
 }
 
+int sign_with_deadband(double value, double deadband)
+{
+  if (value > deadband) {
+    return 1;
+  }
+  if (value < -deadband) {
+    return -1;
+  }
+  return 0;
+}
+
 }  // namespace
 
 GlobalControlNode::GlobalControlNode()
@@ -136,6 +147,10 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   last_nearest_idx_ = 0 ; // path가 업데이트되면 최근접 인덱스 초기화 (점프 방지)
   last_target_idx_ = 0;
   lane_steer_lp_ = 0.0;
+  has_prev_target_base_ = false;
+  prev_target_base_ = Point2D{0.0, 0.0};
+  pending_target_flip_sign_ = 0;
+  pending_target_flip_cycles_ = 0;
 }
 
 void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -474,124 +489,561 @@ double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q
   return std::atan2(siny_cosp, cosy_cosp);
 }
 
-// 최근접 인덱스 주변에서만 탐색하도록 -> 점프를 통한 목표점 오탐색 방지
-// 누적거리가 ld를 넘는 다음 점을 사용. 
-int GlobalControlNode::find_nearest_index_windowed(
+GlobalControlNode::Point2D GlobalControlNode::map_point_to_base(
+  double map_x,
+  double map_y,
+  double map_yaw,
+  const geometry_msgs::msg::Point & point) const
+{
+  const double cy = std::cos(map_yaw);
+  const double sy = std::sin(map_yaw);
+  const double dx = point.x - map_x;
+  const double dy = point.y - map_y;
+  const double xb = cy * dx + sy * dy;
+  const double yb = -sy * dx + cy * dy;
+  return Point2D{yb, xb};
+}
+
+bool GlobalControlNode::compute_candidate_heading_error(
   const nav_msgs::msg::Path & path_map,
-  double map_x, double map_y,
+  int idx,
+  double vehicle_heading,
+  const std::optional<double> & reference_heading,
+  double & path_heading,
+  double & vehicle_heading_error,
+  double & reference_heading_error) const
+{
+  if (!compute_path_segment_heading(path_map, idx, path_heading)) {
+    return false;
+  }
+
+  vehicle_heading_error = std::abs(normalize_angle(path_heading - vehicle_heading));
+  if (reference_heading.has_value()) {
+    reference_heading_error =
+      std::abs(normalize_angle(path_heading - reference_heading.value()));
+  } else {
+    reference_heading_error = std::numeric_limits<double>::infinity();
+  }
+  return true;
+}
+
+bool GlobalControlNode::branch_hop_override_allowed(
+  double vehicle_heading,
+  const std::optional<double> & reference_heading,
+  double candidate_heading) const
+{
+  if (!branch_hop_allow_on_large_heading_change_ || !reference_heading.has_value()) {
+    return false;
+  }
+
+  const double motion_heading_delta =
+    std::abs(normalize_angle(vehicle_heading - reference_heading.value()));
+  if (motion_heading_delta <= heading_consistency_max_error_rad_) {
+    return false;
+  }
+
+  const double candidate_heading_error =
+    std::abs(normalize_angle(candidate_heading - vehicle_heading));
+  return candidate_heading_error <= heading_consistency_max_error_rad_;
+}
+
+bool GlobalControlNode::build_target_from_index(
+  const nav_msgs::msg::Path & path_map,
+  double map_x,
+  double map_y,
+  double map_yaw,
+  int nearest_idx,
+  int target_idx,
+  TargetSelection & selection) const
+{
+  const int N = static_cast<int>(path_map.poses.size());
+  if (N < 2) {
+    return false;
+  }
+
+  const int clamped_nearest = std::clamp(nearest_idx, 0, N - 1);
+  const int clamped_target = std::clamp(target_idx, 0, N - 1);
+  const auto & tp = path_map.poses[static_cast<std::size_t>(clamped_target)].pose.position;
+  const Point2D target_base = map_point_to_base(map_x, map_y, map_yaw, tp);
+  if (target_base.y < 0.05) {
+    return false;
+  }
+
+  selection.nearest_idx = clamped_nearest;
+  selection.target_idx = clamped_target;
+  selection.target_map = tp;
+  selection.target_base = target_base;
+  selection.actual_ld = std::hypot(target_base.x, target_base.y);
+  return selection.actual_ld > 1e-3;
+}
+
+bool GlobalControlNode::try_reuse_previous_target(
+  const nav_msgs::msg::Path & path_map,
+  double map_x,
+  double map_y,
+  double map_yaw,
+  TargetSelection & selection) const
+{
+  const int N = static_cast<int>(path_map.poses.size());
+  if (N < 2) {
+    return false;
+  }
+
+  const int nearest_idx = std::clamp(last_nearest_idx_, 0, N - 1);
+  const int start_idx = std::clamp(last_target_idx_, 0, N - 1);
+  const int end_idx = std::min(
+    N - 1,
+    start_idx + std::max(2, branch_hop_neighborhood_target_));
+
+  for (int idx = start_idx; idx <= end_idx; ++idx) {
+    TargetSelection candidate;
+    if (!build_target_from_index(
+          path_map, map_x, map_y, map_yaw, nearest_idx, idx, candidate))
+    {
+      continue;
+    }
+
+    selection = candidate;
+    double heading = 0.0;
+    double heading_error = 0.0;
+    double ref_error = 0.0;
+    if (compute_candidate_heading_error(
+          path_map, idx, map_yaw, std::nullopt, heading, heading_error, ref_error))
+    {
+      selection.target_heading = heading;
+      selection.target_heading_error = heading_error;
+    }
+    return true;
+  }
+
+  return false;
+}
+
+bool GlobalControlNode::find_nearest_index_windowed(
+  const nav_msgs::msg::Path & path_map,
+  double map_x, double map_y, double map_yaw,
   int last_idx,
   int back_window,
   int forward_window,
-  int extra_adv_limit) const
+  int extra_adv_limit,
+  const std::optional<double> & reference_heading,
+  bool enforce_heading_consistency,
+  int & best_idx,
+  double & best_heading,
+  double & best_heading_error,
+  bool & rejected_by_heading) const
 {
   const int N = static_cast<int>(path_map.poses.size());
-  if (N <= 0) return 0;
+  if (N <= 0) {
+    return false;
+  }
 
   const int clamped_last = std::clamp(last_idx, 0, N - 1);
-  const int begin = std::max(0, clamped_last - back_window);
-  const int end   = std::min(N - 1, clamped_last + forward_window);
-
-  int best_i = begin;
-  double best_d2 = std::numeric_limits<double>::infinity();
-
-  for (int i = begin; i <= end; ++i) {
-    const auto & p = path_map.poses[static_cast<std::size_t>(i)].pose.position;
-    const double dx = p.x - map_x;
-    const double dy = p.y - map_y;
-    const double d2 = dx*dx + dy*dy;
-    if (d2 < best_d2) {
-      best_d2 = d2;
-      best_i = i;
-    }
-  }
+  int begin = std::max(0, clamped_last - back_window);
+  int end = std::min(N - 1, clamped_last + forward_window);
 
   if (strict_path_order_) {
     const int max_adv =
       std::max(1, max_index_advance_per_cycle_ + std::max(0, extra_adv_limit));
     const int max_back = std::max(0, max_index_backtrack_per_cycle_);
-    best_i = std::clamp(best_i, std::max(0, clamped_last - max_back), clamped_last + max_adv);
+    begin = std::max(begin, std::max(0, clamped_last - max_back));
+    end = std::min(end, std::min(N - 1, clamped_last + max_adv));
   }
 
-  return best_i;
+  if (begin > end) {
+    return false;
+  }
+
+  bool found = false;
+  double best_d2 = std::numeric_limits<double>::infinity();
+  rejected_by_heading = false;
+
+  for (int i = begin; i <= end; ++i) {
+    const auto & p = path_map.poses[static_cast<std::size_t>(i)].pose.position;
+    const double dx = p.x - map_x;
+    const double dy = p.y - map_y;
+    const double d2 = dx * dx + dy * dy;
+
+    double candidate_heading = 0.0;
+    double vehicle_heading_error = 0.0;
+    double reference_heading_error = 0.0;
+    const bool heading_valid = compute_candidate_heading_error(
+      path_map,
+      i,
+      map_yaw,
+      reference_heading,
+      candidate_heading,
+      vehicle_heading_error,
+      reference_heading_error);
+
+    if (enforce_heading_consistency && heading_consistency_enable_) {
+      if (!heading_valid) {
+        rejected_by_heading = true;
+        continue;
+      }
+
+      const bool heading_ok =
+        (vehicle_heading_error <= heading_consistency_max_error_rad_) ||
+        (reference_heading.has_value() &&
+         reference_heading_error <= heading_consistency_max_error_rad_);
+      if (!heading_ok) {
+        rejected_by_heading = true;
+        continue;
+      }
+    }
+
+    if (d2 < best_d2) {
+      best_d2 = d2;
+      best_idx = i;
+      best_heading = candidate_heading;
+      best_heading_error = heading_valid
+        ? vehicle_heading_error
+        : std::numeric_limits<double>::infinity();
+      found = true;
+    }
+  }
+
+  return found;
 }
 
-// pure pursuit 목표점 계산, nearest idx 앞으로 누적거리로 ld 찾기 
+// pure pursuit 목표점 계산, nearest idx 앞으로 누적거리로 ld 찾기
 bool GlobalControlNode::compute_lookahead_target_base_windowed(
   const nav_msgs::msg::Path & path_map,
   double map_x, double map_y, double map_yaw,
   double lookahead_dist,
   int extra_adv_limit,
   int extra_tgt_limit,
-  Point2D & target_base,
-  geometry_msgs::msg::Point & target_map_out,
-  double & actual_ld)
+  TargetSelection & selection)
 {
-  const int N = static_cast<int>(path_map.poses.size()); // path 점 개수 
-  if (N < 2) return false; // 점이 너무 적으면 실패
+  selection = TargetSelection{};
 
-  // ld 거리 클램프. 
+  const int N = static_cast<int>(path_map.poses.size());
+  if (N < 2) {
+    return false;
+  }
+
   const double Ld = std::clamp(lookahead_dist, min_lookahead_, max_lookahead_);
+  const int prev_nearest = std::clamp(last_nearest_idx_, 0, N - 1);
+  const int prev_target = std::clamp(last_target_idx_, 0, N - 1);
 
-  // 1) nearest index update (windowed, forward-only-ish)
-  // 뒤로는 조금만, 앞으로는 넉넉히 (튜닝 포인트)
+  std::optional<double> reference_heading;
+  double reference_heading_value = 0.0;
+  if (compute_path_segment_heading(path_map, prev_target, reference_heading_value) ||
+      compute_path_segment_heading(path_map, prev_nearest, reference_heading_value))
+  {
+    reference_heading = reference_heading_value;
+  }
+
   constexpr int kBack = 15;
-  constexpr int kFwd  = 100; // 경로가 촘촘하면 줄여도 됨 
+  constexpr int kFwd = 100;
 
-  // 주변 탐색 후 가까운 점 인덱스 찾기 (앞방향 누적거리 바탕으로 탐색 범위 조절)
-  last_nearest_idx_ = find_nearest_index_windowed(
-    path_map, map_x, map_y, last_nearest_idx_, kBack, kFwd, extra_adv_limit);
+  auto select_nearest = [&](int back_window,
+                            int forward_window,
+                            bool enforce_heading,
+                            int & nearest_idx,
+                            double & nearest_heading,
+                            double & nearest_heading_error,
+                            bool & rejected_by_heading) -> bool
+  {
+    return find_nearest_index_windowed(
+      path_map,
+      map_x,
+      map_y,
+      map_yaw,
+      prev_nearest,
+      back_window,
+      forward_window,
+      extra_adv_limit,
+      reference_heading,
+      enforce_heading,
+      nearest_idx,
+      nearest_heading,
+      nearest_heading_error,
+      rejected_by_heading);
+  };
 
-  // 누적거리로 lookahead index 찾기 (nearest부터 앞으로만)
-  double acc = 0.0;
-  int target_idx = -1;
+  int nearest_idx = prev_nearest;
+  double nearest_heading = 0.0;
+  double nearest_heading_error = 0.0;
+  bool nearest_heading_rejected = false;
+  bool nearest_found = false;
+  bool nearest_heading_fallback_used = false;
+  bool nearest_branch_fallback_used = false;
 
-  for (int i = last_nearest_idx_; i < N - 1; ++i) {
-    const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
-    const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
-    acc += std::hypot(b.x - a.x, b.y - a.y);
-    if (acc >= Ld) {
-      target_idx = i + 1;
-      break;
+  const int nearest_primary_back =
+    branch_hop_block_enable_
+    ? std::min(kBack, std::max(0, branch_hop_neighborhood_nearest_))
+    : kBack;
+  const int nearest_primary_fwd =
+    branch_hop_block_enable_
+    ? std::min(kFwd, std::max(0, branch_hop_neighborhood_nearest_))
+    : kFwd;
+
+  nearest_found = select_nearest(
+    nearest_primary_back,
+    nearest_primary_fwd,
+    true,
+    nearest_idx,
+    nearest_heading,
+    nearest_heading_error,
+    nearest_heading_rejected);
+
+  if (!nearest_found) {
+    bool fallback_rejected = false;
+    int fallback_idx = prev_nearest;
+    double fallback_heading = 0.0;
+    double fallback_heading_error = 0.0;
+    const bool found_wide = select_nearest(
+      kBack,
+      kFwd,
+      true,
+      fallback_idx,
+      fallback_heading,
+      fallback_heading_error,
+      fallback_rejected);
+    if (found_wide) {
+      const bool index_jump_ok =
+        std::abs(fallback_idx - prev_nearest) <= std::max(1, branch_hop_max_index_jump_);
+      const bool allow_branch_override =
+        branch_hop_override_allowed(map_yaw, reference_heading, fallback_heading);
+      if (!branch_hop_block_enable_ || index_jump_ok || allow_branch_override) {
+        nearest_found = true;
+        nearest_idx = fallback_idx;
+        nearest_heading = fallback_heading;
+        nearest_heading_error = fallback_heading_error;
+        nearest_branch_fallback_used = branch_hop_block_enable_ && !index_jump_ok;
+      } else if (control_debug_logs_) {
+        RCLCPP_INFO_THROTTLE(
+          get_logger(), *get_clock(), 300,
+          "target_sel branch_block nearest prev=%d cand=%d hdg_err=%.1fdeg",
+          prev_nearest,
+          fallback_idx,
+          fallback_heading_error * 180.0 / M_PI);
+      }
     }
+
+    nearest_heading_rejected = nearest_heading_rejected || fallback_rejected;
   }
 
-  if (target_idx < 0) {
-    target_idx = N - 1; // 끝까지 못 채우면 마지막 점
+  if (!nearest_found && heading_consistency_enable_) {
+    bool rejected = false;
+    nearest_found = select_nearest(
+      nearest_primary_back,
+      nearest_primary_fwd,
+      false,
+      nearest_idx,
+      nearest_heading,
+      nearest_heading_error,
+      rejected);
+    nearest_heading_fallback_used = nearest_found;
   }
 
+  if (!nearest_found) {
+    double heading = 0.0;
+    if (!compute_path_segment_heading(path_map, prev_nearest, heading)) {
+      return false;
+    }
+    nearest_idx = prev_nearest;
+    nearest_heading = heading;
+    nearest_heading_error = std::abs(normalize_angle(heading - map_yaw));
+  }
+
+  if (nearest_heading_rejected && control_debug_logs_) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 300,
+      "target_sel heading_reject nearest idx=%d err=%.1fdeg fallback=%d",
+      nearest_idx,
+      nearest_heading_error * 180.0 / M_PI,
+      nearest_heading_fallback_used ? 1 : 0);
+  }
+
+  int target_limit = N - 1;
   if (strict_path_order_) {
-    last_target_idx_ = std::clamp(last_target_idx_, 0, N - 1);
     const int max_adv_tgt =
       std::max(1, max_target_advance_per_cycle_ + std::max(0, extra_tgt_limit));
     const int max_back_tgt = std::max(0, max_target_backtrack_per_cycle_);
-    target_idx = std::clamp(
-      target_idx,
-      std::max(0, last_target_idx_ - max_back_tgt),
-      std::min(N - 1, last_target_idx_ + max_adv_tgt));
-    last_target_idx_ = target_idx;
+    const int min_target = std::max(nearest_idx, std::max(0, prev_target - max_back_tgt));
+    const int max_target = std::min(N - 1, prev_target + max_adv_tgt);
+    if (min_target > max_target) {
+      return false;
+    }
+    target_limit = max_target;
   }
 
-  // 3) target point를 base frame으로 변환 (lateral/forward)
-  const auto & tp = path_map.poses[static_cast<std::size_t>(target_idx)].pose.position;
-  target_map_out = tp;
+  int target_primary_limit = target_limit;
+  if (branch_hop_block_enable_) {
+    target_primary_limit = std::min(
+      target_limit,
+      std::max(nearest_idx, prev_target + std::max(0, branch_hop_neighborhood_target_)));
+  }
 
-  const double cy = std::cos(map_yaw);
-  const double sy = std::sin(map_yaw);
-  const double dx = tp.x - map_x;
-  const double dy = tp.y - map_y;
+  auto select_target = [&](int max_idx,
+                           bool enforce_heading,
+                           TargetSelection & out,
+                           bool & rejected_by_heading) -> bool
+  {
+    rejected_by_heading = false;
+    if (max_idx < nearest_idx) {
+      return false;
+    }
 
-  const double xb =  cy * dx + sy * dy;   // forward
-  const double yb = -sy * dx + cy * dy;   // left
+    double acc = 0.0;
+    for (int i = nearest_idx; i < std::min(max_idx, N - 1); ++i) {
+      const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
+      const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
+      acc += std::hypot(b.x - a.x, b.y - a.y);
+      if (acc + 1e-6 < Ld) {
+        continue;
+      }
 
-  // Point2D: x=lateral, y=forward 규약 유지
-  target_base = Point2D{ yb, xb };
+      const int cand_idx = i + 1;
+      double cand_heading = 0.0;
+      double cand_heading_error = 0.0;
+      double reference_heading_error = 0.0;
+      const bool heading_valid = compute_candidate_heading_error(
+        path_map,
+        cand_idx,
+        map_yaw,
+        reference_heading,
+        cand_heading,
+        cand_heading_error,
+        reference_heading_error);
 
-  actual_ld = std::hypot(target_base.x, target_base.y);
+      if (enforce_heading && heading_consistency_enable_) {
+        if (!heading_valid) {
+          rejected_by_heading = true;
+          continue;
+        }
 
-  // path 뒤의 점을 ld로 잡는거 방지 
-  if (target_base.y < 0.05) return false;  // forward가 뒤면 실패 처리
+        const bool heading_ok =
+          (cand_heading_error <= heading_consistency_max_error_rad_) ||
+          (reference_heading.has_value() &&
+           reference_heading_error <= heading_consistency_max_error_rad_);
+        if (!heading_ok) {
+          rejected_by_heading = true;
+          continue;
+        }
+      }
 
-  return (actual_ld > 1e-3);
+      TargetSelection candidate;
+      if (!build_target_from_index(
+            path_map, map_x, map_y, map_yaw, nearest_idx, cand_idx, candidate))
+      {
+        continue;
+      }
+
+      candidate.nearest_heading = nearest_heading;
+      candidate.nearest_heading_error = nearest_heading_error;
+      if (heading_valid) {
+        candidate.target_heading = cand_heading;
+        candidate.target_heading_error = cand_heading_error;
+      }
+      out = candidate;
+      return true;
+    }
+
+    if (max_idx >= (N - 1)) {
+      const int cand_idx = N - 1;
+      double cand_heading = 0.0;
+      double cand_heading_error = 0.0;
+      double reference_heading_error = 0.0;
+      const bool heading_valid = compute_candidate_heading_error(
+        path_map,
+        cand_idx,
+        map_yaw,
+        reference_heading,
+        cand_heading,
+        cand_heading_error,
+        reference_heading_error);
+
+      if (enforce_heading && heading_consistency_enable_) {
+        const bool heading_ok =
+          heading_valid &&
+          ((cand_heading_error <= heading_consistency_max_error_rad_) ||
+           (reference_heading.has_value() &&
+            reference_heading_error <= heading_consistency_max_error_rad_));
+        if (!heading_ok) {
+          rejected_by_heading = true;
+          return false;
+        }
+      }
+
+      TargetSelection candidate;
+      if (!build_target_from_index(
+            path_map, map_x, map_y, map_yaw, nearest_idx, cand_idx, candidate))
+      {
+        return false;
+      }
+
+      candidate.nearest_heading = nearest_heading;
+      candidate.nearest_heading_error = nearest_heading_error;
+      if (heading_valid) {
+        candidate.target_heading = cand_heading;
+        candidate.target_heading_error = cand_heading_error;
+      }
+      out = candidate;
+      return true;
+    }
+
+    return false;
+  };
+
+  bool target_heading_rejected = false;
+  bool target_found = select_target(target_primary_limit, true, selection, target_heading_rejected);
+
+  if (!target_found) {
+    TargetSelection fallback_selection;
+    bool fallback_rejected = false;
+    const bool found_wide = select_target(target_limit, true, fallback_selection, fallback_rejected);
+    if (found_wide) {
+      const bool index_jump_ok =
+        std::abs(fallback_selection.target_idx - prev_target) <=
+        std::max(1, branch_hop_max_index_jump_);
+      const bool allow_branch_override = branch_hop_override_allowed(
+        map_yaw, reference_heading, fallback_selection.target_heading);
+      if (!branch_hop_block_enable_ || index_jump_ok || allow_branch_override) {
+        selection = fallback_selection;
+        selection.used_branch_hop_fallback =
+          branch_hop_block_enable_ &&
+          (fallback_selection.target_idx > target_primary_limit);
+        target_found = true;
+      } else if (control_debug_logs_) {
+        RCLCPP_INFO_THROTTLE(
+          get_logger(), *get_clock(), 300,
+          "target_sel branch_block target prev=%d cand=%d lat=%.3f hdg_err=%.1fdeg",
+          prev_target,
+          fallback_selection.target_idx,
+          fallback_selection.target_base.x,
+          fallback_selection.target_heading_error * 180.0 / M_PI);
+      }
+    }
+    target_heading_rejected = target_heading_rejected || fallback_rejected;
+  }
+
+  if (!target_found && heading_consistency_enable_) {
+    target_found = select_target(target_primary_limit, false, selection, target_heading_rejected);
+    selection.used_target_heading_fallback = target_found;
+  }
+
+  if (!target_found) {
+    return false;
+  }
+
+  selection.used_nearest_heading_fallback = nearest_heading_fallback_used;
+  selection.used_branch_hop_fallback =
+    selection.used_branch_hop_fallback || nearest_branch_fallback_used;
+
+  if (target_heading_rejected && control_debug_logs_) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 300,
+      "target_sel heading_reject target idx=%d lat=%.3f err=%.1fdeg fallback=%d",
+      selection.target_idx,
+      selection.target_base.x,
+      selection.target_heading_error * 180.0 / M_PI,
+      selection.used_target_heading_fallback ? 1 : 0);
+  }
+
+  return true;
 }
 
 bool GlobalControlNode::compute_lookahead_target_base(
@@ -967,20 +1419,120 @@ void GlobalControlNode::on_timer()
     }
   }
 
-  Point2D target_base{};
-  geometry_msgs::msg::Point target_map{};
-  double actual_ld = 0.0;
-
   double Ld_cmd = lookahead_distance_;
+  TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
         path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
         extra_adv_limit, extra_tgt_limit,
-        target_base, target_map, actual_ld))
+        selection))
   {
-    if (strict_path_order_) return;
-    if (!compute_lookahead_target_base(path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
-                                       target_base, target_map, actual_ld)) return;
+    if (!try_reuse_previous_target(path, ctrl_x, ctrl_y, pose_yaw, selection)) {
+      if (strict_path_order_) {
+        return;
+      }
+
+      Point2D fallback_target_base{};
+      geometry_msgs::msg::Point fallback_target_map{};
+      double fallback_actual_ld = 0.0;
+      if (!compute_lookahead_target_base(
+            path,
+            ctrl_x,
+            ctrl_y,
+            pose_yaw,
+            Ld_cmd,
+            fallback_target_base,
+            fallback_target_map,
+            fallback_actual_ld))
+      {
+        return;
+      }
+
+      selection.target_base = fallback_target_base;
+      selection.target_map = fallback_target_map;
+      selection.actual_ld = fallback_actual_ld;
+      selection.nearest_idx = std::clamp(last_nearest_idx_, 0, static_cast<int>(path.poses.size()) - 1);
+      selection.target_idx = std::clamp(last_target_idx_, 0, static_cast<int>(path.poses.size()) - 1);
+    }
   }
+
+  bool suppressed_sign_flip = false;
+  if (target_sign_flip_suppression_enable_ && has_prev_target_base_) {
+    const int prev_sign = sign_with_deadband(prev_target_base_.x, 0.5 * target_sign_flip_min_abs_lat_);
+    const int next_sign = sign_with_deadband(selection.target_base.x, 0.5 * target_sign_flip_min_abs_lat_);
+    const bool large_prev = std::abs(prev_target_base_.x) >= target_sign_flip_min_abs_lat_;
+    const bool large_next = std::abs(selection.target_base.x) >= target_sign_flip_min_abs_lat_;
+    const double lateral_jump = std::abs(selection.target_base.x - prev_target_base_.x);
+    const bool abrupt_sign_flip =
+      (prev_sign != 0) &&
+      (next_sign != 0) &&
+      (prev_sign != next_sign) &&
+      large_prev &&
+      large_next &&
+      (lateral_jump >= target_sign_flip_lateral_jump_thresh_);
+
+    if (abrupt_sign_flip) {
+      const bool heading_strong =
+        !selection.used_target_heading_fallback &&
+        selection.target_heading_error <= target_sign_flip_max_heading_error_rad_;
+      const bool branch_stable =
+        !selection.used_branch_hop_fallback &&
+        (std::abs(selection.target_idx - last_target_idx_) <=
+         std::max(1, branch_hop_max_index_jump_));
+      if (!(heading_strong && branch_stable)) {
+        const double candidate_lat = selection.target_base.x;
+        const double candidate_heading_error_deg =
+          selection.target_heading_error * 180.0 / M_PI;
+        if (pending_target_flip_sign_ == next_sign) {
+          pending_target_flip_cycles_++;
+        } else {
+          pending_target_flip_sign_ = next_sign;
+          pending_target_flip_cycles_ = 1;
+        }
+
+        if (pending_target_flip_cycles_ < std::max(1, target_sign_flip_required_cycles_)) {
+          TargetSelection held_selection;
+          if (try_reuse_previous_target(path, ctrl_x, ctrl_y, pose_yaw, held_selection)) {
+            held_selection.used_branch_hop_fallback = selection.used_branch_hop_fallback;
+            held_selection.used_nearest_heading_fallback = selection.used_nearest_heading_fallback;
+            held_selection.used_target_heading_fallback = selection.used_target_heading_fallback;
+            selection = held_selection;
+            suppressed_sign_flip = true;
+            if (control_debug_logs_) {
+              RCLCPP_INFO_THROTTLE(
+                get_logger(), *get_clock(), 200,
+                "target_guard sign_flip hold prev_lat=%.3f cand_lat=%.3f jump=%.3f hdg_err=%.1fdeg cyc=%d/%d",
+                prev_target_base_.x,
+                candidate_lat,
+                lateral_jump,
+                candidate_heading_error_deg,
+                pending_target_flip_cycles_,
+                std::max(1, target_sign_flip_required_cycles_));
+            }
+          }
+        } else {
+          pending_target_flip_sign_ = 0;
+          pending_target_flip_cycles_ = 0;
+        }
+      } else {
+        pending_target_flip_sign_ = 0;
+        pending_target_flip_cycles_ = 0;
+      }
+    } else {
+      pending_target_flip_sign_ = 0;
+      pending_target_flip_cycles_ = 0;
+    }
+  }
+
+  if (!suppressed_sign_flip) {
+    last_nearest_idx_ = std::clamp(selection.nearest_idx, 0, static_cast<int>(path.poses.size()) - 1);
+    last_target_idx_ = std::clamp(selection.target_idx, 0, static_cast<int>(path.poses.size()) - 1);
+  }
+  has_prev_target_base_ = true;
+  prev_target_base_ = selection.target_base;
+
+  const Point2D & target_base = selection.target_base;
+  const geometry_msgs::msg::Point & target_map = selection.target_map;
+  const double actual_ld = selection.actual_ld;
 
   // marker in map frame
   const std::string frame_id = !pose.header.frame_id.empty()
@@ -1547,6 +2099,38 @@ void GlobalControlNode::LoadParam()
       pose_stale_limit_speed_enable_ = node["pose_stale_limit_speed_enable"].as<bool>();
     if (node["pose_stale_limit_speed_mps"])
       pose_stale_limit_speed_mps_ = node["pose_stale_limit_speed_mps"].as<double>();
+    if (node["heading_consistency_enable"])
+      heading_consistency_enable_ = node["heading_consistency_enable"].as<bool>();
+    if (node["heading_consistency_max_error_deg"])
+      heading_consistency_max_error_rad_ =
+        node["heading_consistency_max_error_deg"].as<double>() * M_PI / 180.0;
+    if (node["target_sign_flip_suppression_enable"])
+      target_sign_flip_suppression_enable_ =
+        node["target_sign_flip_suppression_enable"].as<bool>();
+    if (node["target_sign_flip_min_abs_lat"])
+      target_sign_flip_min_abs_lat_ = node["target_sign_flip_min_abs_lat"].as<double>();
+    if (node["target_sign_flip_lateral_jump_thresh"])
+      target_sign_flip_lateral_jump_thresh_ =
+        node["target_sign_flip_lateral_jump_thresh"].as<double>();
+    if (node["target_sign_flip_max_heading_error_deg"])
+      target_sign_flip_max_heading_error_rad_ =
+        node["target_sign_flip_max_heading_error_deg"].as<double>() * M_PI / 180.0;
+    if (node["target_sign_flip_required_cycles"])
+      target_sign_flip_required_cycles_ =
+        node["target_sign_flip_required_cycles"].as<int>();
+    if (node["branch_hop_block_enable"])
+      branch_hop_block_enable_ = node["branch_hop_block_enable"].as<bool>();
+    if (node["branch_hop_neighborhood_nearest"])
+      branch_hop_neighborhood_nearest_ =
+        node["branch_hop_neighborhood_nearest"].as<int>();
+    if (node["branch_hop_neighborhood_target"])
+      branch_hop_neighborhood_target_ =
+        node["branch_hop_neighborhood_target"].as<int>();
+    if (node["branch_hop_max_index_jump"])
+      branch_hop_max_index_jump_ = node["branch_hop_max_index_jump"].as<int>();
+    if (node["branch_hop_allow_on_large_heading_change"])
+      branch_hop_allow_on_large_heading_change_ =
+        node["branch_hop_allow_on_large_heading_change"].as<bool>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
