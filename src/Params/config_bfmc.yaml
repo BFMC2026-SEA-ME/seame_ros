@@ -142,7 +142,7 @@ max_steering_angle: 0.436332
 
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
-control_point_x_offset: 0.03
+control_point_x_offset: 0.025
 
 # control loop 주기 [Hz]
 # 값 ↑ : 더 자주 조향 계산 / 값 ↓ : CPU 부담은 줄지만 반응이 느려질 수 있음
@@ -376,7 +376,7 @@ lane_y_bias: -0.0
 # global path(PP) 조향 gain
 # 값 ↑ : global path 추종 힘 증가 (lane 보정 상대 약화)
 # 값 ↓ : lane 보정 상대 강화 (과하면 global 경로 형상 무시 가능)
-g_steergain: 1.05
+g_steergain: 1.00
 
 # 최근접/타겟 인덱스가 갑자기 크게 점프하지 않게 막는 보호 옵션
 strict_path_order: true
@@ -388,7 +388,7 @@ max_index_advance_per_cycle: 10
 max_index_backtrack_per_cycle: 4
 
 # 한 제어 주기당 lookahead target 인덱스가 앞으로 진행할 수 있는 최대 양
-max_target_advance_per_cycle: 1 8
+max_target_advance_per_cycle: 16
 
 # 한 제어 주기당 lookahead target 인덱스가 뒤로 복구할 수 있는 최대 양
 max_target_backtrack_per_cycle: 4
