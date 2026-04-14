@@ -385,7 +385,7 @@ lane_y_bias: -0.0
 # global path(PP) 조향 gain
 # 값 ↑ : global path 추종 힘 증가 (lane 보정 상대 약화)
 # 값 ↓ : lane 보정 상대 강화 (과하면 global 경로 형상 무시 가능)
-g_steergain: 0.95
+g_steergain: 1.15
 
 # 최근접/타겟 인덱스가 갑자기 크게 점프하지 않게 막는 보호 옵션
 strict_path_order: true
