@@ -121,7 +121,7 @@ min_lookahead: 0.32
 
 # lookahead 상한 [m]
 # 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
-max_lookahead: 0.80
+max_lookahead: 0.65
 
 # 차량 wheelbase(축간거리) [m]
 # Pure Pursuit 곡률 -> 조향각 변환에 직접 사용, 차량 실측값과 맞아야 함
