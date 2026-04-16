@@ -112,7 +112,7 @@ LanePFLocalizer:
   # map_odom_*_smoothing_gain:
   # x/y와 yaw를 별도 gain으로 부드럽게 업데이트한다.
   map_odom_xy_smoothing_gain: 0.55
-  map_odom_yaw_smoothing_gain: 0.65
+  map_odom_yaw_smoothing_gain: 0.20
 
   # max_map_odom_xy_rate_mps:
   # map->odom XY를 lane/PF 추정 쪽으로 끌어갈 때 허용할 최대 추종 속도 [m/s].
@@ -125,7 +125,7 @@ LanePFLocalizer:
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 20.0
+  max_map_odom_yaw_step_deg: 4.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
@@ -135,7 +135,7 @@ LanePFLocalizer:
   jump_yaw_thresh_deg: 80.0
   max_pose_speed_mps: 2.10
   max_pose_yaw_rate_deg_s: 180.0
-  relocalize_required_frames: 2
+  relocalize_required_frames: 4
 
   # ema_alpha_min / ema_alpha_max:
   # 최종 pose를 안정화할 때 사용하는 EMA 범위.
@@ -214,14 +214,14 @@ LanePFLocalizer:
   # lane update reject:
   # 이전보다 품질이 너무 나쁜 lane 업데이트만 거부한다.
   # 너무 엄격하면 정지선 이후 정상적인 새 lane도 막을 수 있어서 완화한다.
-  reject_bad_lane_updates: false
+  reject_bad_lane_updates: true
   lane_update_reject_min_pre_match_confidence: 0.45
   lane_update_reject_match_confidence_thresh: 0.16
   lane_update_reject_required_drop: 0.22
   lane_update_reject_path_dist_increase_m: 0.16
 
   # TF/jump 허용 최소 confidence
-  match_confidence_min_for_tf_update: 0.18
+  match_confidence_min_for_tf_update: 0.35
   match_confidence_min_for_jump_accept: 0.20
 
   # use_low_confidence_path_recovery:
@@ -239,19 +239,19 @@ LanePFLocalizer:
 
   # lane_min_points_for_update:
   # lane point가 너무 적으면 PF correction을 하지 않는다.
-  lane_min_points_for_update: 4
+  lane_min_points_for_update: 10
 
   # lane_min_points_for_yaw_update:
   # yaw는 xy보다 적은 포인트에서도 TF 정렬을 조금 더 빨리 허용한다.
-  lane_min_points_for_yaw_update: 3
+  lane_min_points_for_yaw_update: 8
 
   # dominance_thresh:
   # particle 최고 가중치가 얼마나 우세해야 confident하다고 볼지 기준.
-  dominance_thresh: 0.06
+  dominance_thresh: 0.10
 
   # cluster_mass_thresh:
   # top1/top2 차이가 작아도, 한 클러스터에 weight가 충분히 모이면 confident로 본다.
-  cluster_mass_thresh: 0.58
+  cluster_mass_thresh: 0.72
 
   # suppress_unreliable_pose_jumps:
   # lane 포인트 부족/저신뢰 상태에서 PF 후보 pose가 크게 튀면
