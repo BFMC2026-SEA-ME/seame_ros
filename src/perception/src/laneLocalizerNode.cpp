@@ -3801,9 +3801,9 @@ private:
         (lane_fresh || yaw_reference_ready) &&
         (lane_enough_points_yaw || yaw_reference_ready);
       bool allow_xy_update = lane_recent_xy && lane_enough_points_xy && pf_update_ready;
-      const bool allow_yaw_coast =
+      bool allow_yaw_coast =
         map_odom_valid_ && stabilized_pose_valid_ && !allow_yaw_update;
-      const bool allow_xy_coast =
+      bool allow_xy_coast =
         map_odom_valid_ && stabilized_pose_valid_ && !allow_xy_update;
 
       // 점프 판단 추가조건, 일단 0.7 이상일 때만 점프 판단로직 들어가도록 -> 점프 판단로직이 너무 민감해서 일단 강화
@@ -3813,16 +3813,15 @@ private:
       const bool jump_confirmation_ready =
         lane_recent_xy && lane_enough_points_yaw && pf_confident_for_jump;
 
-      // 점프 확정 판단로직 
+      // 점프가 확인되는 동안에는 relocalize frame 수를 넘겨도 gate를 다시 열지 않는다.
+      // XY jump도 yaw까지 함께 막아서 잘못된 turn-in을 방지한다.
       if (jump_confirmation_ready && is_jump) {
         jump_consistent_count_++;
-        if (jump_consistent_count_ < cfg_.relocalize_required_frames) {
-          if (yaw_jump) {
-            allow_yaw_update = false;
-            allow_xy_update = false;
-          } else if (xy_jump) {
-            allow_xy_update = false;
-          }
+        if (yaw_jump || xy_jump) {
+          allow_yaw_update = false;
+          allow_xy_update = false;
+          allow_yaw_coast = false;
+          allow_xy_coast = false;
         }
       } else {
         jump_consistent_count_ = 0;
