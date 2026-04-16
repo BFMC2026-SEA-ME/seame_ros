@@ -112,12 +112,12 @@ planning_turn_penalty: 0.0
 # Pure Pursuit 기본 lookahead 거리 [m]
 # 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
 # 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
-lookahead_distance: 0.41
+lookahead_distance: 0.45
 
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
 # 조향이 과민해지므로 최소값을 제한한다.
-min_lookahead: 0.32
+min_lookahead: 0.41
 
 # lookahead 상한 [m]
 # 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
