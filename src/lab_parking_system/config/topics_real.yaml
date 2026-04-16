@@ -62,6 +62,6 @@ legacy_command_to_ackermann:
     input_topic: /parking/legacy_command
     output_topic: /ackermann_cmd
     publish_rate_hz: 20.0
-    command_timeout_sec: 0.5
+    command_timeout_sec: 0.2
     steer_sign: -1.0
     steer_in_degrees: true

@@ -1,8 +1,8 @@
 simple_parking_orchestrator:
   ros__parameters:
     parking_path_file: parking_system/config/parking_path_391_536.csv
-    checkpoint_indices: [50, 70, 98]  # original default_path lines: 442, 461, 489
-    forward_indices: [86, 115, 137]
+    checkpoint_indices: [50, 70, 100]  # original default_path lines: 442, 461, 489
+    forward_indices: [85, 119, 142]
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
@@ -13,37 +13,42 @@ simple_parking_orchestrator:
     parking_mode_exit_topic: /parking/mode_exit
     succeeded_topic: /parking/succeeded
     command_topic: /parking/legacy_command
-    parking_target_speed: 40.0
+    parking_target_speed: 15.0
     parking_speed_publish_hz: 10.0
-    sign_stop_sec: 2.0
-    checkpoint_reach_dist: 0.10
+    # 주차 표지판 발견 후 멈춤 시간
+    sign_stop_sec: 0.0
+    checkpoint_reach_dist: 0.05
     checkpoint_stop_sec: 3.0
-    forward_stop_sec: 0.5
+    forward_stop_sec: 1.0
     distance_mode: x_only
     autostart: false
     allow_restart: false
     # Hardcoded parking steps:
     # [steer_deg, speed_mps, duration_sec, ...]
     park_in_steps:
-      [0.0,   0.0,  1.0,
-       25.0, -10.0, 3.5,
-       0.0,   0.0,  0.5,
+      [25.0, -10.0, 3.5,
+       0.0,   0.0,  0.8,
        0.0,  -10.0, 1.5,
-       0.0,   0.0,  0.5,
+       0.0,   0.0,  0.8,
        -25.0, -10.0, 3.5,
-       0.0,   0.0,  0.5,
+       0.0,   0.0,  0.8,
        25.0,  10.0, 1.2,
-       0.0,   0.0,  0.5]
+       0.0,   0.0,  0.8]
+    # park_in_steps:
+    #   [25.0, -10.0, 3.5,
+    #    0.0,  -10.0, 1.5,
+    #    -25.0, -10.0, 3.5,
+    #    25.0,  10.0, 1.2]
     park_in_to_park_out_wait_sec: 3.0
     park_out_steps:
       [0.0,  -10.0, 2.0,
-       0.0,   0.0,  0.5,
+       0.0,   0.0,  0.8,
        -25.0, 10.0, 3.5,
-       0.0,   0.0,  0.5,
-       0.0,   10.0, 2.0,
-       0.0,   0.0,  0.5,
+       0.0,   0.0,  0.8,
+       0.0,   10.0, 1.0,
+       0.0,   0.0,  0.8,
        +25.0, 10.0, 1.5,
-       0.0,   0.0,  0.5]
+       0.0,   0.0,  0.8]
     use_park_out_final_align: false
     park_out_final_target_yaw: -3.139
     park_out_final_steer_deg: 25.0
@@ -55,4 +60,4 @@ simple_parking_orchestrator:
 legacy_command_to_ackermann:
   ros__parameters:
     publish_rate_hz: 20.0
-    command_timeout_sec: 0.5
+    command_timeout_sec: 0.2

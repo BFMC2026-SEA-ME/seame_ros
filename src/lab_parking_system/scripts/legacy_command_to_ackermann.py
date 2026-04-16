@@ -17,7 +17,7 @@ class LegacyCommandToAckermann(Node):
         self.declare_parameter("input_topic", "/parking/legacy_command")
         self.declare_parameter("output_topic", "/ackermann_cmd")
         self.declare_parameter("publish_rate_hz", 20.0)
-        self.declare_parameter("command_timeout_sec", 0.5)
+        self.declare_parameter("command_timeout_sec", 0.2)
         self.declare_parameter("steer_sign", -1.0)
         self.declare_parameter("steer_in_degrees", True)
 

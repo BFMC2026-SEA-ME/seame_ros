@@ -364,6 +364,7 @@ speed_cmd_alpha: 0.78
 # 속도 명령 상승 rate limit [m/s^2] --> 직선구간에서 초당 이만큼의 속도씩 증가한다. 
 speed_cmd_max_up_per_s: 4.0
 
+
 # 속도 명령 하강 rate limit [m/s^2]
 speed_cmd_max_down_per_s: 10.0
 
