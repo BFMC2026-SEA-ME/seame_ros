@@ -135,7 +135,7 @@ LanePFLocalizer:
   jump_yaw_thresh_deg: 15.0  # pose가 이전 pose에서 이보다 많이 회전 점프하면 일단 의심한다.
   max_pose_speed_mps: 2.10
   max_pose_yaw_rate_deg_s: 180.0
-  relocalize_required_frames: 4
+  relocalize_required_frames: 6
 
   # ema_alpha_min / ema_alpha_max:
   # 최종 pose를 안정화할 때 사용하는 EMA 범위.
@@ -221,7 +221,7 @@ LanePFLocalizer:
   lane_update_reject_path_dist_increase_m: 0.16
 
   # TF/jump 허용 최소 confidence
-  match_confidence_min_for_tf_update: 0.35
+  match_confidence_min_for_tf_update: 0.50
   match_confidence_min_for_jump_accept: 0.40
 
   # use_low_confidence_path_recovery:
