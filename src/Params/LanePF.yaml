@@ -216,13 +216,13 @@ LanePFLocalizer:
   # 너무 엄격하면 정지선 이후 정상적인 새 lane도 막을 수 있어서 완화한다.
   reject_bad_lane_updates: true
   lane_update_reject_min_pre_match_confidence: 0.45
-  lane_update_reject_match_confidence_thresh: 0.16
-  lane_update_reject_required_drop: 0.22
-  lane_update_reject_path_dist_increase_m: 0.16
+  lane_update_reject_match_confidence_thresh: 0.35
+  lane_update_reject_required_drop: 0.12
+  lane_update_reject_path_dist_increase_m: 0.08
 
   # TF/jump 허용 최소 confidence
-  match_confidence_min_for_tf_update: 0.50
-  match_confidence_min_for_jump_accept: 0.40
+  match_confidence_min_for_tf_update: 0.65
+  match_confidence_min_for_jump_accept: 0.6
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
