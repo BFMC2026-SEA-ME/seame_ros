@@ -23,7 +23,7 @@ planning_graphml_path: "src/map/bfmc/track2.graphml"
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
 
 # 시작 위치 고정 상태 
-planning_default_path_file: "src/map/bfmc/precomputed_path_start_point.csv"
+planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
 
 # 91번 랜덤포인트 패스 시작 
 # planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
@@ -110,16 +110,16 @@ planning_turn_penalty: 0.0
 # Pure Pursuit 기본 lookahead 거리 [m]
 # 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
 # 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
-lookahead_distance: 0.41
+lookahead_distance: 0.32
 
 # lookahead 하한 [m]
 # 속도/상황에 따라 계산된 lookahead가 너무 작아지면
 # 조향이 과민해지므로 최소값을 제한한다.
-min_lookahead: 0.41
+min_lookahead: 0.32
 
 # lookahead 상한 [m]
 # 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
-max_lookahead: 0.80
+max_lookahead: 0.65
 
 # 차량 wheelbase(축간거리) [m]
 # Pure Pursuit 곡률 -> 조향각 변환에 직접 사용, 차량 실측값과 맞아야 함
@@ -142,17 +142,17 @@ max_steering_angle: 0.436332
 
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
-control_point_x_offset: 0.0
+control_point_x_offset: 0.025
 
 # control loop 주기 [Hz]
 # 값 ↑ : 더 자주 조향 계산 / 값 ↓ : CPU 부담은 줄지만 반응이 느려질 수 있음
 control_rate_hz: 30.0
 
 # pose가 이 시간 이상 늦기 시작하면 aging으로 본다 [s]
-pose_aging_threshold_s: 0.08
+pose_aging_threshold_s: 0.06
 
 # pose가 이 시간 이상 늦으면 stale로 보고 보수적인 속도 제한을 건다 [s]
-pose_stale_threshold_s: 0.20
+pose_stale_threshold_s: 0.16
 
 # pose가 이 시간보다 더 늦으면 제어를 멈추고 안전 정지 명령을 보낸다 [s]
 pose_stop_threshold_s: 0.35
@@ -196,7 +196,7 @@ longitudinal_cmd_topic: "/longitudinal_cmd"
 ############################# centerline-based 보정 #####################3
 # lane departure guard 사용 여부
 # true면 centerline을 이용해 PP 조향이 차선 밖으로 더 가려 할 때만 제한한다.--> 이걸 한번에 꺼버리면 너무달라진다.
-lane_enable: true
+lane_enable: false
 
 # lane departure guard 기본 강도
 # 값 ↑ : centerline에서 멀어지는 PP steer를 더 빠르게 줄인다.
@@ -334,38 +334,39 @@ adaptive_speed_enable: true
 
 # 속도 판단용 path preview 거리 [m]
 # 조향용 lookahead보다 조금 더 멀리 보면서 코너 진입 전 감속 타이밍을 당긴다.
-speed_preview_distance: 0.90
+speed_preview_distance: 0.85
 
 # 현재 path heading과 preview path heading의 차이가 이 값 이상이면 감속 시작 [deg]
-target_heading_slow_start_deg: 5.0
+target_heading_slow_start_deg: 4.0
 
 # preview heading 차이가 이 값에 도달하면 최소 배율까지 감속 [deg]
-target_heading_slow_full_deg: 15.0
+target_heading_slow_full_deg: 11.0
 
 # preview heading 기반 감속의 최소 속도 배율 (0~1)
-target_heading_min_scale: 0.38
+target_heading_min_scale: 0.28
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
 lane_large_error_y: 0.10
 
 # 조향 명령 저역통과 alpha (0~1)
-steer_cmd_alpha: 0.50
+steer_cmd_alpha: 0.65
 
 # 조향 명령 기본 rate limit [rad/s]
-steer_cmd_max_rate: 1.80
+steer_cmd_max_rate: 2.6
 
 # 조향 부호가 바뀔 때 적용하는 더 보수적인 rate limit [rad/s]
-steer_cmd_flip_rate: 1.20
+steer_cmd_flip_rate: 1.8
 
 # 속도 명령 저역통과 alpha (0~1)
-speed_cmd_alpha: 0.70
+speed_cmd_alpha: 0.78
 
 # 속도 명령 상승 rate limit [m/s^2] --> 직선구간에서 초당 이만큼의 속도씩 증가한다. 
-speed_cmd_max_up_per_s: 0.70
+speed_cmd_max_up_per_s: 4.0
+
 
 # 속도 명령 하강 rate limit [m/s^2]
-speed_cmd_max_down_per_s: 8.0
+speed_cmd_max_down_per_s: 10.0
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
 # ly_bias = ly + lane_y_bias
@@ -376,19 +377,19 @@ lane_y_bias: -0.0
 # global path(PP) 조향 gain
 # 값 ↑ : global path 추종 힘 증가 (lane 보정 상대 약화)
 # 값 ↓ : lane 보정 상대 강화 (과하면 global 경로 형상 무시 가능)
-g_steergain: 0.95
+g_steergain: 1.00
 
 # 최근접/타겟 인덱스가 갑자기 크게 점프하지 않게 막는 보호 옵션
 strict_path_order: true
 
 # 한 제어 주기당 최근접 인덱스가 앞으로 진행할 수 있는 최대 양
-max_index_advance_per_cycle: 12
+max_index_advance_per_cycle: 8
 
 # 한 제어 주기당 최근접 인덱스가 뒤로 복구할 수 있는 최대 양
 max_index_backtrack_per_cycle: 4
 
 # 한 제어 주기당 lookahead target 인덱스가 앞으로 진행할 수 있는 최대 양
-max_target_advance_per_cycle: 20
+max_target_advance_per_cycle: 14
 
 # 한 제어 주기당 lookahead target 인덱스가 뒤로 복구할 수 있는 최대 양
 max_target_backtrack_per_cycle: 4
@@ -397,13 +398,13 @@ max_target_backtrack_per_cycle: 4
 pose_age_relax_index_limit_enable: true
 
 # pose age 초과분을 index 추가 allowance로 바꾸는 gain
-pose_age_relax_gain: 2.0
+pose_age_relax_gain: 0.8
 
 # 최근접 인덱스에 추가로 허용할 최대 전진량
-pose_age_relax_extra_adv_max: 40
+pose_age_relax_extra_adv_max: 10
 
 # target 인덱스에 추가로 허용할 최대 전진량
-pose_age_relax_extra_tgt_max: 80
+pose_age_relax_extra_tgt_max: 20
 
 # stale pose일 때 최종 속도를 제한할지 여부
 pose_stale_limit_speed_enable: true
@@ -411,5 +412,47 @@ pose_stale_limit_speed_enable: true
 # stale pose일 때 허용할 최종 속도 상한 [m/s]
 pose_stale_limit_speed_mps: 0.5
 
+
+# nearest/target 후보의 local path heading이 현재 차의 heading 또는
+# 직전 경로 진행 heading과 너무 다르면 branch/segment hop 후보로 보고 우선 제외
+heading_consistency_enable: true
+
+# heading consistency에서 허용할 최대 heading 오차 [deg]
+heading_consistency_max_error_deg: 32.0
+
+# target lateral sign이 갑자기 뒤집히는 경우 즉시 받아들이지 않고
+# 몇 cycle 동안 같은 방향 후보가 지속되는지 확인할지 여부
+target_sign_flip_suppression_enable: true
+
+# 이 값보다 작은 lateral은 부호 flip 판단에서 무시 [m]
+target_sign_flip_min_abs_lat: 0.025
+
+# 이전 accepted target 대비 lateral jump가 이 값 이상일 때만 급격한 flip로 본다 [m]
+target_sign_flip_lateral_jump_thresh: 0.045
+
+# sign-flip를 즉시 허용할 수 있는 target heading 오차 상한 [deg]
+target_sign_flip_max_heading_error_deg: 14.0
+
+# sign-flip 후보가 이 횟수만큼 연속 관측돼야 억제를 해제
+target_sign_flip_required_cycles: 2
+
+# 최근 accepted target/nearest 주변 branch를 우선 유지하고
+# 멀리 떨어진 후보는 추가 조건 없이는 막을지 여부
+branch_hop_block_enable: true
+
+# nearest index는 우선 이 neighborhood 안에서만 찾는다 [index]
+branch_hop_neighborhood_nearest: 14
+
+# target index는 우선 이 neighborhood 안에서만 찾는다 [index]
+branch_hop_neighborhood_target: 26
+
+# 넓은 fallback search 결과가 이 index jump를 넘으면 branch hop로 의심
+branch_hop_max_index_jump: 18
+
+# 실제 차량 heading이 직전 path heading에서 크게 바뀐 경우에는
+# branch hop block을 부분적으로 풀어준다
+branch_hop_allow_on_large_heading_change: true
+
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
 steer_debug: true # terminal debugging
+

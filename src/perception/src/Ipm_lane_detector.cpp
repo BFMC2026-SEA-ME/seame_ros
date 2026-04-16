@@ -428,7 +428,7 @@ public:
       dst,
       remap_x_,
       remap_y_,
-      cv::INTER_NEAREST,
+      cv::INTER_LINEAR,
       cv::BORDER_CONSTANT,
       cv::Scalar()
     );
@@ -465,17 +465,27 @@ private:
       return;
     }
 
-    const double scale_x = (x_min_ - x_max_) / static_cast<double>(bev_height_);
-    const double scale_y = (y_min_ - y_max_) / static_cast<double>(bev_width_);
-
     lut_x_.resize(bev_height_);
     lut_y_.resize(bev_width_);
 
-    for (int r = 0; r < bev_height_; ++r) {
-      lut_x_[r] = static_cast<float>(x_max_ + r * scale_x);
+    if (bev_height_ == 1) {
+      lut_x_[0] = static_cast<float>(0.5 * (x_min_ + x_max_));
+    } else {
+      const double scale_x =
+        (x_min_ - x_max_) / static_cast<double>(bev_height_ - 1);
+      for (int r = 0; r < bev_height_; ++r) {
+        lut_x_[r] = static_cast<float>(x_max_ + r * scale_x);
+      }
     }
-    for (int c = 0; c < bev_width_; ++c) {
-      lut_y_[c] = static_cast<float>(y_max_ + c * scale_y);
+
+    if (bev_width_ == 1) {
+      lut_y_[0] = static_cast<float>(0.5 * (y_min_ + y_max_));
+    } else {
+      const double scale_y =
+        (y_min_ - y_max_) / static_cast<double>(bev_width_ - 1);
+      for (int c = 0; c < bev_width_; ++c) {
+        lut_y_[c] = static_cast<float>(y_max_ + c * scale_y);
+      }
     }
   }
 
@@ -530,9 +540,9 @@ private:
 
     dst_pts = {
       {0.0f, 0.0f},
-      {static_cast<float>(bev_width_), 0.0f},
-      {0.0f, static_cast<float>(bev_height_)},
-      {static_cast<float>(bev_width_), static_cast<float>(bev_height_)}
+      {static_cast<float>(bev_width_ - 1), 0.0f},
+      {0.0f, static_cast<float>(bev_height_ - 1)},
+      {static_cast<float>(bev_width_ - 1), static_cast<float>(bev_height_ - 1)}
     };
 
     H_ = cv::getPerspectiveTransform(src_pts, dst_pts);
@@ -623,28 +633,30 @@ public:
   cv::Mat extract(const cv::Mat & bev)
   {
     if (bev.empty()) {
+      hsv_.release();
+      mask_hsv_.release();
+      mask_bgr_.release();
       mask_.release();
       return mask_;
     }
 
-    cv::Mat hsv, mask_hsv, mask_bgr;
-    cv::cvtColor(bev, hsv, cv::COLOR_BGR2HSV);
+    cv::cvtColor(bev, hsv_, cv::COLOR_BGR2HSV);
 
     cv::inRange(
-      hsv,
+      hsv_,
       cv::Scalar(0, 0, hsv_v_min_),
       cv::Scalar(180, hsv_s_max_, 255),
-      mask_hsv
+      mask_hsv_
     );
 
     cv::inRange(
       bev,
       cv::Scalar(bgr_white_min_, bgr_white_min_, bgr_white_min_),
       cv::Scalar(255, 255, 255),
-      mask_bgr
+      mask_bgr_
     );
 
-    cv::bitwise_and(mask_hsv, mask_bgr, mask_);
+    cv::bitwise_and(mask_hsv_, mask_bgr_, mask_);
 
     if (!kernel_.empty() && kernel_size_ > 0) {
       cv::morphologyEx(mask_, mask_, cv::MORPH_CLOSE, kernel_);
@@ -659,6 +671,9 @@ private:
   int bgr_white_min_ = 150;
   int kernel_size_ = 3;
   cv::Mat kernel_;
+  cv::Mat hsv_;
+  cv::Mat mask_hsv_;
+  cv::Mat mask_bgr_;
   cv::Mat mask_;
 };
 
@@ -722,6 +737,7 @@ public:
     centerline_max_ref_y_delta_ = cfg.centerline_max_ref_y_delta;
     centerline_fit_rms_max_ = cfg.centerline_fit_rms_max;
     centerline_reuse_previous_on_reject_ = cfg.centerline_reuse_previous_on_reject;
+    polar_cache_ready_ = false;
     prev_centerline_.clear();
   }
   // 기존방식 --> vector 사용--> 부하가 큼 
@@ -793,49 +809,49 @@ public:
     }
 
     if (polar_nearest_filter_) {
+      ensure_polar_cache(geom);
+
       struct PolarBin
       {
         bool valid{false};
-        float range{0.0f};
+        float range_sq{0.0f};
         cv::Point3f point;
       };
 
       std::vector<PolarBin> bins(static_cast<std::size_t>(polar_num_bins_));
       int seen = 0;
-      const double angle_span = std::max(1e-6, polar_angle_max_rad_ - polar_angle_min_rad_);
 
       for (int row = 0; row < mask.rows; ++row) {
         const uint8_t * row_ptr = mask.ptr<uint8_t>(row);
 
-        const float base_x = lut_x[row] + static_cast<float>(cam_x_);
-        if (base_x < x_filter_min_ || base_x > x_filter_max_) {
+        if (row < 0 || row >= static_cast<int>(cached_row_enabled_.size()) || !cached_row_enabled_[row]) {
           continue;
         }
+        const float base_x = cached_row_base_x_[static_cast<std::size_t>(row)];
+        const std::size_t row_offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(mask.cols);
 
         for (int col = 0; col < mask.cols; ++col) {
           if (row_ptr[col] == 0) {
             continue;
           }
 
-          const float base_y = lut_y[col] + static_cast<float>(cam_y_);
-          if (is_vehicle_masked(base_x, base_y)) {
+          const std::size_t cache_idx = row_offset + static_cast<std::size_t>(col);
+          const int bin_idx = polar_bin_indices_[cache_idx];
+          if (bin_idx < 0) {
             continue;
           }
-          const double theta = std::atan2(static_cast<double>(base_y), static_cast<double>(base_x));
-          if (theta < polar_angle_min_rad_ || theta > polar_angle_max_rad_) {
+
+          const float base_y = cached_col_base_y_[static_cast<std::size_t>(col)];
+          if (is_vehicle_masked(base_x, base_y)) {
             continue;
           }
 
           ++seen;
-          int bin_idx = static_cast<int>(
-            (theta - polar_angle_min_rad_) / angle_span * static_cast<double>(polar_num_bins_));
-          bin_idx = std::clamp(bin_idx, 0, polar_num_bins_ - 1);
-
-          const float range = std::hypot(base_x, base_y);
+          const float range_sq = polar_range_sq_[cache_idx];
           auto & bin = bins[static_cast<std::size_t>(bin_idx)];
-          if (!bin.valid || range < bin.range) {
+          if (!bin.valid || range_sq < bin.range_sq) {
             bin.valid = true;
-            bin.range = range;
+            bin.range_sq = range_sq;
             bin.point = cv::Point3f(base_x, base_y, 0.0f);
           }
         }
@@ -1698,6 +1714,95 @@ private:
       y <= static_cast<float>(vehicle_mask_y_max_);
   }
 
+  void ensure_polar_cache(const IpmGeometry & geom)
+  {
+    const auto & lut_x = geom.lut_x();
+    const auto & lut_y = geom.lut_y();
+    const std::size_t rows = lut_x.size();
+    const std::size_t cols = lut_y.size();
+
+    if (rows == 0 || cols == 0) {
+      polar_cache_ready_ = false;
+      cached_row_base_x_.clear();
+      cached_row_enabled_.clear();
+      cached_col_base_y_.clear();
+      polar_bin_indices_.clear();
+      polar_range_sq_.clear();
+      return;
+    }
+
+    const float row_first = lut_x.front() + static_cast<float>(cam_x_);
+    const float row_last = lut_x.back() + static_cast<float>(cam_x_);
+    const float col_first = lut_y.front() + static_cast<float>(cam_y_);
+    const float col_last = lut_y.back() + static_cast<float>(cam_y_);
+
+    const bool cache_matches =
+      polar_cache_ready_ &&
+      cached_rows_ == rows &&
+      cached_cols_ == cols &&
+      cached_polar_num_bins_ == polar_num_bins_ &&
+      std::abs(cached_polar_angle_min_rad_ - polar_angle_min_rad_) <= 1e-9 &&
+      std::abs(cached_polar_angle_max_rad_ - polar_angle_max_rad_) <= 1e-9 &&
+      std::abs(cached_x_filter_min_ - x_filter_min_) <= 1e-9 &&
+      std::abs(cached_x_filter_max_ - x_filter_max_) <= 1e-9 &&
+      !cached_row_base_x_.empty() &&
+      !cached_col_base_y_.empty() &&
+      std::abs(static_cast<double>(cached_row_base_x_.front() - row_first)) <= 1e-6 &&
+      std::abs(static_cast<double>(cached_row_base_x_.back() - row_last)) <= 1e-6 &&
+      std::abs(static_cast<double>(cached_col_base_y_.front() - col_first)) <= 1e-6 &&
+      std::abs(static_cast<double>(cached_col_base_y_.back() - col_last)) <= 1e-6;
+    if (cache_matches) {
+      return;
+    }
+
+    cached_rows_ = rows;
+    cached_cols_ = cols;
+    cached_polar_num_bins_ = polar_num_bins_;
+    cached_polar_angle_min_rad_ = polar_angle_min_rad_;
+    cached_polar_angle_max_rad_ = polar_angle_max_rad_;
+    cached_x_filter_min_ = x_filter_min_;
+    cached_x_filter_max_ = x_filter_max_;
+
+    cached_row_base_x_.resize(rows);
+    cached_row_enabled_.resize(rows);
+    for (std::size_t row = 0; row < rows; ++row) {
+      const float base_x = lut_x[row] + static_cast<float>(cam_x_);
+      cached_row_base_x_[row] = base_x;
+      cached_row_enabled_[row] = (base_x >= x_filter_min_ && base_x <= x_filter_max_) ? 1 : 0;
+    }
+
+    cached_col_base_y_.resize(cols);
+    for (std::size_t col = 0; col < cols; ++col) {
+      cached_col_base_y_[col] = lut_y[col] + static_cast<float>(cam_y_);
+    }
+
+    const std::size_t total = rows * cols;
+    polar_bin_indices_.assign(total, -1);
+    polar_range_sq_.resize(total);
+
+    const double angle_span = std::max(1e-6, polar_angle_max_rad_ - polar_angle_min_rad_);
+    for (std::size_t row = 0; row < rows; ++row) {
+      const float base_x = cached_row_base_x_[row];
+      const std::size_t row_offset = row * cols;
+      for (std::size_t col = 0; col < cols; ++col) {
+        const float base_y = cached_col_base_y_[col];
+        const std::size_t idx = row_offset + col;
+        polar_range_sq_[idx] = base_x * base_x + base_y * base_y;
+
+        const double theta = std::atan2(static_cast<double>(base_y), static_cast<double>(base_x));
+        if (theta < polar_angle_min_rad_ || theta > polar_angle_max_rad_) {
+          continue;
+        }
+
+        int bin_idx = static_cast<int>(
+          (theta - polar_angle_min_rad_) / angle_span * static_cast<double>(polar_num_bins_));
+        polar_bin_indices_[idx] = std::clamp(bin_idx, 0, polar_num_bins_ - 1);
+      }
+    }
+
+    polar_cache_ready_ = true;
+  }
+
   int base_stride_ = 4;
   int target_points_ = 200;
   int adaptive_stride_ = 4;
@@ -1739,6 +1844,19 @@ private:
   double centerline_max_ref_y_delta_ = 0.08;
   double centerline_fit_rms_max_ = 0.03;
   bool centerline_reuse_previous_on_reject_ = true;
+  bool polar_cache_ready_ = false;
+  std::size_t cached_rows_ = 0;
+  std::size_t cached_cols_ = 0;
+  int cached_polar_num_bins_ = 0;
+  double cached_polar_angle_min_rad_ = 0.0;
+  double cached_polar_angle_max_rad_ = 0.0;
+  double cached_x_filter_min_ = 0.0;
+  double cached_x_filter_max_ = 0.0;
+  std::vector<float> cached_row_base_x_;
+  std::vector<uint8_t> cached_row_enabled_;
+  std::vector<float> cached_col_base_y_;
+  std::vector<int> polar_bin_indices_;
+  std::vector<float> polar_range_sq_;
   std::vector<cv::Point3f> prev_centerline_;
 };
 

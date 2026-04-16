@@ -4,7 +4,7 @@ Launch global planning and control nodes together.
 Usage: ros2 launch <package> global_follow.launch.py [use_rviz:=true] [use_map_odom:=true]
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler, TimerAction
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessStart
 from launch.substitutions import LaunchConfiguration
@@ -166,15 +166,46 @@ def _build_runtime_nodes(
         condition=IfCondition(use_rviz),
     )
 
+    lane_detection_start_delay = float(
+        LaunchConfiguration("lane_detection_start_delay").perform(context)
+    )
+    pf_localizer_start_delay = float(
+        LaunchConfiguration("pf_localizer_start_delay").perform(context)
+    )
+    planning_start_delay = float(
+        LaunchConfiguration("planning_start_delay").perform(context)
+    )
+    control_start_delay = float(
+        LaunchConfiguration("control_start_delay").perform(context)
+    )
+    rviz_start_delay = float(
+        LaunchConfiguration("rviz_start_delay").perform(context)
+    )
+
     launch_remaining_nodes = RegisterEventHandler(
         OnProcessStart(
             target_action=map_making,
             on_start=[
-                lane_detection_ipm,
-                pf_localizer,
-                planning_node,
-                control_node,
-                rviz_node,
+                TimerAction(
+                    period=lane_detection_start_delay,
+                    actions=[lane_detection_ipm],
+                ),
+                TimerAction(
+                    period=pf_localizer_start_delay,
+                    actions=[pf_localizer],
+                ),
+                TimerAction(
+                    period=planning_start_delay,
+                    actions=[planning_node],
+                ),
+                TimerAction(
+                    period=control_start_delay,
+                    actions=[control_node],
+                ),
+                TimerAction(
+                    period=rviz_start_delay,
+                    actions=[rviz_node],
+                ),
             ],
         )
     )
@@ -218,6 +249,31 @@ def generate_launch_description() -> LaunchDescription:
         "control_debug_logs",
         default_value="false",
         description="Enable non-steer debug/info logs for global_control_node",
+    )
+    lane_detection_start_delay_arg = DeclareLaunchArgument(
+        "lane_detection_start_delay",
+        default_value="0.4",
+        description="Delay before starting lane_detection after map_making starts [s]",
+    )
+    pf_localizer_start_delay_arg = DeclareLaunchArgument(
+        "pf_localizer_start_delay",
+        default_value="0.8",
+        description="Delay before starting lane_pf_localizer after map_making starts [s]",
+    )
+    planning_start_delay_arg = DeclareLaunchArgument(
+        "planning_start_delay",
+        default_value="1.2",
+        description="Delay before starting global_planning after map_making starts [s]",
+    )
+    control_start_delay_arg = DeclareLaunchArgument(
+        "control_start_delay",
+        default_value="1.6",
+        description="Delay before starting global_control_node after map_making starts [s]",
+    )
+    rviz_start_delay_arg = DeclareLaunchArgument(
+        "rviz_start_delay",
+        default_value="2.0",
+        description="Delay before starting RViz after map_making starts [s]",
     )
     use_gps_arg = DeclareLaunchArgument(
         "use_gps",
@@ -304,6 +360,11 @@ def generate_launch_description() -> LaunchDescription:
         map_odom_use_path_yaw_arg,
         use_sim_time_arg,
         control_debug_logs_arg,
+        lane_detection_start_delay_arg,
+        pf_localizer_start_delay_arg,
+        planning_start_delay_arg,
+        control_start_delay_arg,
+        rviz_start_delay_arg,
         use_gps_arg,
         planning_mode_arg,
         # parking parameters
