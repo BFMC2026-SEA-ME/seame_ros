@@ -131,8 +131,8 @@ LanePFLocalizer:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
   pose_gate_dist_m: 0.45
   pose_gate_yaw_deg: 30.0
-  jump_dist_thresh_m: 1.00
-  jump_yaw_thresh_deg: 80.0
+  jump_dist_thresh_m: 0.25  # pose가 이전 pose에서 이보다 멀리 점프하면 일단 의심한다.
+  jump_yaw_thresh_deg: 15.0  # pose가 이전 pose에서 이보다 많이 회전 점프하면 일단 의심한다.
   max_pose_speed_mps: 2.10
   max_pose_yaw_rate_deg_s: 180.0
   relocalize_required_frames: 4
@@ -222,7 +222,7 @@ LanePFLocalizer:
 
   # TF/jump 허용 최소 confidence
   match_confidence_min_for_tf_update: 0.35
-  match_confidence_min_for_jump_accept: 0.20
+  match_confidence_min_for_jump_accept: 0.40
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
@@ -260,9 +260,9 @@ LanePFLocalizer:
 
   # pose_jump_accept_*:
   # 큰 pose 점프를 받아들일 최소 lane/pf 신뢰도 기준.
-  pose_jump_accept_min_lane_points: 4
-  pose_jump_accept_dominance_thresh: 0.08
-  pose_jump_accept_cluster_mass_thresh: 0.55
+  pose_jump_accept_min_lane_points: 10
+  pose_jump_accept_dominance_thresh: 0.18
+  pose_jump_accept_cluster_mass_thresh: 0.72
 
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.
