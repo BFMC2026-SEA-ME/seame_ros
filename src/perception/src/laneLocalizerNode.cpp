@@ -1774,6 +1774,8 @@ private:
   int last_lane_point_count_{0};
 
   int jump_consistent_count_{0}; // 연속 점프 확인(선택)
+  int jump_release_count_{0};
+  bool jump_hold_active_{false};
 
   bool try_init_from_path_start(const OdomMsg &odom_msg)
   {
@@ -2089,6 +2091,8 @@ private:
     stabilized_pose_valid_ = false;
     prev_best_weight_valid_ = false;
     jump_consistent_count_ = 0;
+    jump_release_count_ = 0;
+    jump_hold_active_ = false;
     gps_relocalize_count_ = 0;
     gps_drift_guard_count_ = 0;
     last_gps_relocalize_stamp_ = gps.stamp;
@@ -2180,6 +2184,8 @@ private:
     gps_drift_guard_count_ = 0;
     gps_lane_hop_count_ = 0;
     jump_consistent_count_ = 0;
+    jump_release_count_ = 0;
+    jump_hold_active_ = false;
     last_gps_relocalize_stamp_ = gps.stamp;
     last_gps_relocalize_stamp_valid_ = true;
 
@@ -3768,7 +3774,12 @@ private:
       }
       const bool pf_confident = cluster_compact && (
         (dominance >= cfg_.dominance_thresh) ||
-        (has_cluster_stats && cluster_mass >= cfg_.cluster_mass_thresh));
+        (
+          has_cluster_stats &&
+          cluster_mass >= cfg_.cluster_mass_thresh &&
+          has_pose_match &&
+          pose_match_confidence >= 0.75
+        ));
       const bool pf_bootstrap_ready = cluster_bootstrap_compact && (
         (dominance >= std::min(cfg_.dominance_thresh, 0.06)) ||
         (has_cluster_stats && cluster_mass >= std::min(cfg_.cluster_mass_thresh, 0.55)));
@@ -3812,19 +3823,55 @@ private:
         (has_cluster_stats && cluster_mass >= std::max(cfg_.cluster_mass_thresh, 0.75)));
       const bool jump_confirmation_ready =
         lane_recent_xy && lane_enough_points_yaw && pf_confident_for_jump;
+      const bool weak_match_for_jump_hold =
+        !has_pose_match ||
+        (pose_match_confidence < 0.65) ||
+        (has_pose_match && pose_match_metrics.weighted_score < 0.60) ||
+        (has_pose_match && pose_match_metrics.inlier_ratio < 0.70);
+      const bool strong_match_for_release =
+        has_pose_match &&
+        (pose_match_confidence >= 0.75) &&
+        (pose_match_metrics.weighted_score >= 0.80) &&
+        (pose_match_metrics.inlier_ratio >= 0.85);
+      const bool jump_hold_candidate =
+        jump_confirmation_ready && is_jump && weak_match_for_jump_hold;
+      constexpr int kJumpReleaseRequiredFrames = 2;
 
-      // 점프가 확인되는 동안에는 relocalize frame 수를 넘겨도 gate를 다시 열지 않는다.
-      // XY jump도 yaw까지 함께 막아서 잘못된 turn-in을 방지한다.
-      if (jump_confirmation_ready && is_jump) {
-        jump_consistent_count_++;
-        if (yaw_jump || xy_jump) {
-          allow_yaw_update = false;
-          allow_xy_update = false;
-          allow_yaw_coast = false;
-          allow_xy_coast = false;
+      // weak match를 동반한 jump만 hold 상태로 들어가고,
+      // strong match가 연속으로 들어오면 release해서 pose freeze를 막는다.
+      if (!jump_hold_active_) {
+        if (jump_hold_candidate) {
+          jump_consistent_count_++;
+          if (jump_consistent_count_ >= cfg_.relocalize_required_frames) {
+            jump_hold_active_ = true;
+            jump_release_count_ = 0;
+          }
+        } else {
+          jump_consistent_count_ = 0;
+          jump_release_count_ = 0;
         }
       } else {
-        jump_consistent_count_ = 0;
+        if (!jump_confirmation_ready || !is_jump) {
+          jump_hold_active_ = false;
+          jump_consistent_count_ = 0;
+          jump_release_count_ = 0;
+        } else if (strong_match_for_release) {
+          jump_release_count_++;
+          if (jump_release_count_ >= kJumpReleaseRequiredFrames) {
+            jump_hold_active_ = false;
+            jump_consistent_count_ = 0;
+            jump_release_count_ = 0;
+          }
+        } else {
+          jump_release_count_ = 0;
+        }
+      }
+
+      if (jump_hold_active_ && (yaw_jump || xy_jump)) {
+        allow_yaw_update = false;
+        allow_xy_update = false;
+        allow_yaw_coast = map_odom_valid_ && stabilized_pose_valid_;
+        allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
       }
 
       // cmh --> 디버그 로그: 각 조건과 점프 일관성 카운트 포함
@@ -3834,7 +3881,7 @@ private:
           this->get_logger(),
           *this->get_clock(),
           1000,  // ms
-          "[gate] fresh=%d recent_xy=%d age=%.3f pts=%d(xy=%d yaw=%d) dom=%.2f(th=%.2f) mass=%.2f(th=%.2f) rms=%.3f(compact=%d th=%.2f) match=%.2f inlier=%.2f cov=%.2f mconf=%.2f(tf=%.2f) jump_xy=%d jump_yaw=%d jc=%d/%d allow_yaw=%d allow_xy=%d coast_yaw=%d coast_xy=%d map_odom_valid=%d",
+          "[gate] fresh=%d recent_xy=%d age=%.3f pts=%d(xy=%d yaw=%d) dom=%.2f(th=%.2f) mass=%.2f(th=%.2f) rms=%.3f(compact=%d th=%.2f) match=%.2f inlier=%.2f cov=%.2f mconf=%.2f(tf=%.2f) jump_xy=%d jump_yaw=%d jc=%d/%d jhold=%d jr=%d weak=%d strong=%d allow_yaw=%d allow_xy=%d coast_yaw=%d coast_xy=%d map_odom_valid=%d",
           lane_fresh ? 1 : 0,
           lane_recent_xy ? 1 : 0,
           lane_age,
@@ -3857,6 +3904,10 @@ private:
           yaw_jump ? 1 : 0,
           jump_consistent_count_,
           cfg_.relocalize_required_frames,
+          jump_hold_active_ ? 1 : 0,
+          jump_release_count_,
+          weak_match_for_jump_hold ? 1 : 0,
+          strong_match_for_release ? 1 : 0,
           allow_yaw_update ? 1 : 0,
           allow_xy_update ? 1 : 0,
           allow_yaw_coast ? 1 : 0,
