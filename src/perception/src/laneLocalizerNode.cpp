@@ -3874,6 +3874,19 @@ private:
         allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
       }
 
+      // Final authority: weak pose-match quality must never permit a direct PF update.
+      const bool final_weak_block =
+        !has_pose_match ||
+        pose_match_confidence < 0.65 ||
+        pose_match_metrics.weighted_score < 0.60 ||
+        pose_match_metrics.inlier_ratio < 0.70;
+      if (final_weak_block) {
+        allow_yaw_update = false;
+        allow_xy_update = false;
+        allow_yaw_coast = map_odom_valid_ && stabilized_pose_valid_;
+        allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
+      }
+
       // cmh --> 디버그 로그: 각 조건과 점프 일관성 카운트 포함
       
       if (cfg_.debug) {
@@ -3906,7 +3919,7 @@ private:
           cfg_.relocalize_required_frames,
           jump_hold_active_ ? 1 : 0,
           jump_release_count_,
-          weak_match_for_jump_hold ? 1 : 0,
+          final_weak_block ? 1 : 0,
           strong_match_for_release ? 1 : 0,
           allow_yaw_update ? 1 : 0,
           allow_xy_update ? 1 : 0,
