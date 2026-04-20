@@ -61,3 +61,6 @@ __pycache__/
 bag/*/
 bag/*.db3
 bag/*.mcap
+
+# Claude Code context files
+CLAUDE.md
