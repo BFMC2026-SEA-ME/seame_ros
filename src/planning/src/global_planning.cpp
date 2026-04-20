@@ -39,7 +39,9 @@ static const std::string DEFAULT_GOAL_NODE_ID  = "47";
 
 static const double RESAMPLE_DS = 0.03;      // [m]
 static const double PUBLISH_RATE_HZ = 2.0;   // publish / stamp refresh
-static const std::string TOPIC_NAME = "/global_path";
+static const std::string GLOBAL_PATH_TOPIC  = "/global_path";    // 원본 reference (불변)
+static const std::string CONTROL_PATH_TOPIC = "/control_path";   // 제어용 (patch 반영)
+static const std::string PATCH_PATH_TOPIC   = "/planning/patch_path";
 
 // 로딩 실패 시 재시도 주기
 static const double RELOAD_RETRY_SEC = 1.0;
@@ -349,7 +351,8 @@ public:
       static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(this);
     }
 
-    path_pub_ = create_publisher<nav_msgs::msg::Path>(TOPIC_NAME, rclcpp::QoS(1).transient_local().reliable());
+    path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
+    control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     edge_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
       "track_path_edge_ids", rclcpp::QoS(1).transient_local().reliable());
     node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
@@ -389,6 +392,12 @@ public:
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
       std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
+
+    // patch path from obstacle_path_patcher — QoS must match publisher
+    patch_path_sub_ = create_subscription<nav_msgs::msg::Path>(
+      PATCH_PATH_TOPIC,
+      rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
+      std::bind(&GlobalPlanningNode::on_patch_path, this, std::placeholders::_1));
 
     // 주기적으로:
     // - 그래프가 아직 없으면 로드 시도
@@ -442,7 +451,9 @@ public:
       RCLCPP_WARN(get_logger(), "Initial path load failed. Retry timer will keep trying.");
     }
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
-    RCLCPP_INFO(get_logger(), "Publish: %s (frame=%s)", TOPIC_NAME.c_str(), FRAME_ID.c_str());
+    RCLCPP_INFO(get_logger(), "Publish: %s, %s (frame=%s)",
+                GLOBAL_PATH_TOPIC.c_str(), CONTROL_PATH_TOPIC.c_str(), FRAME_ID.c_str());
+    RCLCPP_INFO(get_logger(), "Subscribe: %s", PATCH_PATH_TOPIC.c_str());
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(
@@ -2429,6 +2440,29 @@ private:
     }
   }
 
+  void on_patch_path(const nav_msgs::msg::Path::SharedPtr msg)
+  {
+    if (!msg) return;
+
+    if (msg->poses.empty()) {
+      // 비활성 신호 — 원본 cached_path_로 복귀
+      if (patch_path_active_) {
+        RCLCPP_INFO(get_logger(), "patch_path cleared (empty poses received)");
+      }
+      patch_path_active_ = false;
+      patch_path_cache_.poses.clear();
+      return;
+    }
+
+    // 활성 — patch 캐시 갱신
+    patch_path_cache_ = *msg;
+    if (!patch_path_active_) {
+      RCLCPP_INFO(get_logger(), "patch_path activated (poses=%zu)",
+                  patch_path_cache_.poses.size());
+    }
+    patch_path_active_ = true;
+  }
+
   void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg || !msg->data) return;
@@ -2751,24 +2785,52 @@ private:
       set_active_path_from_global();
     }
 
-    // stamp refresh & publish
     const rclcpp::Time t = now();
-    selected_path_.header.stamp = t;
 
-    for (auto& ps : selected_path_.poses) {
-      ps.header.stamp = t;
+    // ─── 1) /global_path 발행 — cached_path_ 직접 발행 (CSV 원본, 불변) ───
+    //     selected_path_ 는 connector/trim/local 변경에 노출되므로 여기선 쓰지 않음.
+    //     obstacle_path_patcher 등 perception 측이 안정된 s-d 좌표계를 갖도록 cached_path_
+    //     을 직접 발행한다. 자세한 논거는 0421_research/global_path_truncation_root_cause.md.
+    if (!cached_path_.poses.empty()) {
+      cached_path_.header.stamp = t;
+      cached_path_.header.frame_id = FRAME_ID;
+      for (auto& ps : cached_path_.poses) {
+        ps.header.stamp = t;
+      }
+      path_pub_->publish(cached_path_);
     }
 
-    path_pub_->publish(selected_path_);
+    // ─── 2) /control_path 발행 — 런타임 조정 반영 (connector, patch, trim) ───
+    //     차량이 실제로 추종하는 경로. patch 활성 시 patch_path_cache_ 사용.
+    if (patch_path_active_ && !patch_path_cache_.poses.empty()) {
+      patch_path_cache_.header.stamp = t;
+      if (patch_path_cache_.header.frame_id.empty()) {
+        patch_path_cache_.header.frame_id = FRAME_ID;
+      }
+      for (auto& ps : patch_path_cache_.poses) {
+        ps.header.stamp = t;
+      }
+      control_path_pub_->publish(patch_path_cache_);
+    } else {
+      selected_path_.header.stamp = t;
+      if (selected_path_.header.frame_id.empty()) {
+        selected_path_.header.frame_id = FRAME_ID;
+      }
+      for (auto& ps : selected_path_.poses) {
+        ps.header.stamp = t;
+      }
+      control_path_pub_->publish(selected_path_);
+    }
 
-    if (!selected_edge_ids_.empty() && selected_edge_ids_.size() == selected_path_.poses.size()) {
+    // ─── 3) edge/node ids — cached_path_ 기준 (/global_path와 index 정합성) ───
+    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
       std_msgs::msg::Int32MultiArray edge_ids_msg;
-      edge_ids_msg.data = selected_edge_ids_;
+      edge_ids_msg.data = cached_edge_ids_;
       edge_ids_pub_->publish(edge_ids_msg);
     }
-    if (!selected_node_ids_.empty() && selected_node_ids_.size() == selected_path_.poses.size()) {
+    if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
       std_msgs::msg::Int32MultiArray node_ids_msg;
-      node_ids_msg.data = selected_node_ids_;
+      node_ids_msg.data = cached_node_ids_;
       node_ids_pub_->publish(node_ids_msg);
     }
   }
@@ -2828,6 +2890,10 @@ private:
   bool lane_change_active_{false};
   bool local_active_{false};
   size_t global_resume_min_index_{0};
+
+  // patch path state (obstacle_path_patcher.py → /planning/patch_path)
+  nav_msgs::msg::Path patch_path_cache_;
+  bool patch_path_active_{false};
   std::optional<PlanningMode> pre_lane_change_mode_;
   std::optional<PlanningMode> pre_parking_mode_;
   bool enable_lane_change_switch_{false};
@@ -2900,7 +2966,8 @@ private:
   bool has_external_start_pose_{false};
 
   // ros
-  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
   rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr edge_ids_pub_;
   rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr node_ids_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
@@ -2914,6 +2981,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_exit_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr patch_path_sub_;     // /planning/patch_path
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;

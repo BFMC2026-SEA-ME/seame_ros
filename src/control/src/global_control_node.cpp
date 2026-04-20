@@ -143,9 +143,53 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   }
 
   goal_reached_ = false;
-  // 경로가 실제로 바뀐 경우에만 초기화
-  last_nearest_idx_ = 0 ; // path가 업데이트되면 최근접 인덱스 초기화 (점프 방지)
-  last_target_idx_ = 0;
+
+  // Path geometry가 바뀌었을 때 인덱스 처리 (v3 — path-order 보존):
+  //
+  // 공간 거리 기반 재탐색은 같은 XY를 공유하는 뒤쪽 index(loop closure,
+  // 교차점)로 점프해 CSV에 정의된 주행 순서를 파괴할 수 있다.
+  // 따라서 같은 size의 path 교체(patch)에서는 **무조건 last_nearest_idx_ 유지**,
+  // 구조적 교체(size 변경 또는 첫 path 수신)에서만 full search로 초기화한다.
+  //
+  // 보장:
+  // - patch_path.poses.size() == cached_path_.poses.size() (patcher 설계로 확정)
+  // - 따라서 같은 size면 index i가 두 path에서 의미적으로 같은 주행 순서 지점
+  // - keep이 순서 보존을 수학적으로 보장
+  const int N = static_cast<int>(msg->poses.size());
+  const bool first_path = (prev_path_size_ < 0);
+  const bool size_changed = (!first_path && N != prev_path_size_);
+  const bool do_full_search = first_path || size_changed;
+
+  int reseed_idx = std::clamp(last_nearest_idx_, 0, std::max(0, N - 1));
+  if (do_full_search && latest_pose_.has_value() && N > 0) {
+    const double ex = latest_pose_->pose.position.x;
+    const double ey = latest_pose_->pose.position.y;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    int best_i = 0;
+    for (int i = 0; i < N; ++i) {
+      const double dx = msg->poses[i].pose.position.x - ex;
+      const double dy = msg->poses[i].pose.position.y - ey;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best_d2 = d2;
+        best_i = i;
+      }
+    }
+    reseed_idx = best_i;
+  }
+  prev_path_size_ = N;
+  last_nearest_idx_ = reseed_idx;
+  last_target_idx_  = reseed_idx;
+
+  if (control_debug_logs_) {
+    RCLCPP_INFO(get_logger(),
+                "on_path: path changed, reseed last_nearest_idx=%d (N=%d, full_search=%d, first=%d, size_changed=%d)",
+                reseed_idx, N,
+                do_full_search ? 1 : 0,
+                first_path ? 1 : 0,
+                size_changed ? 1 : 0);
+  }
+
   lane_steer_lp_ = 0.0;
   has_prev_target_base_ = false;
   prev_target_base_ = Point2D{0.0, 0.0};

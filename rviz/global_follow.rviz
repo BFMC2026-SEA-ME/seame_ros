@@ -1,178 +1,460 @@
 Panels:
   - Class: rviz_common/Displays
+    Help Height: 0
     Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Global Path1
+        - /MarkerArray2
+        - /Path1
+        - /Path1/Offset1
+      Splitter Ratio: 0.5
+    Tree Height: 150
   - Class: rviz_common/Views
+    Expanded:
+      - /Current View1
     Name: Views
+    Splitter Ratio: 0.5
 Visualization Manager:
   Class: ""
   Displays:
-    - Class: rviz_default_plugins/Map
+    - Alpha: 1
+      Class: rviz_default_plugins/Map
+      Color Scheme: map
+      Draw Behind: true
       Enabled: true
       Name: Map
       Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
         Value: /map
-      Alpha: 1
-      Color Scheme: map
-      Draw Behind: true
+      Update Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /map_updates
+      Use Timestamp: false
+      Value: true
     - Class: rviz_default_plugins/TF
       Enabled: true
+      Frame Timeout: 15
+      Frames:
+        All Enabled: true
+        base_link:
+          Value: true
+        map:
+          Value: true
+        odom:
+          Value: true
+      Marker Scale: 1
       Name: TF
+      Show Arrows: true
       Show Axes: true
       Show Names: false
-      Show Arrows: true
-      Marker Scale: 1
+      Tree:
+        map:
+          odom:
+            base_link:
+              {}
       Update Interval: 0
-    - Class: rviz_default_plugins/Path
-      Enabled: true
-      Name: Global Path
-      Topic:
-        Value: /global_path
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
       Color: 255; 0; 0
+      Enabled: false
+      Head Diameter: 0.30000001192092896
+      Head Length: 0.20000000298023224
+      Length: 0.30000001192092896
       Line Style: Lines
-      Line Width: 0.02
-      Alpha: 1
-      Buffer Length: 1
-    - Class: rviz_default_plugins/Path
-      Enabled: true
-      Name: Local Path
+      Line Width: 0.019999999552965164
+      Name: Global Path
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0
+      Pose Color: 255; 85; 255
+      Pose Style: None
+      Radius: 0.029999999329447746
+      Shaft Diameter: 0.10000000149011612
+      Shaft Length: 0.10000000149011612
       Topic:
-        Value: /local_path
-      Color: 255; 170; 0
-      Line Style: Lines
-      Line Width: 0.02
-      Alpha: 0.9
-      Buffer Length: 1
-    - Class: rviz_default_plugins/Odometry
-      Enabled: true
-      Name: Odometry
-      Topic:
-        Value: /odometry/filtered
-      Color: 0; 255; 255
-      Covariance: false
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /control_path
+      Value: false
+    - Angle Tolerance: 0.10000000149011612
+      Class: rviz_default_plugins/Odometry
+      Covariance:
+        Orientation:
+          Alpha: 0.5
+          Color: 255; 255; 127
+          Color Style: Unique
+          Frame: Local
+          Offset: 1
+          Scale: 1
+          Value: true
+        Position:
+          Alpha: 0.30000001192092896
+          Color: 204; 51; 204
+          Scale: 1
+          Value: true
+        Value: false
+      Enabled: false
       Keep: 1
-    - Class: rviz_default_plugins/Pose
-      Enabled: true
-      Name: Global Pose
+      Name: Odometry
+      Position Tolerance: 0.10000000149011612
+      Shape:
+        Alpha: 1
+        Axes Length: 1
+        Axes Radius: 0.10000000149011612
+        Color: 255; 25; 0
+        Head Length: 0.30000001192092896
+        Head Radius: 0.10000000149011612
+        Shaft Length: 1
+        Shaft Radius: 0.05000000074505806
+        Value: Arrow
       Topic:
-        Value: /global_pose
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /odometry/filtered
+      Value: false
+    - Alpha: 1
+      Axes Length: 1
+      Axes Radius: 0.10000000149011612
+      Class: rviz_default_plugins/Pose
       Color: 0; 255; 0
-      Shaft Length: 0.30
-      Shaft Radius: 0.02
-      Head Length: 0.10
-      Head Radius: 0.04
-      Alpha: 1
-    - Class: rviz_default_plugins/Pose
       Enabled: true
-      Name: PF Raw Pose
+      Head Length: 0.10000000149011612
+      Head Radius: 0.03999999910593033
+      Name: Global Pose
+      Shaft Length: 0.30000001192092896
+      Shaft Radius: 0.019999999552965164
+      Shape: Arrow
       Topic:
-        Value: /global_pose_pf_raw
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /global_pose
+      Value: true
+    - Alpha: 0.800000011920929
+      Axes Length: 1
+      Axes Radius: 0.10000000149011612
+      Class: rviz_default_plugins/Pose
       Color: 255; 0; 255
-      Shaft Length: 0.24
-      Shaft Radius: 0.015
-      Head Length: 0.08
-      Head Radius: 0.03
-      Alpha: 0.8
-    - Class: rviz_default_plugins/Pose
       Enabled: true
-      Name: PF Path Filtered Pose
+      Head Length: 0.07999999821186066
+      Head Radius: 0.029999999329447746
+      Name: PF Raw Pose
+      Shaft Length: 0.23999999463558197
+      Shaft Radius: 0.014999999664723873
+      Shape: Arrow
       Topic:
-        Value: /global_pose_pf_path_filtered
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /global_pose_pf_raw
+      Value: true
+    - Alpha: 0.800000011920929
+      Axes Length: 1
+      Axes Radius: 0.10000000149011612
+      Class: rviz_default_plugins/Pose
       Color: 0; 180; 255
-      Shaft Length: 0.24
-      Shaft Radius: 0.015
-      Head Length: 0.08
-      Head Radius: 0.03
-      Alpha: 0.8
-    - Class: rviz_default_plugins/PoseArray
       Enabled: true
-      Name: PF Particles
+      Head Length: 0.07999999821186066
+      Head Radius: 0.029999999329447746
+      Name: PF Path Filtered Pose
+      Shaft Length: 0.23999999463558197
+      Shaft Radius: 0.014999999664723873
+      Shape: Arrow
       Topic:
-        Value: /lane_pf_particles
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /global_pose_pf_path_filtered
+      Value: true
+    - Alpha: 0.3499999940395355
+      Arrow Length: 0.07999999821186066
+      Axes Length: 0.30000001192092896
+      Axes Radius: 0.009999999776482582
+      Class: rviz_default_plugins/PoseArray
       Color: 180; 180; 255
-      Arrow Length: 0.08
-      Arrow Radius: 0.003
-      Shaft Length: 0.05
-      Shaft Radius: 0.002
-      Head Length: 0.03
-      Head Radius: 0.006
-      Alpha: 0.35
-    - Class: rviz_default_plugins/PointCloud2
       Enabled: true
-      Name: Lane Points Base
+      Head Length: 0.029999999329447746
+      Head Radius: 0.006000000052154064
+      Name: PF Particles
+      Shaft Length: 0.05000000074505806
+      Shaft Radius: 0.0020000000949949026
+      Shape: Arrow (Flat)
       Topic:
-        Value: /lane_points_base
-      Style: Flat Squares
-      Size (Pixels): 4
-      Size (m): 0.015
-      Color Transformer: FlatColor
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /lane_pf_particles
+      Value: true
+    - Alpha: 0.8999999761581421
+      Autocompute Intensity Bounds: true
+      Autocompute Value Bounds:
+        Max Value: 10
+        Min Value: -10
+        Value: true
+      Axis: Z
+      Channel Name: intensity
+      Class: rviz_default_plugins/PointCloud2
       Color: 255; 255; 255
-      Alpha: 0.9
-      Decay Time: 0
-      Selectable: true
-      Use Fixed Frame: false
-    - Class: rviz_default_plugins/PointCloud2
-      Enabled: true
-      Name: Centerline
-      Topic:
-        Value: /center_line_points
-      Style: Spheres
-      Size (Pixels): 5
-      Size (m): 0.025
       Color Transformer: FlatColor
-      Color: 255; 60; 60
-      Alpha: 1
       Decay Time: 0
+      Enabled: true
+      Invert Rainbow: false
+      Max Color: 255; 255; 255
+      Max Intensity: 4096
+      Min Color: 0; 0; 0
+      Min Intensity: 0
+      Name: Lane Points Base
+      Position Transformer: XYZ
       Selectable: true
+      Size (Pixels): 4
+      Size (m): 0.014999999664723873
+      Style: Flat Squares
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /lane_points_base
       Use Fixed Frame: false
+      Use rainbow: true
+      Value: true
+    - Alpha: 1
+      Autocompute Intensity Bounds: true
+      Autocompute Value Bounds:
+        Max Value: 10
+        Min Value: -10
+        Value: true
+      Axis: Z
+      Channel Name: intensity
+      Class: rviz_default_plugins/PointCloud2
+      Color: 255; 60; 60
+      Color Transformer: FlatColor
+      Decay Time: 0
+      Enabled: true
+      Invert Rainbow: false
+      Max Color: 255; 255; 255
+      Max Intensity: 4096
+      Min Color: 0; 0; 0
+      Min Intensity: 0
+      Name: Centerline
+      Position Transformer: ""
+      Selectable: true
+      Size (Pixels): 5
+      Size (m): 0.02500000037252903
+      Style: Spheres
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /center_line_points
+      Use Fixed Frame: false
+      Use rainbow: true
+      Value: true
     - Class: rviz_default_plugins/Marker
       Enabled: true
       Name: Lookahead Target
+      Namespaces:
+        global_lookahead_target: true
       Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
         Value: /control/global_lookahead_target
-      Queue Size: 10
-      Alpha: 1
+      Value: true
     - Class: rviz_default_plugins/Marker
       Enabled: true
       Name: Robot Pose
+      Namespaces:
+        global_robot_pose: true
       Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
         Value: /control/global_robot_pose
-      Queue Size: 10
-      Alpha: 1
+      Value: true
     - Class: rviz_default_plugins/Image
       Enabled: true
-      Name: Debug BEV
-      Topic:
-        Value: /debug/bev_image
-      Normalize Range: true
-      Queue Size: 2
+      Max Value: 1
       Median window: 5
+      Min Value: 0
+      Name: Debug BEV
+      Normalize Range: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /debug/bev_image
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: MarkerArray
+      Namespaces:
+        car_blocking_window: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /car_blocking_window_markers
+      Value: true
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Max Value: 1
+      Median window: 5
+      Min Value: 0
+      Name: Image
+      Normalize Range: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /yolo/roi_debug
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: MarkerArray
+      Namespaces:
+        {}
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /locked_obstacle_markers
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 85; 0; 255
+      Enabled: true
+      Head Diameter: 0.30000001192092896
+      Head Length: 0.20000000298023224
+      Length: 0.30000001192092896
+      Line Style: Lines
+      Line Width: 0.029999999329447746
+      Name: Path
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0
+      Pose Color: 255; 85; 255
+      Pose Style: None
+      Radius: 0.029999999329447746
+      Shaft Diameter: 0.10000000149011612
+      Shaft Length: 0.10000000149011612
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /planning/patch_path
+      Value: true
   Enabled: true
   Global Options:
-    Fixed Frame: map
     Background Color: 48; 48; 48
+    Fixed Frame: map
+    Frame Rate: 30
   Name: root
   Tools:
     - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
     - Class: rviz_default_plugins/FocusCamera
     - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
     - Class: rviz_default_plugins/SetInitialPose
+      Covariance x: 0.25
+      Covariance y: 0.25
+      Covariance yaw: 0.06853891909122467
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: initialpose
     - Class: rviz_default_plugins/SetGoal
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: goal_pose
   Transformation:
-    Current: rviz_default_plugins/TF
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 5
+      Distance: 8.305506706237793
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.05999999865889549
+        Stereo Focal Distance: 1
+        Swap Stereo Eyes: false
+        Value: false
       Focal Point:
-        X: 0
-        Y: 0
-        Z: 0
-      Pitch: 0.785
-      Yaw: 0.785
+        X: 13.04923152923584
+        Y: 3.059227705001831
+        Z: -0.1513357311487198
+      Focal Shape Fixed Size: true
+      Focal Shape Size: 0.05000000074505806
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.009999999776482582
+      Pitch: 1.5697963237762451
+      Target Frame: <Fixed Frame>
+      Value: Orbit (rviz_default_plugins)
+      Yaw: 4.718168258666992
+    Saved: ~
 Window Geometry:
+  Debug BEV:
+    collapsed: false
+  Displays:
+    collapsed: false
   Height: 900
+  Hide Left Dock: false
+  Hide Right Dock: false
+  Image:
+    collapsed: false
+  QMainWindow State: 000000ff00000000fd0000000100000000000001c10000032efc0200000004fb00000012004400650062007500670020004200450056010000003b000001210000002800fffffffb000000100044006900730070006c0061007900730100000162000000d1000000c700fffffffb0000000a005600690065007700730000000283000000e6000000a000fffffffb0000000a0049006d0061006700650100000239000001300000002800ffffff000003b10000032e00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  Views:
+    collapsed: false
   Width: 1400
   X: 100
   Y: 100

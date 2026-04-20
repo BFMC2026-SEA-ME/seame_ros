@@ -302,6 +302,7 @@ private:
   std::optional<rclcpp::Time> latest_longitudinal_cmd_stamp_;
   std::uint64_t last_path_signature_{0ULL};
   bool has_path_signature_{false};
+  int prev_path_size_{-1};   // path 교체 감지용 (patch 케이스와 parking 케이스 구분)
 
   // --- ROS interface ---
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
