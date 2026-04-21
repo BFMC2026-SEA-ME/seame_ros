@@ -9,6 +9,7 @@
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/int32_multi_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
+#include <seame_msgs/msg/obstacle_state.hpp>
 
 #include <tinyxml2.h>
 #include <tf2_ros/static_transform_broadcaster.h>
@@ -393,11 +394,40 @@ public:
       odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
       std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
 
-    // patch path from obstacle_path_patcher — QoS must match publisher
-    patch_path_sub_ = create_subscription<nav_msgs::msg::Path>(
-      PATCH_PATH_TOPIC,
-      rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
-      std::bind(&GlobalPlanningNode::on_patch_path, this, std::placeholders::_1));
+    // locked_obstacle_state 직접 구독 (in-process patch 생성). 기존 patch_path
+    // 구독은 제거 — obstacle_path_patcher.py 노드 의존 제거.
+    // 상세 근거: 0421_research/global_planning_inline_patch_plan.md
+    locked_obstacle_sub_ = create_subscription<seame_msgs::msg::ObstacleState>(
+      "/planning/locked_obstacle_state",
+      rclcpp::QoS(rclcpp::KeepLast(20)).reliable(),
+      std::bind(&GlobalPlanningNode::on_locked_obstacle, this, std::placeholders::_1));
+
+    in_lane_change_zone_sub_ = create_subscription<std_msgs::msg::Bool>(
+      "/in_lane_change_zone",
+      rclcpp::QoS(10),
+      std::bind(&GlobalPlanningNode::on_in_lane_change_zone, this, std::placeholders::_1));
+
+    // patch 파라미터 (기존 obstacle_path_patcher.yaml 이식)
+    patch_target_offset_m_     = declare_parameter<double>("patch_target_offset_m",     0.34);
+    patch_entry_ramp_m_        = declare_parameter<double>("patch_entry_ramp_m",        0.20);
+    patch_return_ramp_m_       = declare_parameter<double>("patch_return_ramp_m",       0.20);
+    patch_front_clear_m_       = declare_parameter<double>("patch_front_clear_m",       0.35);
+    patch_rear_clear_m_        = declare_parameter<double>("patch_rear_clear_m",        0.25);
+    patch_ego_length_m_        = declare_parameter<double>("patch_ego_length_m",        0.37);
+    patch_default_obs_len_m_   = declare_parameter<double>("patch_default_obstacle_length_m", 0.40);
+    patch_min_obs_ahead_m_     = declare_parameter<double>("patch_min_obstacle_ahead_m", 0.12);
+    patch_max_obs_ahead_m_     = declare_parameter<double>("patch_max_obstacle_ahead_m", 4.50);
+    patch_min_window_m_        = declare_parameter<double>("patch_min_window_m",        0.80);
+    patch_backtrack_allow_m_   = declare_parameter<double>("patch_backtrack_allow_m",   0.20);
+    patch_extra_leadin_m_      = declare_parameter<double>("patch_extra_leadin_m",      0.50);
+    patch_obstacle_timeout_sec_= declare_parameter<double>("patch_obstacle_timeout_sec", 0.60);
+    patch_min_hold_sec_        = declare_parameter<double>("patch_min_hold_sec",        8.0);
+    patch_max_lifetime_sec_    = declare_parameter<double>("patch_max_lifetime_sec",   12.0);
+    patch_lock_loss_hold_sec_  = declare_parameter<double>("patch_lock_loss_hold_sec",  1.0);
+    patch_clear_confirm_sec_   = declare_parameter<double>("patch_clear_confirm_sec",   0.8);
+    patch_completion_margin_m_ = declare_parameter<double>("patch_completion_margin_m", 0.20);
+    patch_force_left_for_blocking_ = declare_parameter<bool>("patch_force_left_for_blocking", true);
+    patch_stop_outside_zone_enabled_ = declare_parameter<bool>("stop_outside_zone_enabled", true);
 
     // 주기적으로:
     // - 그래프가 아직 없으면 로드 시도
@@ -453,7 +483,7 @@ public:
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s, %s (frame=%s)",
                 GLOBAL_PATH_TOPIC.c_str(), CONTROL_PATH_TOPIC.c_str(), FRAME_ID.c_str());
-    RCLCPP_INFO(get_logger(), "Subscribe: %s", PATCH_PATH_TOPIC.c_str());
+    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch), /in_lane_change_zone");
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(
@@ -2448,10 +2478,36 @@ private:
     if (!graph_loaded_) return;
     if (cached_path_.poses.empty()) return;
 
+    // default 모드에서 connector 해결 전엔 /control_path 발행 보류.
+    // pf_localizer가 /control_path를 구독(launch remapping)해 첫 메시지의 poses[0]을
+    // path_start로 latch하는데, connector 미해결 상태에서 발행하면 selected_path_ =
+    // cached_path_이라 CSV 시작점으로 latch → manual_start 무시되는 회귀 재발.
+    if (planning_mode_ == PlanningMode::Default && !default_connector_resolved_) {
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
+        "publish_control_path_now: deferred — default_connector_resolved_=false");
+      return;
+    }
+
     if (selected_path_.poses.empty()) {
       set_active_path_from_global();
     }
     if (selected_path_.poses.empty()) return;  // safety
+
+    // 첫 publish 진단 로그 (한 번만)
+    static bool first_publish_logged = false;
+    if (!first_publish_logged && !selected_path_.poses.empty()) {
+      const auto& p0 = selected_path_.poses.front().pose.position;
+      const auto& pn = selected_path_.poses.back().pose.position;
+      RCLCPP_INFO(get_logger(),
+        "control_path first publish: patch_active=%d selected_size=%zu "
+        "poses[0]=(%.3f,%.3f) poses[last]=(%.3f,%.3f) manual_start=(%.3f,%.3f) "
+        "connector_active=%d connector_resolved=%d",
+        int(patch_path_active_), selected_path_.poses.size(),
+        p0.x, p0.y, pn.x, pn.y,
+        manual_start_x_, manual_start_y_,
+        int(default_connector_active_), int(default_connector_resolved_));
+      first_publish_logged = true;
+    }
 
     const rclcpp::Time t = now();
 
@@ -2476,30 +2532,425 @@ private:
     }
   }
 
-  void on_patch_path(const nav_msgs::msg::Path::SharedPtr msg)
+  // ======================================================================
+  // In-process patch (obstacle_path_patcher.py에서 이전)
+  // 근거: 0421_research/global_planning_inline_patch_plan.md
+  // ======================================================================
+
+  static inline double smootherstep01(double x)
+  {
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+  }
+
+  std::vector<double> build_arc_length_from_path(const nav_msgs::msg::Path& p) const
+  {
+    std::vector<double> s(p.poses.size(), 0.0);
+    for (size_t i = 1; i < p.poses.size(); ++i) {
+      const auto& a = p.poses[i - 1].pose.position;
+      const auto& b = p.poses[i].pose.position;
+      s[i] = s[i - 1] + std::hypot(b.x - a.x, b.y - a.y);
+    }
+    return s;
+  }
+
+  static size_t index_from_s_bisect(const std::vector<double>& s_list, double target_s)
+  {
+    if (s_list.empty()) return 0;
+    auto it = std::lower_bound(s_list.begin(), s_list.end(), target_s);
+    if (it == s_list.end()) return s_list.size() - 1;
+    size_t idx = static_cast<size_t>(std::distance(s_list.begin(), it));
+    if (idx > 0 &&
+        (target_s - s_list[idx - 1]) < (s_list[idx] - target_s)) {
+      idx -= 1;
+    }
+    return idx;
+  }
+
+  struct Vec2D { double x; double y; };
+
+  static Vec2D path_normal_at_index(const nav_msgs::msg::Path& p, size_t i)
+  {
+    if (p.poses.empty()) return {0.0, 1.0};
+    const size_t i_prev = (i == 0) ? 0 : i - 1;
+    const size_t i_next = std::min(p.poses.size() - 1, i + 1);
+    const double dx = p.poses[i_next].pose.position.x - p.poses[i_prev].pose.position.x;
+    const double dy = p.poses[i_next].pose.position.y - p.poses[i_prev].pose.position.y;
+    const double len = std::hypot(dx, dy);
+    if (len < 1e-9) return {0.0, 1.0};
+    // tangent (dx,dy)를 90° CCW 회전 → left normal (-dy, dx)
+    return { -dy / len, dx / len };
+  }
+
+  bool project_obstacle_to_path(
+    const nav_msgs::msg::Path& path,
+    const std::vector<double>& s_list,
+    const seame_msgs::msg::ObstacleState& obs,
+    size_t seed_idx,
+    size_t& out_idx) const
+  {
+    if (path.poses.empty()) return false;
+    // Prefer s_obs from msg if valid
+    if (std::isfinite(obs.s_obs) && obs.s_obs >= 0.0 && !s_list.empty()) {
+      out_idx = index_from_s_bisect(s_list, static_cast<double>(obs.s_obs));
+      if (out_idx >= path.poses.size()) out_idx = path.poses.size() - 1;
+      return true;
+    }
+    // Fallback: nearest point by x_local/y_local (map frame 가정)
+    if (!std::isfinite(obs.x_local) || !std::isfinite(obs.y_local)) return false;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    size_t best = seed_idx < path.poses.size() ? seed_idx : 0;
+    for (size_t i = (seed_idx < path.poses.size() ? seed_idx : 0);
+         i < path.poses.size(); ++i) {
+      const double dx = path.poses[i].pose.position.x - obs.x_local;
+      const double dy = path.poses[i].pose.position.y - obs.y_local;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) {
+        best_d2 = d2;
+        best = i;
+      }
+    }
+    out_idx = best;
+    return std::isfinite(best_d2);
+  }
+
+  uint64_t compute_path_uid(const nav_msgs::msg::Path& p) const
+  {
+    if (p.poses.size() < 2) return 0;
+    // FNV-1a-like 단순 해시 (size + 첫/끝 점)
+    uint64_t h = 0xcbf29ce484222325ULL;
+    auto mix = [&](double v) {
+      uint64_t u = 0;
+      std::memcpy(&u, &v, sizeof(v));
+      h ^= u;
+      h *= 0x100000001b3ULL;
+    };
+    const auto& a = p.poses.front().pose.position;
+    const auto& b = p.poses.back().pose.position;
+    mix(a.x); mix(a.y); mix(b.x); mix(b.y);
+    mix(static_cast<double>(p.poses.size()));
+    return h;
+  }
+
+  void on_in_lane_change_zone(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg) return;
+    in_lane_change_zone_ = msg->data;
+    // Zone 상태는 "새 patch 생성 여부"에만 영향. 이미 활성 중인 patch는
+    // patch_completed / lock_lost / min_hold로 자연 완료까지 유지.
+    // 이전에 zone_exited 즉시 clear를 넣었는데, BFMC 좁은 zone 구간에서
+    // 감지 직후 zone을 빠르게 통과하면 patch가 수 십 ms 만에 꺼지는
+    // 회귀를 만들어 제거. 기존 obstacle_path_patcher.py도 동일 정책.
+  }
 
-    if (msg->poses.empty()) {
-      // 비활성 신호 — 원본 cached_path_로 복귀
-      if (patch_path_active_) {
-        RCLCPP_INFO(get_logger(), "patch_path cleared (empty poses received)");
-      }
-      patch_path_active_ = false;
-      patch_path_cache_.poses.clear();
-      // 해제 즉시 원본 경로로 /control_path 발행 (on_timer 2Hz 대기 제거)
-      publish_control_path_now();
+  void on_locked_obstacle(const seame_msgs::msg::ObstacleState::SharedPtr msg)
+  {
+    if (!msg) return;
+    latest_locked_obstacle_ = msg;
+    last_locked_obstacle_stamp_ = now();
+
+    // 진단: 받은 msg 매번 기록 (throttled)
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 500,
+      "on_locked_obstacle: track_id=%d s_obs=%.2f d_obs=%.2f patch_active=%d in_zone=%d",
+      int(msg->track_id), float(msg->s_obs), float(msg->d_obs),
+      int(patch_path_active_), int(in_lane_change_zone_));
+
+    // 비활성 신호 (track_id < 0) — 즉시 clear하지 않는다.
+    // 이유: patch 시작 직후 차량이 옆 차선으로 들어가는 순간, obstacle이
+    // 차량 측면으로 밀려나 obstacle_roi_filter의 forward-detection 필터를
+    // 통과 못 하고 track_id=-1 발행되는 경우가 있음. 이때 즉시 clear하면
+    // patch가 개시되자마자 꺼져 실제 회피가 안 됨.
+    // lifecycle은 update_active_patch_state의 lock_lost + min_hold_sec(8s)에
+    // 맡긴다: lock이 1초 이상 stale이면 lock_lost 사유 기록, min_hold 경과
+    // 후에만 clear. 사용자 직관 "patch 후 몇 초간 noise 무시"와 일치.
+    if (msg->track_id < 0) {
       return;
     }
 
-    // 활성 — patch 캐시 갱신
-    patch_path_cache_ = *msg;
-    if (!patch_path_active_) {
-      RCLCPP_INFO(get_logger(), "patch_path activated (poses=%zu)",
-                  patch_path_cache_.poses.size());
+    // 이미 활성 — timer가 lifecycle 관리. refresh stamp만 기록되고 리턴.
+    if (patch_path_active_) {
+      patch_last_lock_valid_stamp_ = last_locked_obstacle_stamp_;
+      return;
     }
-    patch_path_active_ = true;
-    // 활성화 즉시 patch 반영된 /control_path 발행 (on_timer 2Hz 대기 제거)
+
+    // Zone 밖이면 patch 생성 안 함 (stop_path 기능은 버림 — LongitudinalCommand STOP으로 대체)
+    if (patch_stop_outside_zone_enabled_ && !in_lane_change_zone_) {
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
+        "locked obstacle received but outside lane_change_zone; patch skipped");
+      return;
+    }
+
+    if (!graph_loaded_ || cached_path_.poses.empty() || !latest_start_pose_) {
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
+        "locked obstacle received but base/pose not ready");
+      return;
+    }
+
+    if (build_local_patch_from_locked(*msg)) {
+      patch_path_active_ = true;
+      patch_applied_stamp_ = now();
+      patch_last_lock_valid_stamp_ = last_locked_obstacle_stamp_;
+      patch_track_id_ = static_cast<int>(msg->track_id);
+      patch_clear_pending_ = false;
+      patch_clear_reason_.clear();
+      publish_control_path_now();
+      RCLCPP_INFO(get_logger(),
+        "patch activated (in-process): track_id=%d poses=%zu",
+        patch_track_id_, patch_path_cache_.poses.size());
+    }
+  }
+
+  bool build_local_patch_from_locked(const seame_msgs::msg::ObstacleState& obs)
+  {
+    const auto& base = selected_path_;  // connector/cached 반영된 active 경로
+    if (base.poses.size() < 2) return false;
+
+    size_t ego_idx = 0;
+    if (!nearest_path_index_from_pose(base, latest_start_pose_.value(), 0, ego_idx)) {
+      return false;
+    }
+
+    const auto s_list = build_arc_length_from_path(base);
+    if (s_list.empty()) return false;
+    const double ego_s = s_list[ego_idx];
+
+    size_t obs_idx = ego_idx;
+    if (!project_obstacle_to_path(base, s_list, obs, ego_idx, obs_idx)) {
+      return false;
+    }
+    if (obs_idx >= base.poses.size()) return false;
+
+    const double obs_s = s_list[obs_idx];
+    const double s_ahead = obs_s - ego_s;
+    if (s_ahead < -patch_backtrack_allow_m_) return false;
+    if (s_ahead < patch_min_obs_ahead_m_) return false;
+    if (patch_max_obs_ahead_m_ > 0.0 && s_ahead > patch_max_obs_ahead_m_) return false;
+
+    double obs_len = patch_default_obs_len_m_;
+    if (std::isfinite(obs.length_est) && obs.length_est > 0.05) {
+      obs_len = static_cast<double>(obs.length_est);
+    }
+
+    const double front_ext = std::max(
+      0.05, patch_front_clear_m_ + 0.5 * obs_len + 0.5 * patch_ego_length_m_);
+    const double rear_ext = std::max(
+      0.05, patch_rear_clear_m_ + 0.5 * obs_len + 0.5 * patch_ego_length_m_);
+
+    // ramp 시작점을 차량 쪽으로 extra_leadin_m만큼 당겨 lookahead가 즉시 반응.
+    double start_s_target = std::max(ego_s,
+      obs_s - rear_ext - std::max(0.0, patch_extra_leadin_m_));
+    double end_s_target = obs_s + front_ext;
+
+    size_t start_idx = index_from_s_bisect(s_list, start_s_target);
+    size_t end_idx = index_from_s_bisect(s_list, end_s_target);
+    if (end_idx <= start_idx + 1) return false;
+
+    // min_window_m 보장
+    const double window_len = s_list[end_idx] - s_list[start_idx];
+    if (window_len < patch_min_window_m_) {
+      const double end_min_s = s_list[start_idx] + patch_min_window_m_;
+      size_t end_idx_min = index_from_s_bisect(s_list, end_min_s);
+      if (end_idx_min > end_idx) end_idx = end_idx_min;
+      if (end_idx >= base.poses.size()) end_idx = base.poses.size() - 1;
+      if (end_idx <= start_idx + 1) return false;
+    }
+
+    // shift 방향
+    double shift_sign = (obs.d_obs >= 0.0) ? -1.0 : 1.0;
+    if (patch_force_left_for_blocking_ && obs.blocking_candidate) {
+      shift_sign = 1.0;
+    }
+    const double target_offset = shift_sign * std::max(0.01, patch_target_offset_m_);
+
+    // patch_path_cache_ 준비. 새로 활성화되는 경우만 full copy (C++로 빠름).
+    if (!patch_path_active_ ||
+        patch_path_cache_.poses.size() != base.poses.size()) {
+      patch_path_cache_ = base;
+      prev_patched_range_ = std::nullopt;
+    } else {
+      // 기존 캐시 재사용: (A) 이전 자국 원복
+      if (prev_patched_range_.has_value()) {
+        auto [p_start, p_end] = *prev_patched_range_;
+        p_end = std::min(p_end, base.poses.size() - 1);
+        for (size_t i = p_start; i <= p_end; ++i) {
+          patch_path_cache_.poses[i].pose.position = base.poses[i].pose.position;
+          patch_path_cache_.poses[i].pose.orientation = base.poses[i].pose.orientation;
+        }
+      }
+    }
+
+    // (B) 이번 window만 shift (20~80 iterations)
+    const double total_len = s_list[end_idx] - s_list[start_idx];
+    const double entry_len = std::min(std::max(0.01, patch_entry_ramp_m_), 0.5 * total_len);
+    const double return_len = std::min(std::max(0.01, patch_return_ramp_m_), 0.5 * total_len);
+
+    for (size_t i = start_idx; i <= end_idx; ++i) {
+      const double s_rel = s_list[i] - s_list[start_idx];
+      double weight = 1.0;
+      if (s_rel < entry_len) {
+        weight = smootherstep01(s_rel / entry_len);
+      } else if (s_rel > total_len - return_len) {
+        weight = smootherstep01((total_len - s_rel) / return_len);
+      }
+      const double offset = target_offset * weight;
+      const Vec2D n = path_normal_at_index(base, i);
+      patch_path_cache_.poses[i].pose.position.x =
+        base.poses[i].pose.position.x + n.x * offset;
+      patch_path_cache_.poses[i].pose.position.y =
+        base.poses[i].pose.position.y + n.y * offset;
+      // orientation은 base 유지
+    }
+
+    prev_patched_range_ = std::make_pair(start_idx, end_idx);
+    patch_end_s_ = s_list[end_idx];
+    patch_base_path_uid_ = selected_path_uid_;
+    return true;
+  }
+
+  bool is_locked_obstacle_patchable(const rclcpp::Time& now_t) const
+  {
+    if (!latest_locked_obstacle_) return false;
+    if (latest_locked_obstacle_->track_id < 0) return false;
+    rclcpp::Time ref = last_locked_obstacle_stamp_;
+    // header stamp가 더 최신이면 그걸 사용
+    const auto& hs = latest_locked_obstacle_->header.stamp;
+    if (hs.sec > 0 || hs.nanosec > 0) {
+      rclcpp::Time hs_t(hs);
+      if (hs_t > ref) ref = hs_t;
+    }
+    if (ref.nanoseconds() <= 0) return false;
+    const double age = (now_t - ref).seconds();
+    if (patch_obstacle_timeout_sec_ > 0.0 && age > patch_obstacle_timeout_sec_) {
+      return false;
+    }
+    return true;
+  }
+
+  void update_active_patch_state()
+  {
+    if (!patch_path_active_) return;
+    const rclcpp::Time now_t = now();
+    const double held_sec = (patch_applied_stamp_.nanoseconds() > 0)
+      ? (now_t - patch_applied_stamp_).seconds() : 0.0;
+
+    const bool min_hold_elapsed =
+      (patch_min_hold_sec_ <= 0.0) || (held_sec >= patch_min_hold_sec_);
+    const bool max_lifetime_elapsed =
+      (patch_max_lifetime_sec_ > 0.0) && (held_sec >= patch_max_lifetime_sec_);
+
+    if (max_lifetime_elapsed) {
+      clear_active_patch("max_lifetime");
+      return;
+    }
+
+    if (!latest_start_pose_ || selected_path_.poses.empty()) {
+      maybe_clear_with_confirm("reference_missing", min_hold_elapsed, now_t);
+      return;
+    }
+
+    size_t ego_idx = 0;
+    if (!nearest_path_index_from_pose(selected_path_, latest_start_pose_.value(), 0, ego_idx)) {
+      maybe_clear_with_confirm("pose_projection_failed", min_hold_elapsed, now_t);
+      return;
+    }
+
+    // ego_s는 선형으로 쉽게 구할 수 있지만 s_list 빌드는 매 tick 부담 —
+    // 간단히 점들 누적 거리로 필요한 만큼만 계산
+    double ego_s = 0.0;
+    for (size_t i = 1; i <= ego_idx && i < selected_path_.poses.size(); ++i) {
+      const auto& a = selected_path_.poses[i - 1].pose.position;
+      const auto& b = selected_path_.poses[i].pose.position;
+      ego_s += std::hypot(b.x - a.x, b.y - a.y);
+    }
+
+    const bool lock_valid_now = is_locked_obstacle_patchable(now_t);
+    if (lock_valid_now) {
+      patch_last_lock_valid_stamp_ = now_t;
+    }
+
+    const bool base_path_changed = (patch_base_path_uid_ != selected_path_uid_);
+    const bool patch_completed =
+      ego_s > (patch_end_s_ + std::max(0.0, patch_completion_margin_m_));
+
+    bool lock_loss_elapsed = false;
+    if (!lock_valid_now) {
+      const rclcpp::Time ref = (patch_last_lock_valid_stamp_.nanoseconds() > 0)
+        ? patch_last_lock_valid_stamp_ : patch_applied_stamp_;
+      if (ref.nanoseconds() <= 0) {
+        lock_loss_elapsed = true;
+      } else {
+        const double loss_sec = (now_t - ref).seconds();
+        lock_loss_elapsed = loss_sec >= patch_lock_loss_hold_sec_;
+      }
+    }
+
+    std::string reason;
+    if (base_path_changed) reason = "base_path_changed";
+    else if (patch_completed) reason = "patch_completed";
+    else if (lock_loss_elapsed) reason = "lock_lost";
+
+    // 진단: lifecycle tick마다 상태 요약 (1초 throttled)
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 1000,
+      "patch tick: held=%.1fs ego_s=%.2f end_s=%.2f "
+      "base_changed=%d completed=%d lock_valid=%d min_hold=%d reason=%s",
+      held_sec, ego_s, patch_end_s_,
+      int(base_path_changed), int(patch_completed),
+      int(lock_valid_now), int(min_hold_elapsed),
+      reason.empty() ? "ok" : reason.c_str());
+
+    if (!reason.empty()) {
+      maybe_clear_with_confirm(reason, min_hold_elapsed, now_t);
+    } else {
+      patch_clear_pending_ = false;
+      patch_clear_reason_.clear();
+    }
+  }
+
+  void maybe_clear_with_confirm(const std::string& reason,
+                                bool min_hold_elapsed,
+                                const rclcpp::Time& now_t)
+  {
+    if (!min_hold_elapsed) {
+      patch_clear_pending_ = false;
+      patch_clear_reason_.clear();
+      return;
+    }
+    if (patch_clear_confirm_sec_ <= 0.0) {
+      clear_active_patch(reason);
+      return;
+    }
+    if (!patch_clear_pending_ || patch_clear_reason_ != reason) {
+      patch_clear_pending_ = true;
+      patch_clear_candidate_stamp_ = now_t;
+      patch_clear_reason_ = reason;
+      return;
+    }
+    const double elapsed = (now_t - patch_clear_candidate_stamp_).seconds();
+    if (elapsed >= patch_clear_confirm_sec_) {
+      clear_active_patch(reason);
+    }
+  }
+
+  void clear_active_patch(const std::string& reason)
+  {
+    if (!patch_path_active_) {
+      patch_clear_pending_ = false;
+      patch_clear_reason_.clear();
+      return;
+    }
+    const double held = (patch_applied_stamp_.nanoseconds() > 0)
+      ? (now() - patch_applied_stamp_).seconds() : 0.0;
+    RCLCPP_INFO(get_logger(),
+      "patch cleared (in-process): %s (held=%.2fs)", reason.c_str(), held);
+    patch_path_active_ = false;
+    patch_path_cache_.poses.clear();
+    patch_track_id_ = -1;
+    prev_patched_range_ = std::nullopt;
+    patch_clear_pending_ = false;
+    patch_clear_reason_.clear();
     publish_control_path_now();
   }
 
@@ -2825,6 +3276,15 @@ private:
       set_active_path_from_global();
     }
 
+    // selected_path_ uid 갱신 (교체 감지용 — patch lifecycle에서 사용)
+    const uint64_t new_uid = compute_path_uid(selected_path_);
+    if (new_uid != selected_path_uid_) {
+      selected_path_uid_ = new_uid;
+    }
+
+    // Patch lifecycle (hold/clear timer) — in-process patch 전환 후 추가
+    update_active_patch_state();
+
     const rclcpp::Time t = now();
 
     // ─── 1) /global_path 발행 — cached_path_ 직접 발행 (CSV 원본, 불변) ───
@@ -2915,9 +3375,53 @@ private:
   bool local_active_{false};
   size_t global_resume_min_index_{0};
 
-  // patch path state (obstacle_path_patcher.py → /planning/patch_path)
+  // patch path state — in-process patch 생성 (obstacle_path_patcher.py에서 이전됨).
+  // locked_obstacle_state를 직접 구독해 selected_path_ 위에 window shift 적용.
+  // 상세 근거: 0421_research/global_planning_inline_patch_plan.md
   nav_msgs::msg::Path patch_path_cache_;
   bool patch_path_active_{false};
+
+  // patch 파라미터 (기존 obstacle_path_patcher.yaml 이식)
+  double patch_target_offset_m_{0.34};
+  double patch_entry_ramp_m_{0.20};
+  double patch_return_ramp_m_{0.20};
+  double patch_front_clear_m_{0.35};
+  double patch_rear_clear_m_{0.25};
+  double patch_ego_length_m_{0.37};
+  double patch_default_obs_len_m_{0.40};
+  double patch_min_obs_ahead_m_{0.12};
+  double patch_max_obs_ahead_m_{4.50};
+  double patch_min_window_m_{0.80};
+  double patch_backtrack_allow_m_{0.20};
+  double patch_extra_leadin_m_{0.50};
+  double patch_obstacle_timeout_sec_{0.60};
+  double patch_min_hold_sec_{8.0};
+  double patch_max_lifetime_sec_{12.0};
+  double patch_lock_loss_hold_sec_{1.0};
+  double patch_clear_confirm_sec_{0.8};
+  double patch_completion_margin_m_{0.20};
+  bool patch_force_left_for_blocking_{true};
+  bool patch_stop_outside_zone_enabled_{true};
+
+  // patch 런타임 상태
+  int patch_track_id_{-1};
+  double patch_end_s_{0.0};
+  uint64_t patch_base_path_uid_{0};
+  rclcpp::Time patch_applied_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time patch_last_lock_valid_stamp_{0, 0, RCL_ROS_TIME};
+  bool patch_clear_pending_{false};
+  rclcpp::Time patch_clear_candidate_stamp_{0, 0, RCL_ROS_TIME};
+  std::string patch_clear_reason_;
+  std::optional<std::pair<size_t, size_t>> prev_patched_range_;
+
+  // locked_obstacle + zone 구독 (in-process patch용)
+  seame_msgs::msg::ObstacleState::SharedPtr latest_locked_obstacle_;
+  rclcpp::Time last_locked_obstacle_stamp_{0, 0, RCL_ROS_TIME};
+  bool in_lane_change_zone_{false};
+
+  // selected_path_ uid (교체 감지)
+  uint64_t selected_path_uid_{0};
+
   std::optional<PlanningMode> pre_lane_change_mode_;
   std::optional<PlanningMode> pre_parking_mode_;
   bool enable_lane_change_switch_{false};
@@ -3005,7 +3509,10 @@ private:
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_exit_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
-  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr patch_path_sub_;     // /planning/patch_path
+  // /planning/patch_path 구독은 제거됨. global_planning이 locked_obstacle을 직접 구독해
+  // in-process로 patch를 생성하므로 외부 patcher 노드가 더 이상 필요 없음.
+  rclcpp::Subscription<seame_msgs::msg::ObstacleState>::SharedPtr locked_obstacle_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr in_lane_change_zone_sub_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;

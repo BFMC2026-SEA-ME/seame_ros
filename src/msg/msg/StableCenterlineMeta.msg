@@ -1,0 +1,11 @@
+std_msgs/Header header
+bool valid
+bool previous_reference_held
+float32 confidence
+uint32 num_points
+float32 span_x
+float32 max_gap_x
+float32 both_edge_ratio
+float32 continuity_score
+float32 path_length
+float32 lane_width_nominal

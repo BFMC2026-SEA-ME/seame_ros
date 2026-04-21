@@ -121,26 +121,37 @@ def _build_runtime_nodes(
         }],
     )
 
+    # patch 파라미터 yaml — global_planning이 in-process patch를 수행하므로
+    # 기존 obstacle_path_patcher.yaml을 주입한다.
+    # 상세: 0421_research/global_planning_inline_patch_plan.md
+    patcher_yaml_path = os.path.join(
+        "/home/dongmin/seame/lab_ws/install/planning_2/share/planning_2/config",
+        "obstacle_path_patcher.yaml",
+    )
+
     planning_node = Node(
         package="planning",
         executable="global_planning",
         name="global_planning_node",
         output="screen",
-        parameters=[{
-            "use_sim_time": use_sim_time,
-            "config_file": config_path,
-            "use_gps": LaunchConfiguration("use_gps"),
-            "planning_manual_start_enabled": manual_start_enabled,
-            "planning_manual_start_x": manual_start_x,
-            "planning_manual_start_y": manual_start_y,
-            "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
-            "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
-            "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
-            "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
-            "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
-            "planning_mode": LaunchConfiguration("planning_mode"),
-            "publish_start_goal_markers": use_rviz,
-        }],
+        parameters=[
+            patcher_yaml_path,
+            {
+                "use_sim_time": use_sim_time,
+                "config_file": config_path,
+                "use_gps": LaunchConfiguration("use_gps"),
+                "planning_manual_start_enabled": manual_start_enabled,
+                "planning_manual_start_x": manual_start_x,
+                "planning_manual_start_y": manual_start_y,
+                "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
+                "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
+                "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
+                "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
+                "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
+                "planning_mode": LaunchConfiguration("planning_mode"),
+                "publish_start_goal_markers": use_rviz,
+            },
+        ],
     )
 
     control_node = Node(
