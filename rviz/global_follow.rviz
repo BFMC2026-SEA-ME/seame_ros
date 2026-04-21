@@ -9,7 +9,7 @@ Panels:
         - /Path1
         - /Path1/Offset1
       Splitter Ratio: 0.5
-    Tree Height: 150
+    Tree Height: 184
   - Class: rviz_common/Views
     Expanded:
       - /Current View1
@@ -305,7 +305,7 @@ Visualization Manager:
         Value: /control/global_robot_pose
       Value: true
     - Class: rviz_default_plugins/Image
-      Enabled: true
+      Enabled: false
       Max Value: 1
       Median window: 5
       Min Value: 0
@@ -317,7 +317,7 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /debug/bev_image
-      Value: true
+      Value: false
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
       Name: MarkerArray
@@ -422,16 +422,16 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 8.305506706237793
+      Distance: 9.974801063537598
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 13.04923152923584
-        Y: 3.059227705001831
-        Z: -0.1513357311487198
+        X: 3.7345046997070312
+        Y: 5.952707290649414
+        Z: -0.14838816225528717
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
@@ -452,9 +452,9 @@ Window Geometry:
   Hide Right Dock: false
   Image:
     collapsed: false
-  QMainWindow State: 000000ff00000000fd0000000100000000000001c10000032efc0200000004fb00000012004400650062007500670020004200450056010000003b000001210000002800fffffffb000000100044006900730070006c0061007900730100000162000000d1000000c700fffffffb0000000a005600690065007700730000000283000000e6000000a000fffffffb0000000a0049006d0061006700650100000239000001300000002800ffffff000003b10000032e00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  QMainWindow State: 000000ff00000000fd0000000100000000000001c10000032efc0200000004fb00000012004400650062007500670020004200450056000000003b0000008b0000002800fffffffb000000100044006900730070006c006100790073010000003b000000f3000000c700fffffffb0000000a005600690065007700730000000283000000e6000000a000fffffffb0000000a0049006d0061006700650100000134000002350000002800ffffff000003b10000032e00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
   Views:
     collapsed: false
   Width: 1400
-  X: 100
-  Y: 100
+  X: 124
+  Y: 323

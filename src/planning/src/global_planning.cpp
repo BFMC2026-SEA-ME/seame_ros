@@ -2440,6 +2440,42 @@ private:
     }
   }
 
+  // 즉시 /control_path 발행 (on_timer 2Hz 주기 대기 없이). on_patch_path 콜백과
+  // on_timer 양쪽에서 호출해 동일 경로를 통해 publish 가능.
+  // graph 미로드 / cached_path_ 미준비 시 noop.
+  void publish_control_path_now()
+  {
+    if (!graph_loaded_) return;
+    if (cached_path_.poses.empty()) return;
+
+    if (selected_path_.poses.empty()) {
+      set_active_path_from_global();
+    }
+    if (selected_path_.poses.empty()) return;  // safety
+
+    const rclcpp::Time t = now();
+
+    if (patch_path_active_ && !patch_path_cache_.poses.empty()) {
+      patch_path_cache_.header.stamp = t;
+      if (patch_path_cache_.header.frame_id.empty()) {
+        patch_path_cache_.header.frame_id = FRAME_ID;
+      }
+      for (auto& ps : patch_path_cache_.poses) {
+        ps.header.stamp = t;
+      }
+      control_path_pub_->publish(patch_path_cache_);
+    } else {
+      selected_path_.header.stamp = t;
+      if (selected_path_.header.frame_id.empty()) {
+        selected_path_.header.frame_id = FRAME_ID;
+      }
+      for (auto& ps : selected_path_.poses) {
+        ps.header.stamp = t;
+      }
+      control_path_pub_->publish(selected_path_);
+    }
+  }
+
   void on_patch_path(const nav_msgs::msg::Path::SharedPtr msg)
   {
     if (!msg) return;
@@ -2451,6 +2487,8 @@ private:
       }
       patch_path_active_ = false;
       patch_path_cache_.poses.clear();
+      // 해제 즉시 원본 경로로 /control_path 발행 (on_timer 2Hz 대기 제거)
+      publish_control_path_now();
       return;
     }
 
@@ -2461,6 +2499,8 @@ private:
                   patch_path_cache_.poses.size());
     }
     patch_path_active_ = true;
+    // 활성화 즉시 patch 반영된 /control_path 발행 (on_timer 2Hz 대기 제거)
+    publish_control_path_now();
   }
 
   void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
@@ -2800,27 +2840,11 @@ private:
       path_pub_->publish(cached_path_);
     }
 
-    // ─── 2) /control_path 발행 — 런타임 조정 반영 (connector, patch, trim) ───
-    //     차량이 실제로 추종하는 경로. patch 활성 시 patch_path_cache_ 사용.
-    if (patch_path_active_ && !patch_path_cache_.poses.empty()) {
-      patch_path_cache_.header.stamp = t;
-      if (patch_path_cache_.header.frame_id.empty()) {
-        patch_path_cache_.header.frame_id = FRAME_ID;
-      }
-      for (auto& ps : patch_path_cache_.poses) {
-        ps.header.stamp = t;
-      }
-      control_path_pub_->publish(patch_path_cache_);
-    } else {
-      selected_path_.header.stamp = t;
-      if (selected_path_.header.frame_id.empty()) {
-        selected_path_.header.frame_id = FRAME_ID;
-      }
-      for (auto& ps : selected_path_.poses) {
-        ps.header.stamp = t;
-      }
-      control_path_pub_->publish(selected_path_);
-    }
+    // ─── 2) /control_path 발행 — publish_control_path_now() 헬퍼로 통합 ───
+    //     동일 헬퍼가 on_patch_path 콜백에서도 즉시 호출되어, patch 상태 전이 시
+    //     on_timer 2Hz 주기 대기 없이 바로 반영된다. 타이머 호출은 주기적
+    //     stamp refresh + late subscriber 대응용 안전망.
+    publish_control_path_now();
 
     // ─── 3) edge/node ids — cached_path_ 기준 (/global_path와 index 정합성) ───
     if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
