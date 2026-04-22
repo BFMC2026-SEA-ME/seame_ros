@@ -23,8 +23,8 @@
     #   - entry ramp 시작이 장애물에서 멀면(= extra_leadin 큼) 빠른 반응, 부자연스러운 geometry
     #   - return ramp 종료가 장애물에서 가까우면(= front_clear 작음) 차량 뒷면 채 못 지나고 복귀 (위험)
     # 상세: 0422_research/patch_ramp_start_distance_analysis.md
-    patch_entry_ramp_m: 0.35
-    patch_return_ramp_m: 0.35
+    patch_entry_ramp_m: 0.6
+    patch_return_ramp_m: 0.6
     patch_front_clear_m: 0.8
     patch_rear_clear_m: 0.20
     patch_default_obstacle_length_m: 0.40
