@@ -72,7 +72,7 @@ def generate_launch_description():
     perception_share = get_package_share_directory("perception_2")
     planning_share = get_package_share_directory("planning_2")
     default_lane_change_params = os.path.join(
-        planning_share, "config", "sim_lane_change.yaml"
+        planning_share, "config", "lab_lane_change.yaml"
     )
 
     default_yolo_params = os.path.join(

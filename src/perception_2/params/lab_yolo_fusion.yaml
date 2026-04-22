@@ -19,14 +19,14 @@
     publish_detections_map_xy: false
     sync_tolerance_sec: 0.05
     frame_buffer_size: 4
-    process_every_n_frames: 2
+    process_every_n_frames: 1
 
     base_frame: base_link
     map_frame: map
     use_tf_latest: false
     publish_markers: false
     marker_topic: /yolo/obstacle_markers
-    publish_debug_image: true
+    publish_debug_image: false
     debug_image_topic: /yolo/roi_debug
 
     roi_ratio: 0.8

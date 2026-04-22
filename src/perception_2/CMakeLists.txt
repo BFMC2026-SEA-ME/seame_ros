@@ -153,7 +153,6 @@ install(TARGETS
 )
 
 install(PROGRAMS
-  scripts/local_path_trigger_supervisor.py
   scripts/obstacle_roi_filter.py
   scripts/traffic_light_selector.py
 
@@ -167,7 +166,6 @@ install(DIRECTORY
 
 install(DIRECTORY
   launch
-  config
   model
   params
   DESTINATION share/${PROJECT_NAME}
