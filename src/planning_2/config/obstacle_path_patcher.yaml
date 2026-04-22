@@ -7,7 +7,7 @@
     publish_rate_hz: 20.0
 
     patch_obstacle_timeout_sec: 0.60
-    patch_target_offset_m: 0.34
+    patch_target_offset_m: 0.38
 
     # ─── Ramp geometry ──────────────────────────────────────────────
     # Patch 구조:
@@ -28,7 +28,7 @@
     patch_front_clear_m: 0.90
     patch_rear_clear_m: 0.20
     patch_default_obstacle_length_m: 0.40
-    patch_ego_length_m: 0.37
+    patch_ego_length_m: 0.42
 
     # extra_leadin_m: entry ramp 시작을 차량 쪽으로 당기는 추가 거리.
     # 크면 Pure Pursuit lookahead가 ramp에 즉시 닿아 반응 빠름.
