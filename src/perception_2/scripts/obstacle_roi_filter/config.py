@@ -49,9 +49,7 @@ class ObstacleRoiFilterConfig:
     traffic_color_topic: str = "/traffic_color_nearest"
 
     # ---- behavior / timing ----
-    prefer_local_path: bool = True
     use_path_roi: bool = False
-    local_path_timeout_sec: float = 1.0
     near_path_enabled: bool = True
     near_path_backtrack_m: float = 0.5
     near_path_forward_m: float = 6.0
@@ -83,6 +81,9 @@ class ObstacleRoiFilterConfig:
     sign_roi_x_m: float = 1.2
     lights_roi_x_m: float = 0.7
     sign_roi_y_m: float = 1.6
+    # park sign 전용 ROI. 공용 sign_roi(0.45m)로는 주차 트리거 거리가 짧아 분리.
+    park_sign_roi_x_m: float = 1.2
+    park_sign_roi_y_m: float = 1.4
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
     bl_x_min: float = 0.0
@@ -112,7 +113,6 @@ class ObstacleRoiFilterConfig:
     car_blocking_s_max_m: float = 2.00
     car_require_forward_detection: bool = True
     car_min_forward_x_m: float = 0.05
-    car_min_confirm_frames: int = 2
     car_track_timeout_sec: float = 0.40
     car_track_match_distance_m: float = 0.45
     car_current_lane_half_width_m: float = 0.18
@@ -129,8 +129,6 @@ class ObstacleRoiFilterConfig:
     car_d_outlier_hold_sec: float = 0.20
 
     # ---- confirmation / holding ----
-    lane_change_trigger_mode: str = "hybrid"  # "hybrid" | "blocking_only"
-    lane_change_confirm_frames: int = 1
     stop_confirm_frames: int = 1
     crosswalk_confirm_frames: int = 1
     lane_change_max_hold_sec: float = 2.0
@@ -153,21 +151,22 @@ class ObstacleRoiFilterConfig:
     tracked_obj_stale_timeout_sec: float = 1.0
     blocking_vehicle_stop_outside_zone_enabled: bool = False
     blocking_suppress_after_lane_change_sec: float = 8.0
-    use_locked_obstacle_logic: bool = True
     locked_obstacle_timeout_sec: float = 1.0
     lock_on_start_timeout_sec: float = 1.0
     locked_obstacle_candidate_s_max: float = 1.3
     locked_pass_margin_m: float = 0.2
     original_lane_clear_confirm_frames: int = 3
-    original_lane_band_half_width_m: float = 0.18
     original_lane_forward_check_s_min: float = 0.05
     original_lane_forward_check_s_max: float = 0.9
     lights_stop_enabled: bool = False
     traffic_light_stop_colors: List[int] = field(default_factory=lambda: [0, 1])
     cruise_target_speed: float = 25.0
     crosswalk_target_speed: float = 20.0
-    parking_target_speed: float = 20.0
     highway_target_speed: float = 40.0
+    # /parking/sign (std_msgs/Bool) oneshot publish 제어.
+    parking_sign_topic: str = "/parking/sign"
+    parking_sign_confirm_frames: int = 1
+    parking_sign_rearm_on_miss: bool = False
     detection_event_cooldown_sec: float = 6.0
     detection_event_pos_quant_m: float = 0.12
     detection_event_neighbor_cells: int = 1
@@ -272,9 +271,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         traffic_color_topic=str(gp("traffic_color_topic")),
 
         # behavior/timing
-        prefer_local_path=bool(gp("prefer_local_path")),
         use_path_roi=bool(gp("use_path_roi")),
-        local_path_timeout_sec=float(gp("local_path_timeout_sec")),
         near_path_enabled=bool(gp("near_path_enabled")),
         near_path_backtrack_m=float(gp("near_path_backtrack_m")),
         near_path_forward_m=float(gp("near_path_forward_m")),
@@ -316,6 +313,8 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         sign_roi_x_m=float(gp("sign_roi_x_m")),
         lights_roi_x_m=float(gp("lights_roi_x_m")),
         sign_roi_y_m=float(gp("sign_roi_y_m")),
+        park_sign_roi_x_m=float(gp("park_sign_roi_x_m")),
+        park_sign_roi_y_m=float(gp("park_sign_roi_y_m")),
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
         bl_x_min=float(gp("bl_x_min")),
@@ -345,7 +344,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         car_blocking_s_max_m=float(gp("car_blocking_s_max_m")),
         car_require_forward_detection=bool(gp("car_require_forward_detection")),
         car_min_forward_x_m=float(gp("car_min_forward_x_m")),
-        car_min_confirm_frames=int(gp("car_min_confirm_frames")),
         car_track_timeout_sec=float(gp("car_track_timeout_sec")),
         car_track_match_distance_m=float(gp("car_track_match_distance_m")),
         car_current_lane_half_width_m=float(gp("car_current_lane_half_width_m")),
@@ -361,8 +359,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         car_d_outlier_hold_sec=float(gp("car_d_outlier_hold_sec")),
 
         # confirmation/holding
-        lane_change_trigger_mode=str(gp("lane_change_trigger_mode")),
-        lane_change_confirm_frames=int(gp("lane_change_confirm_frames")),
         stop_confirm_frames=int(gp("stop_confirm_frames")),
         crosswalk_confirm_frames=int(gp("crosswalk_confirm_frames")),
         lane_change_max_hold_sec=float(gp("lane_change_max_hold_sec")),
@@ -382,7 +378,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         blocking_suppress_after_lane_change_sec=float(
             gp("blocking_suppress_after_lane_change_sec")
         ),
-        use_locked_obstacle_logic=bool(gp("use_locked_obstacle_logic")),
         locked_obstacle_timeout_sec=float(gp("locked_obstacle_timeout_sec")),
         lock_on_start_timeout_sec=float(gp("lock_on_start_timeout_sec")),
         locked_obstacle_candidate_s_max=float(gp("locked_obstacle_candidate_s_max")),
@@ -390,7 +385,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         original_lane_clear_confirm_frames=int(
             gp("original_lane_clear_confirm_frames")
         ),
-        original_lane_band_half_width_m=float(gp("original_lane_band_half_width_m")),
         original_lane_forward_check_s_min=float(
             gp("original_lane_forward_check_s_min")
         ),
@@ -401,8 +395,10 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         traffic_light_stop_colors=_normalize_int_list(gp("traffic_light_stop_colors")),
         cruise_target_speed=float(gp("cruise_target_speed")),
         crosswalk_target_speed=float(gp("crosswalk_target_speed")),
-        parking_target_speed=float(gp("parking_target_speed")),
         highway_target_speed=float(gp("highway_target_speed")),
+        parking_sign_topic=str(gp("parking_sign_topic")),
+        parking_sign_confirm_frames=int(gp("parking_sign_confirm_frames")),
+        parking_sign_rearm_on_miss=bool(gp("parking_sign_rearm_on_miss")),
         detection_event_cooldown_sec=float(gp("detection_event_cooldown_sec")),
         detection_event_pos_quant_m=float(gp("detection_event_pos_quant_m")),
         detection_event_neighbor_cells=int(gp("detection_event_neighbor_cells")),
@@ -424,6 +420,10 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("lights_roi_x_m must be >= 0")
     if cfg.sign_roi_y_m < 0.0:
         raise ValueError("sign_roi_y_m must be >= 0")
+    if cfg.park_sign_roi_x_m < 0.0:
+        raise ValueError("park_sign_roi_x_m must be >= 0")
+    if cfg.park_sign_roi_y_m < 0.0:
+        raise ValueError("park_sign_roi_y_m must be >= 0")
     if cfg.crosswalk_release_margin_m < 0.0:
         raise ValueError("crosswalk_release_margin_m must be >= 0")
     if cfg.crosswalk_fallback_distance_m < 0.0:
@@ -452,8 +452,6 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("car_blocking_s_max_m must be >= car_min_s_ahead_m")
     if cfg.car_min_forward_x_m < 0.0:
         raise ValueError("car_min_forward_x_m must be >= 0")
-    if cfg.car_min_confirm_frames < 1:
-        raise ValueError("car_min_confirm_frames must be >= 1")
     if cfg.car_track_timeout_sec < 0.0:
         raise ValueError("car_track_timeout_sec must be >= 0")
     if cfg.car_track_match_distance_m < 0.0:
@@ -482,10 +480,6 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("blocking_count_hold_sec must be >= 0")
     if cfg.obstacle_hold_sec < 0.0:
         raise ValueError("obstacle_hold_sec must be >= 0")
-    if cfg.lane_change_trigger_mode not in ("hybrid", "blocking_only"):
-        raise ValueError(
-            "lane_change_trigger_mode must be either 'hybrid' or 'blocking_only'"
-        )
     if cfg.locked_marker_box_length_m <= 0.0:
         raise ValueError("locked_marker_box_length_m must be > 0")
     if cfg.locked_marker_box_width_m <= 0.0:
@@ -530,8 +524,6 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("locked_pass_margin_m must be >= 0")
     if cfg.original_lane_clear_confirm_frames < 1:
         raise ValueError("original_lane_clear_confirm_frames must be >= 1")
-    if cfg.original_lane_band_half_width_m < 0.0:
-        raise ValueError("original_lane_band_half_width_m must be >= 0")
     if cfg.original_lane_forward_check_s_min < 0.0:
         raise ValueError("original_lane_forward_check_s_min must be >= 0")
     if (
@@ -548,10 +540,10 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("cruise_target_speed must be >= 0")
     if cfg.crosswalk_target_speed < 0.0:
         raise ValueError("crosswalk_target_speed must be >= 0")
-    if cfg.parking_target_speed < 0.0:
-        raise ValueError("parking_target_speed must be >= 0")
     if cfg.highway_target_speed < 0.0:
         raise ValueError("highway_target_speed must be >= 0")
+    if cfg.parking_sign_confirm_frames < 1:
+        raise ValueError("parking_sign_confirm_frames must be >= 1")
     if cfg.detection_event_cooldown_sec < 0.0:
         raise ValueError("detection_event_cooldown_sec must be >= 0")
     if cfg.detection_event_pos_quant_m < 0.0:

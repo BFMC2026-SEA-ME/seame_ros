@@ -345,6 +345,21 @@ class ObstacleRoiFilter(Node):
             ObstacleState, self.locked_obstacle_state_topic, 10
         )
 
+        # /parking/sign oneshot. 미션 노드가 늦게 떠도 latched로 받을 수 있도록 TRANSIENT_LOCAL.
+        parking_sign_qos = QoSProfile(
+            depth=1,
+            history=HistoryPolicy.KEEP_LAST,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self.parking_sign_topic = self.cfg.parking_sign_topic
+        self.parking_sign_pub = self.create_publisher(
+            Bool, self.parking_sign_topic, parking_sign_qos
+        )
+        self._parking_sign_published = False
+        self._parking_confirm_count = 0
+        self._parking_sign_last_raw = False
+
         timer_period = 1.0 / max(1.0, self.publish_rate_hz)
         self.publish_timer = self.create_timer(timer_period, self._publish_state)
 
@@ -359,7 +374,12 @@ class ObstacleRoiFilter(Node):
             f"locked_obstacle_state_topic={self.locked_obstacle_state_topic}, "
             f"locked_obstacle_marker_topic={self.locked_obstacle_marker_topic}, "
             f"car_blocking_window_marker_topic={self.car_blocking_window_marker_topic}, "
-            f"traffic_color_topic={self.traffic_color_topic}"
+            f"traffic_color_topic={self.traffic_color_topic}, "
+            f"parking_sign_topic={self.parking_sign_topic}, "
+            f"parking_sign_confirm_frames={self.cfg.parking_sign_confirm_frames}, "
+            f"parking_sign_rearm_on_miss={bool(self.cfg.parking_sign_rearm_on_miss)}, "
+            f"park_sign_roi_x_m={self.cfg.park_sign_roi_x_m:.2f}, "
+            f"park_sign_roi_y_m={self.cfg.park_sign_roi_y_m:.2f}"
         )
         self.get_logger().info(
             "ObstacleRoiFilter params: "
@@ -2551,6 +2571,37 @@ class ObstacleRoiFilter(Node):
         msg_long.highway_mode = bool(long_decision.highway_mode)
         msg_long.target_speed = float(long_decision.target_speed)
         self.longitudinal_cmd_pub.publish(msg_long)
+
+        self._publish_parking_sign_oneshot(now_ns)
+
+    def _publish_parking_sign_oneshot(self, now_ns: int) -> None:
+        # park sign이 confirm_frames 만큼 연속 감지되면 /parking/sign에 true 1회만 발행.
+        # rearm_on_miss=True면 감지 사라진 뒤 재감지 시 다시 발행 허용.
+        raw = bool(self.state.state.parking_detected)
+
+        if raw:
+            self._parking_confirm_count += 1
+        else:
+            self._parking_confirm_count = 0
+
+        confirm_needed = max(1, int(self.cfg.parking_sign_confirm_frames))
+        confirmed = self._parking_confirm_count >= confirm_needed
+
+        if self.cfg.parking_sign_rearm_on_miss:
+            if (not raw) and self._parking_sign_last_raw:
+                self._parking_sign_published = False
+        self._parking_sign_last_raw = raw
+
+        if confirmed and not self._parking_sign_published:
+            msg = Bool()
+            msg.data = True
+            self.parking_sign_pub.publish(msg)
+            self._parking_sign_published = True
+            self.get_logger().info(
+                f"[parking_sign] oneshot published: true "
+                f"(confirm_frames={confirm_needed}, rearm_on_miss="
+                f"{bool(self.cfg.parking_sign_rearm_on_miss)})"
+            )
 
 def main(args=None):
     rclpy.init(args=args)

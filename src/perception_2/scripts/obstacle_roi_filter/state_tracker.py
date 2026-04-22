@@ -15,15 +15,12 @@ LONGITUDINAL_REASON_STOP_SIGN = 2
 LONGITUDINAL_REASON_TRAFFIC_LIGHT = 3
 LONGITUDINAL_REASON_CROSSWALK = 4
 LONGITUDINAL_REASON_HIGHWAY_PROFILE = 5
-LONGITUDINAL_REASON_PARKING = 6
 
 LATERAL_COMMAND_KEEP_LANE = 0
 LATERAL_COMMAND_LANE_CHANGE = 1
-LATERAL_COMMAND_PARKING = 2
 
 LATERAL_REASON_NONE = 0
 LATERAL_REASON_OBSTACLE = 1
-LATERAL_REASON_PARKING_MARKER = 2
 
 
 @dataclass(frozen=True)
@@ -76,7 +73,6 @@ class FilterState:
     original_lane_front_clear: bool = False
     original_lane_clear_count: int = 0
 
-    parking_flag: bool = False
     highway_mode: bool = False
 
     lane_change_detected: bool = False
@@ -94,7 +90,6 @@ class FilterState:
 
     car_s: float = 0.0
     _has_car_s: bool = False
-    _park_seen: bool = False
     _lane_change_true_start_ns: int = 0
     _mission_event_code: int = 0
     _mission_event_until_ns: int = 0
@@ -356,17 +351,6 @@ class StateTracker:
             st.highway_mode = False
             self._set_mission_event(4, now_ns, cfg)
 
-        if hits.park_hit and not st._park_seen:
-            st._park_seen = True
-            if not st.parking_flag:
-                st.parking_flag = True
-                self._set_mission_event(6, now_ns, cfg)
-            else:
-                st.parking_flag = False
-                self._set_mission_event(7, now_ns, cfg)
-        elif not hits.park_hit:
-            st._park_seen = False
-
     def apply_detection_timeout(self, now_ns: int, last_det_ns: int, cfg) -> None:
         st = self.state
         if cfg.detections_timeout_sec <= 0.0:
@@ -385,7 +369,6 @@ class StateTracker:
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
         st._lane_change_true_start_ns = 0
-        st._park_seen = False
         self._clear_detection_flags()
 
     def apply_lane_change_hold(self, now_ns: int, cfg) -> None:
@@ -508,14 +491,6 @@ class StateTracker:
                 target_speed=float(cfg.crosswalk_target_speed),
             )
 
-        if st.parking_flag:
-            return LongitudinalDecision(
-                command=LONGITUDINAL_COMMAND_CHANGE,
-                reason=LONGITUDINAL_REASON_PARKING,
-                highway_mode=st.highway_mode,
-                target_speed=float(cfg.parking_target_speed),
-            )
-
         if st.highway_mode:
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_CHANGE,
@@ -533,11 +508,6 @@ class StateTracker:
 
     def build_lateral_decision(self, cfg) -> LateralDecision:
         st = self.state
-        if st.parking_flag:
-            return LateralDecision(
-                command=LATERAL_COMMAND_PARKING,
-                reason=LATERAL_REASON_PARKING_MARKER,
-            )
         # lane_change_needed를 먼저 체크한다.
         # hold 중 zone이 일시적으로 끊기면 _locked_obstacle_stop_active()가 True를 반환해
         # lane_change_needed=True임에도 KEEP_LANE으로 덮어쓰는 oscillation을 방지한다.

@@ -7,6 +7,12 @@ def in_sign_rect(x: float, y: float, cfg) -> bool:
     return (0.0 <= x <= cfg.sign_roi_x_m) and (abs(y) <= 0.5 * cfg.sign_roi_y_m)
 
 
+def in_park_sign_rect(x: float, y: float, cfg) -> bool:
+    return (0.0 <= x <= cfg.park_sign_roi_x_m) and (
+        abs(y) <= 0.5 * cfg.park_sign_roi_y_m
+    )
+
+
 def in_lights_rect(x: float, y: float, cfg) -> bool:
     return (0.0 <= x <= cfg.lights_roi_x_m) and (abs(y) <= 0.5 * cfg.sign_roi_y_m)
 

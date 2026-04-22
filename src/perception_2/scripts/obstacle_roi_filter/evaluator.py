@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .detection_utils import extract_class_id_and_score
 from .projection import project_detection_to_path, project_vehicle_to_path
-from .roi_checks import in_base_link_roi, in_lights_rect, in_sign_rect
+from .roi_checks import in_base_link_roi, in_lights_rect, in_park_sign_rect, in_sign_rect
 
 
 @dataclass(frozen=True)
@@ -151,6 +151,7 @@ def evaluate_detections(
 
         sign_rect_hit = in_sign_rect(x, y, cfg)
         lights_rect_hit = in_lights_rect(x, y, cfg)
+        park_sign_rect_hit = in_park_sign_rect(x, y, cfg)
         in_cur = False
         in_left = False
         in_right = False
@@ -234,7 +235,7 @@ def evaluate_detections(
                 ):
                     crosswalk_release_s = candidate
 
-        if class_id in park_ids and sign_rect_hit:
+        if class_id in park_ids and park_sign_rect_hit:
             park_hit = True
             event_hit = True
 
