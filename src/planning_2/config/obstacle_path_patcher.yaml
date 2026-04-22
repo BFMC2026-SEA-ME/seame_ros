@@ -7,7 +7,7 @@
     publish_rate_hz: 20.0
 
     patch_obstacle_timeout_sec: 0.60
-    patch_target_offset_m: 0.38
+    patch_target_offset_m: 0.41
 
     # ─── Ramp geometry ──────────────────────────────────────────────
     # Patch 구조:
@@ -25,7 +25,7 @@
     # 상세: 0422_research/patch_ramp_start_distance_analysis.md
     patch_entry_ramp_m: 0.35
     patch_return_ramp_m: 0.5
-    patch_front_clear_m: 0.90
+    patch_front_clear_m: 1.2
     patch_rear_clear_m: 0.20
     patch_default_obstacle_length_m: 0.40
     patch_ego_length_m: 0.42
