@@ -35,16 +35,10 @@ endif()
 
 install(DIRECTORY config maps DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS
-  scripts/local_path_separated.py
   scripts/edge_tracker.py
   scripts/obstacle_path_patcher.py
   
   DESTINATION lib/${PROJECT_NAME})
-
-install(
-  DIRECTORY scripts/local_path_planner
-  DESTINATION lib/${PROJECT_NAME}
-)
 
 ament_export_dependencies(rosidl_default_runtime)
 
