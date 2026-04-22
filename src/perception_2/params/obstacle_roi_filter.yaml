@@ -103,7 +103,7 @@ obstacle_roi_filter:
     car_max_projection_distance_m: 0.5
     car_max_range_m: 1.50
     car_min_s_ahead_m: 0.15
-    car_blocking_s_max_m: 2.00
+    car_blocking_s_max_m: 1.0
     car_require_forward_detection: true
     car_min_forward_x_m: 0.05
     car_min_confirm_frames: 1
@@ -135,7 +135,7 @@ obstacle_roi_filter:
     blocking_suppress_after_lane_change_sec: 8.0
     use_locked_obstacle_logic: true
     blocking_vehicle_stop_outside_zone_enabled: true
-    locked_obstacle_candidate_s_max: 2.0
+    locked_obstacle_candidate_s_max: 1.0
     original_lane_clear_confirm_frames: 3
     original_lane_band_half_width_m: 0.10
     original_lane_forward_check_s_min: 0.05
