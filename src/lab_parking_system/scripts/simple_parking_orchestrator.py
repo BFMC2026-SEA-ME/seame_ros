@@ -101,7 +101,8 @@ class SimpleParkingOrchestrator(Node):
             "odom_topic": "/odometry/filtered",
             "detection_topic": "/vehicle_detection",
             "detection_detail_topic": "/vehicle_detection/detail",
-            "longitudinal_cmd_topic": "/longitudinal_cmd",
+            # [SEAME_PATCH parking_cmd_split] C 기본 출력은 parking 전용 토픽으로 분리.
+            "longitudinal_cmd_topic": "/longitudinal_cmd/parking",
             "control_pause_topic": "/parking/control_pause",
             "parking_mode_enter_topic": "/parking/mode_enter",
             "parking_mode_exit_topic": "/parking/mode_exit",

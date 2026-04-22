@@ -54,6 +54,9 @@ GlobalControlNode::GlobalControlNode()
   planning_mode_ = declare_parameter("planning_mode", planning_mode_);
   longitudinal_cmd_timeout_s_ =
     declare_parameter("longitudinal_cmd_timeout_s", longitudinal_cmd_timeout_s_);
+  // [SEAME_PATCH parking_cmd_split] Parking mode 전용 longitudinal topic override.
+  parking_longitudinal_cmd_topic_ = declare_parameter(
+    "parking_longitudinal_cmd_topic", parking_longitudinal_cmd_topic_);
   {
     std::string normalized_mode = planning_mode_;
     std::transform(
@@ -82,6 +85,10 @@ GlobalControlNode::GlobalControlNode()
   longitudinal_cmd_sub_ = create_subscription<seame_msgs::msg::LongitudinalCommand>(
     longitudinal_cmd_topic_, cmd_qos,
     std::bind(&GlobalControlNode::on_longitudinal_cmd, this, std::placeholders::_1));
+  // [SEAME_PATCH parking_cmd_split] parking 전용 longitudinal 구독.
+  parking_longitudinal_cmd_sub_ = create_subscription<seame_msgs::msg::LongitudinalCommand>(
+    parking_longitudinal_cmd_topic_, cmd_qos,
+    std::bind(&GlobalControlNode::on_parking_longitudinal_cmd, this, std::placeholders::_1));
   pause_sub_ = create_subscription<std_msgs::msg::Bool>(
     pause_topic_, cmd_qos,
     std::bind(&GlobalControlNode::on_external_pause, this, std::placeholders::_1));
@@ -108,8 +115,9 @@ GlobalControlNode::GlobalControlNode()
   if (control_debug_logs_) {
     RCLCPP_INFO(
       get_logger(),
-      "GlobalControl node ready | path=%s pose=%s long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
-      path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
+      "GlobalControl node ready | path=%s pose=%s long_cmd=%s parking_long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
+      path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(),
+      parking_longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
       lookahead_distance_, car_L, base_speed_);
   }
 }
@@ -502,6 +510,15 @@ void GlobalControlNode::on_longitudinal_cmd(
   if (!msg) return;
   latest_longitudinal_cmd_ = *msg;
   latest_longitudinal_cmd_stamp_ = this->now();
+}
+
+void GlobalControlNode::on_parking_longitudinal_cmd(
+  const seame_msgs::msg::LongitudinalCommand::SharedPtr msg)
+{
+  // [SEAME_PATCH parking_cmd_split] parking 전용 cmd 캐시 업데이트.
+  if (!msg) return;
+  latest_parking_longitudinal_cmd_ = *msg;
+  latest_parking_longitudinal_cmd_stamp_ = this->now();
 }
 
 void GlobalControlNode::on_external_pause(const std_msgs::msg::Bool::SharedPtr msg)
@@ -1823,17 +1840,31 @@ void GlobalControlNode::on_timer()
 
   // parking runtime mode에서는 explicit longitudinal command가 없으면 default speed를 다시 쓰지 않는다.
   double requested_speed = parking_mode_active_ ? 0.0 : base_speed_;
-  bool use_longitudinal_cmd = false;
-  if (latest_longitudinal_cmd_.has_value() && latest_longitudinal_cmd_stamp_.has_value()) {
-    const double age = (now - latest_longitudinal_cmd_stamp_.value()).seconds();
-    if (longitudinal_cmd_timeout_s_ <= 0.0 || (age >= 0.0 && age <= longitudinal_cmd_timeout_s_)) {
-      use_longitudinal_cmd = true;
+  auto is_cmd_fresh = [&](const std::optional<rclcpp::Time> & stamp_opt) -> bool {
+    if (!stamp_opt.has_value()) return false;
+    const double age = (now - stamp_opt.value()).seconds();
+    return (longitudinal_cmd_timeout_s_ <= 0.0 || (age >= 0.0 && age <= longitudinal_cmd_timeout_s_));
+  };
+
+  // [SEAME_PATCH parking_cmd_split]
+  // parking mode에서는 parking 전용 토픽만 사용하고, 그 외에는 기존 토픽만 사용한다.
+  const seame_msgs::msg::LongitudinalCommand * selected_long_cmd = nullptr;
+  if (parking_mode_active_) {
+    if (latest_parking_longitudinal_cmd_.has_value() &&
+        is_cmd_fresh(latest_parking_longitudinal_cmd_stamp_))
+    {
+      selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
+    }
+  } else {
+    if (latest_longitudinal_cmd_.has_value() && is_cmd_fresh(latest_longitudinal_cmd_stamp_)) {
+      selected_long_cmd = &latest_longitudinal_cmd_.value();
     }
   }
+  const bool use_longitudinal_cmd = (selected_long_cmd != nullptr);
 
   bool parking_reason_override = false;
   if (use_longitudinal_cmd) {
-    const auto & long_cmd = latest_longitudinal_cmd_.value();
+    const auto & long_cmd = *selected_long_cmd;
     if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
       requested_speed = 0.0;
     } else {
@@ -2005,6 +2036,9 @@ void GlobalControlNode::LoadParam()
       centerline_topic_   = node["center_line_topic"].as<std::string>();
     if (node["longitudinal_cmd_topic"])
       longitudinal_cmd_topic_ = node["longitudinal_cmd_topic"].as<std::string>();
+    // [SEAME_PATCH parking_cmd_split] parking 모드 전용 speed topic.
+    if (node["parking_longitudinal_cmd_topic"])
+      parking_longitudinal_cmd_topic_ = node["parking_longitudinal_cmd_topic"].as<std::string>();
     if (node["longitudinal_cmd_timeout_s"])
       longitudinal_cmd_timeout_s_ = node["longitudinal_cmd_timeout_s"].as<double>();
     if (node["control_pause_topic"])

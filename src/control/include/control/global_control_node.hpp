@@ -56,6 +56,8 @@ private:
   void on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
   void on_centerline(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void on_longitudinal_cmd(const seame_msgs::msg::LongitudinalCommand::SharedPtr msg);
+  // [SEAME_PATCH parking_cmd_split] Parking mode 전용 longitudinal 입력 콜백.
+  void on_parking_longitudinal_cmd(const seame_msgs::msg::LongitudinalCommand::SharedPtr msg);
   void on_external_pause(const std_msgs::msg::Bool::SharedPtr msg);
   void on_parking_mode_enter(const std_msgs::msg::Bool::SharedPtr msg);
   void on_parking_mode_exit(const std_msgs::msg::Bool::SharedPtr msg);
@@ -156,6 +158,8 @@ private:
   std::string cmd_topic_  = "/ackermann_cmd";
   std::string centerline_topic_ = "/center_line_points";
   std::string longitudinal_cmd_topic_ = "/longitudinal_cmd";
+  // [SEAME_PATCH parking_cmd_split] Parking mode에서만 읽는 별도 longitudinal 토픽.
+  std::string parking_longitudinal_cmd_topic_ = "/longitudinal_cmd/parking";
   double longitudinal_cmd_timeout_s_ = 0.8;
   std::string pause_topic_ = "/parking/control_pause";
   std::string parking_mode_enter_topic_ = "/parking/mode_enter";
@@ -300,6 +304,9 @@ private:
   std::optional<geometry_msgs::msg::PoseStamped> latest_pose_;
   std::optional<seame_msgs::msg::LongitudinalCommand> latest_longitudinal_cmd_;
   std::optional<rclcpp::Time> latest_longitudinal_cmd_stamp_;
+  // [SEAME_PATCH parking_cmd_split] parking 모드 전용 latest cmd 캐시.
+  std::optional<seame_msgs::msg::LongitudinalCommand> latest_parking_longitudinal_cmd_;
+  std::optional<rclcpp::Time> latest_parking_longitudinal_cmd_stamp_;
   std::uint64_t last_path_signature_{0ULL};
   bool has_path_signature_{false};
   int prev_path_size_{-1};   // path 교체 감지용 (patch 케이스와 parking 케이스 구분)
@@ -309,6 +316,8 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr centerline_sub_;
   rclcpp::Subscription<seame_msgs::msg::LongitudinalCommand>::SharedPtr longitudinal_cmd_sub_;
+  // [SEAME_PATCH parking_cmd_split] parking 전용 longitudinal subscriber.
+  rclcpp::Subscription<seame_msgs::msg::LongitudinalCommand>::SharedPtr parking_longitudinal_cmd_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr pause_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_exit_sub_;
