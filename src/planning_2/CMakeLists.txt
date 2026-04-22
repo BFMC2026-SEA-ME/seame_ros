@@ -33,7 +33,7 @@ if(BUILD_TESTING)
 endif()
 
 
-install(DIRECTORY config maps DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY config  DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS
   scripts/edge_tracker.py
   scripts/obstacle_path_patcher.py
