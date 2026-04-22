@@ -97,6 +97,7 @@ def _build_runtime_nodes(
             "use_gps": LaunchConfiguration("use_gps"),
             "publish_visual_debug_topics": use_rviz,
         }],
+        remappings=[('/global_path', '/control_path')],
     )
 
     map_making = Node(
@@ -148,7 +149,7 @@ def _build_runtime_nodes(
             "use_sim_time": use_sim_time,
             "config_file": config_path,
             "pose_topic": "/global_pose",
-            "path_topic": "/global_path",
+            "path_topic": "/control_path",
             "planning_mode": LaunchConfiguration("planning_mode"),
             "parking_mode_enter_topic": LaunchConfiguration("planning_parking_mode_enter_topic"),
             "parking_mode_exit_topic": LaunchConfiguration("planning_parking_mode_exit_topic"),
