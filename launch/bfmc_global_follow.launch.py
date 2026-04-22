@@ -98,6 +98,15 @@ def _build_runtime_nodes(
             "use_gps": LaunchConfiguration("use_gps"),
             "publish_visual_debug_topics": use_rviz,
         }],
+        # lane_pf_localizer는 /global_path 를 구독하여 poses[0]을 path_start_로
+        # 저장하고 map→odom 초기화에 사용한다. X6 이후 /global_path = cached_path_
+        # (CSV 원본)이라 poses[0]이 CSV 시작점으로 고정 → manual_start 무시됨.
+        # /control_path는 connector+cached 병합이므로 poses[0] = manual_start.
+        # pf_localizer의 config(LanePF.yaml의 global_path_topic)는 ROS 파라미터로
+        # override 불가 (YAML 하드코딩). 따라서 topic remapping으로 해결:
+        # subscribe /global_path → 실제로는 /control_path 수신.
+        # 자세한 논거는 0421_research/manual_start_regression_after_x6.md.
+        remappings=[('/global_path', '/control_path')],
     )
 
     map_making = Node(
@@ -112,26 +121,38 @@ def _build_runtime_nodes(
         }],
     )
 
+    # patch 파라미터 yaml — global_planning이 in-process patch를 수행하므로
+    # planning_2 package share에서 가져옴.
+    # (0422_research/workspace_merge_plan.md 참조: lab_ws → seame_ros 통합)
+    patcher_yaml_path = os.path.join(
+        get_package_share_directory("planning_2"),
+        "config",
+        "obstacle_path_patcher.yaml",
+    )
+
     planning_node = Node(
         package="planning",
         executable="global_planning",
         name="global_planning_node",
         output="screen",
-        parameters=[{
-            "use_sim_time": use_sim_time,
-            "config_file": config_path,
-            "use_gps": LaunchConfiguration("use_gps"),
-            "planning_manual_start_enabled": manual_start_enabled,
-            "planning_manual_start_x": manual_start_x,
-            "planning_manual_start_y": manual_start_y,
-            "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
-            "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
-            "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
-            "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
-            "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
-            "planning_mode": LaunchConfiguration("planning_mode"),
-            "publish_start_goal_markers": use_rviz,
-        }],
+        parameters=[
+            patcher_yaml_path,
+            {
+                "use_sim_time": use_sim_time,
+                "config_file": config_path,
+                "use_gps": LaunchConfiguration("use_gps"),
+                "planning_manual_start_enabled": manual_start_enabled,
+                "planning_manual_start_x": manual_start_x,
+                "planning_manual_start_y": manual_start_y,
+                "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
+                "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
+                "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
+                "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
+                "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
+                "planning_mode": LaunchConfiguration("planning_mode"),
+                "publish_start_goal_markers": use_rviz,
+            },
+        ],
     )
 
     control_node = Node(
@@ -143,7 +164,7 @@ def _build_runtime_nodes(
             "use_sim_time": use_sim_time,
             "config_file": config_path,
             "pose_topic": "/global_pose",
-            "path_topic": "/global_path",
+            "path_topic": "/control_path",
             "planning_mode": LaunchConfiguration("planning_mode"),
             "publish_markers": use_rviz,
             "control_debug_logs": LaunchConfiguration("control_debug_logs"),

@@ -1,0 +1,564 @@
+#!/usr/bin/env python3
+# coding: utf-8
+"""Config + parameter utilities for obstacle_roi_filter."""
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List
+
+
+@dataclass(frozen=True)
+class ObstacleRoiFilterConfig:
+    # ---- topics ----
+    detections_topic: str = "/yolo/detections"
+    longitudinal_cmd_topic: str = "/longitudinal_cmd"
+    debug_topic: str = "/obstacle_roi_debug"
+    publish_debug_topic: bool = True
+    detection_event_topic: str = "/obstacle_roi/event_xy"
+    publish_detection_event_topic: bool = True
+    publish_locked_obstacle_markers: bool = True
+    locked_obstacle_marker_topic: str = "/locked_obstacle_markers"
+    locked_marker_use_fixed_box: bool = False
+    locked_marker_box_length_m: float = 0.37
+    locked_marker_box_width_m: float = 0.20
+    locked_marker_box_height_m: float = 0.18
+    locked_obstacle_state_topic: str = "/planning/locked_obstacle_state"
+    persist_locked_obstacle_history: bool = True
+    locked_obstacle_history_max_markers: int = 20
+    publish_car_blocking_window_markers: bool = True
+    car_blocking_window_marker_topic: str = "/car_blocking_window_markers"
+    car_blocking_window_lifetime_sec: float = 0.40
+    car_blocking_window_ds: float = 0.05
+    car_blocking_window_show_rejected: bool = True
+    control_path_topic: str = ""
+    blocking_reference_path_topic: str = ""
+    control_path_file: str = ""
+    control_path_file_frame: str = "map"
+    blocking_reference_path_file: str = ""
+    blocking_reference_path_file_frame: str = "map"
+    static_blocking_reference_priority: bool = True
+    # Legacy aliases (kept for backward compatibility)
+    path_topic: str = ""
+    fallback_path_topic: str = "/global_path"
+    path_tracking_state_topic: str = "/path_tracking_state"
+    # Zone 일원화: edge_tracker가 발행하는 /in_lane_change_zone (Bool)을 single source of
+    # truth로 사용. 빈 문자열이면 PathTrackingState.in_lane_change_zone 방식 유지.
+    lane_change_zone_bool_topic: str = "/in_lane_change_zone"
+    lane_change_zone_bool_timeout_sec: float = 0.5
+    control_lookahead_state_topic: str = "/control/lookahead_state"
+    pf_pose_topic: str = "/global_pose"
+    traffic_color_topic: str = "/traffic_color_nearest"
+
+    # ---- behavior / timing ----
+    prefer_local_path: bool = True
+    use_path_roi: bool = False
+    local_path_timeout_sec: float = 1.0
+    near_path_enabled: bool = True
+    near_path_backtrack_m: float = 0.5
+    near_path_forward_m: float = 6.0
+    near_path_resample_ds: float = 0.05
+    near_path_min_span_m: float = 0.8
+    use_path_state_progress: bool = False
+    use_control_lookahead_reference: bool = True
+    control_lookahead_state_timeout_sec: float = 0.15
+    control_lookahead_require_tracking_mode: bool = True
+    control_target_corridor_enable: bool = False
+    control_target_corridor_margin_m: float = 0.25
+    path_state_timeout_sec: float = 0.25
+    path_state_max_distance_to_path_m: float = 0.35
+    path_state_max_s_deviation_m: float = 2.0
+    path_state_force_path_index_progress: bool = False
+    progress_regression_reset_m: float = 0.3
+    detections_timeout_sec: float = 0.8
+    publish_rate_hz: float = 20.0
+
+    # ---- geometry / ROI ----
+    lane_width_m: float = 0.35
+    roi_margin_m: float = 0.05
+    path_stop_roi_margin_m: float = 0.08
+    s_min: float = 0.01
+    s_max: float = 2.0
+    path_stop_s_max: float = 0.8
+    search_window: int = 200
+    resample_ds: float = 0.05
+    sign_roi_x_m: float = 1.2
+    lights_roi_x_m: float = 0.7
+    sign_roi_y_m: float = 1.6
+    crosswalk_release_margin_m: float = 1.0
+    crosswalk_fallback_distance_m: float = 1.5
+    bl_x_min: float = 0.0
+    bl_x_max: float = 1.5
+    bl_y_half: float = 0.3
+
+    # ---- class ids ----
+    lane_change_class_ids: List[int] = field(default_factory=lambda: [12])
+    lights_class_ids: List[int] = field(default_factory=lambda: [9])
+    stop_class_ids: List[int] = field(default_factory=lambda: [2])
+    highway_enter_class_ids: List[int] = field(default_factory=lambda: [1])
+    highway_exit_class_ids: List[int] = field(default_factory=lambda: [7])
+    crosswalk_class_ids: List[int] = field(default_factory=lambda: [5])
+    path_stop_class_ids: List[int] = field(default_factory=lambda: [11])
+    park_class_ids: List[int] = field(default_factory=lambda: [4])
+
+    # ---- vehicle-on-path reasoning ----
+    car_class_id: int = 12
+    car_min_score: float = 0.70
+    car_box_length_m: float = 0.40
+    car_box_width_m: float = 0.20
+    car_box_height_m: float = 0.18
+    rear_anchor_shift_ratio: float = 0.5
+    car_max_projection_distance_m: float = 0.50
+    car_max_range_m: float = 1.50
+    car_min_s_ahead_m: float = 0.05
+    car_blocking_s_max_m: float = 2.00
+    car_require_forward_detection: bool = True
+    car_min_forward_x_m: float = 0.05
+    car_min_confirm_frames: int = 2
+    car_track_timeout_sec: float = 0.40
+    car_track_match_distance_m: float = 0.45
+    car_current_lane_half_width_m: float = 0.18
+    car_width_overlap_margin_m: float = 0.02
+    car_min_lane_overlap_m: float = 0.10
+    car_blocking_confirm_frames: int = 3
+    car_projection_use_path_order: bool = True
+    car_projection_backtrack_m: float = 0.20
+    car_projection_forward_m: float = 6.00
+    # lateral(d) stabilization for vehicle ROI
+    car_d_lpf_alpha: float = 0.35
+    car_lane_hysteresis_m: float = 0.03
+    car_d_outlier_jump_m: float = 0.18
+    car_d_outlier_hold_sec: float = 0.20
+
+    # ---- confirmation / holding ----
+    lane_change_trigger_mode: str = "hybrid"  # "hybrid" | "blocking_only"
+    lane_change_confirm_frames: int = 1
+    stop_confirm_frames: int = 1
+    crosswalk_confirm_frames: int = 1
+    lane_change_max_hold_sec: float = 2.0
+    mission_event_hold_sec: float = 0.5
+    stop_hold_sec: float = 4.0
+    stop_cooldown_sec: float = 4.0
+    crosswalk_max_hold_sec: float = 5.0
+    # detection miss 후 front_blocking_count를 보존할 시간(초). 0.0이면 즉시 리셋.
+    blocking_count_hold_sec: float = 0.0
+    # Point-ROI Trigger: 장애물 미감지 프레임에서 locked 상태를 유지할 시간(초).
+    # Tracking ID 없이 Hold Timer만으로 노이즈를 흡수한다.
+    obstacle_hold_sec: float = 0.4
+
+    # Phase 1 tracking feature flag. true면 /perception/tracked_objects 기반 경로
+    # 사용, false면 기존 _extract_vehicle_obstacles 경로 유지.
+    use_tracked_objects: bool = False
+    tracked_objects_topic: str = "/perception/tracked_objects"
+    tracked_car_class_id: int = 12
+    # tracking_node 메시지가 이 시간 이상 미수신이면 legacy 경로로 fallback.
+    tracked_obj_stale_timeout_sec: float = 1.0
+    blocking_vehicle_stop_outside_zone_enabled: bool = False
+    blocking_suppress_after_lane_change_sec: float = 8.0
+    use_locked_obstacle_logic: bool = True
+    locked_obstacle_timeout_sec: float = 1.0
+    lock_on_start_timeout_sec: float = 1.0
+    locked_obstacle_candidate_s_max: float = 1.3
+    locked_pass_margin_m: float = 0.2
+    original_lane_clear_confirm_frames: int = 3
+    original_lane_band_half_width_m: float = 0.18
+    original_lane_forward_check_s_min: float = 0.05
+    original_lane_forward_check_s_max: float = 0.9
+    lights_stop_enabled: bool = False
+    traffic_light_stop_colors: List[int] = field(default_factory=lambda: [0, 1])
+    cruise_target_speed: float = 25.0
+    crosswalk_target_speed: float = 20.0
+    parking_target_speed: float = 20.0
+    highway_target_speed: float = 40.0
+    detection_event_cooldown_sec: float = 6.0
+    detection_event_pos_quant_m: float = 0.12
+    detection_event_neighbor_cells: int = 1
+    pose_sync_tolerance_sec: float = 0.12
+    pose_buffer_sec: float = 2.0
+
+
+def _normalize_int_list(value: Any) -> List[int]:
+    """Match original behavior: accept str/list/single."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        tokens = [t for t in value.replace(",", " ").split() if t]
+        return [int(t) for t in tokens]
+    if isinstance(value, (list, tuple)):
+        out: List[int] = []
+        for v in value:
+            try:
+                out.append(int(v))
+            except (TypeError, ValueError):
+                continue
+        return out
+    try:
+        return [int(value)]
+    except (TypeError, ValueError):
+        return []
+
+
+def defaults_dict() -> Dict[str, Any]:
+    cfg = ObstacleRoiFilterConfig()
+    return {**cfg.__dict__}
+
+
+def declare_params(node) -> None:
+    for k, v in defaults_dict().items():
+        node.declare_parameter(k, v)
+
+
+def load_config(node) -> ObstacleRoiFilterConfig:
+    gp = lambda name: node.get_parameter(name).value
+    default_cfg = ObstacleRoiFilterConfig()
+
+    control_path_topic = str(gp("control_path_topic")).strip()
+    if not control_path_topic:
+        control_path_topic = str(gp("path_topic")).strip()
+    # 최종 폴백 없음 — 양쪽 다 빈 문자열이면 구독하지 않는다
+
+    blocking_reference_path_topic = str(gp("blocking_reference_path_topic")).strip()
+    if not blocking_reference_path_topic:
+        blocking_reference_path_topic = str(gp("fallback_path_topic")).strip()
+    if not blocking_reference_path_topic:
+        blocking_reference_path_topic = str(default_cfg.fallback_path_topic)
+
+    cfg = ObstacleRoiFilterConfig(
+        # topics
+        detections_topic=str(gp("detections_topic")),
+        longitudinal_cmd_topic=str(gp("longitudinal_cmd_topic")),
+        debug_topic=str(gp("debug_topic")),
+        publish_debug_topic=bool(gp("publish_debug_topic")),
+        detection_event_topic=str(gp("detection_event_topic")),
+        publish_detection_event_topic=bool(gp("publish_detection_event_topic")),
+        publish_locked_obstacle_markers=bool(gp("publish_locked_obstacle_markers")),
+        locked_obstacle_marker_topic=str(gp("locked_obstacle_marker_topic")),
+        locked_marker_use_fixed_box=bool(gp("locked_marker_use_fixed_box")),
+        locked_marker_box_length_m=float(gp("locked_marker_box_length_m")),
+        locked_marker_box_width_m=float(gp("locked_marker_box_width_m")),
+        locked_marker_box_height_m=float(gp("locked_marker_box_height_m")),
+        locked_obstacle_state_topic=str(gp("locked_obstacle_state_topic")),
+        persist_locked_obstacle_history=bool(gp("persist_locked_obstacle_history")),
+        locked_obstacle_history_max_markers=int(
+            gp("locked_obstacle_history_max_markers")
+        ),
+        publish_car_blocking_window_markers=bool(
+            gp("publish_car_blocking_window_markers")
+        ),
+        car_blocking_window_marker_topic=str(gp("car_blocking_window_marker_topic")),
+        car_blocking_window_lifetime_sec=float(gp("car_blocking_window_lifetime_sec")),
+        car_blocking_window_ds=float(gp("car_blocking_window_ds")),
+        car_blocking_window_show_rejected=bool(
+            gp("car_blocking_window_show_rejected")
+        ),
+        control_path_topic=str(control_path_topic),
+        blocking_reference_path_topic=str(blocking_reference_path_topic),
+        control_path_file=str(gp("control_path_file")).strip(),
+        control_path_file_frame=str(gp("control_path_file_frame")).strip(),
+        blocking_reference_path_file=str(gp("blocking_reference_path_file")).strip(),
+        blocking_reference_path_file_frame=str(
+            gp("blocking_reference_path_file_frame")
+        ).strip(),
+        static_blocking_reference_priority=bool(
+            gp("static_blocking_reference_priority")
+        ),
+        path_topic=str(gp("path_topic")),
+        fallback_path_topic=str(gp("fallback_path_topic")),
+        path_tracking_state_topic=str(gp("path_tracking_state_topic")),
+        lane_change_zone_bool_topic=str(gp("lane_change_zone_bool_topic")),
+        lane_change_zone_bool_timeout_sec=float(
+            gp("lane_change_zone_bool_timeout_sec")
+        ),
+        control_lookahead_state_topic=str(gp("control_lookahead_state_topic")),
+        pf_pose_topic=str(gp("pf_pose_topic")),
+        traffic_color_topic=str(gp("traffic_color_topic")),
+
+        # behavior/timing
+        prefer_local_path=bool(gp("prefer_local_path")),
+        use_path_roi=bool(gp("use_path_roi")),
+        local_path_timeout_sec=float(gp("local_path_timeout_sec")),
+        near_path_enabled=bool(gp("near_path_enabled")),
+        near_path_backtrack_m=float(gp("near_path_backtrack_m")),
+        near_path_forward_m=float(gp("near_path_forward_m")),
+        near_path_resample_ds=float(gp("near_path_resample_ds")),
+        near_path_min_span_m=float(gp("near_path_min_span_m")),
+        use_path_state_progress=bool(gp("use_path_state_progress")),
+        use_control_lookahead_reference=bool(gp("use_control_lookahead_reference")),
+        control_lookahead_state_timeout_sec=float(
+            gp("control_lookahead_state_timeout_sec")
+        ),
+        control_lookahead_require_tracking_mode=bool(
+            gp("control_lookahead_require_tracking_mode")
+        ),
+        control_target_corridor_enable=bool(gp("control_target_corridor_enable")),
+        control_target_corridor_margin_m=float(
+            gp("control_target_corridor_margin_m")
+        ),
+        path_state_timeout_sec=float(gp("path_state_timeout_sec")),
+        path_state_max_distance_to_path_m=float(
+            gp("path_state_max_distance_to_path_m")
+        ),
+        path_state_max_s_deviation_m=float(gp("path_state_max_s_deviation_m")),
+        path_state_force_path_index_progress=bool(
+            gp("path_state_force_path_index_progress")
+        ),
+        progress_regression_reset_m=float(gp("progress_regression_reset_m")),
+        detections_timeout_sec=float(gp("detections_timeout_sec")),
+        publish_rate_hz=float(gp("publish_rate_hz")),
+
+        # geometry/ROI
+        lane_width_m=float(gp("lane_width_m")),
+        roi_margin_m=float(gp("roi_margin_m")),
+        path_stop_roi_margin_m=float(gp("path_stop_roi_margin_m")),
+        s_min=float(gp("s_min")),
+        s_max=float(gp("s_max")),
+        path_stop_s_max=float(gp("path_stop_s_max")),
+        search_window=int(gp("search_window")),
+        resample_ds=float(gp("resample_ds")),
+        sign_roi_x_m=float(gp("sign_roi_x_m")),
+        lights_roi_x_m=float(gp("lights_roi_x_m")),
+        sign_roi_y_m=float(gp("sign_roi_y_m")),
+        crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
+        crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
+        bl_x_min=float(gp("bl_x_min")),
+        bl_x_max=float(gp("bl_x_max")),
+        bl_y_half=float(gp("bl_y_half")),
+
+        # class ids (normalized)
+        lane_change_class_ids=_normalize_int_list(gp("lane_change_class_ids")),
+        lights_class_ids=_normalize_int_list(gp("lights_class_ids")),
+        stop_class_ids=_normalize_int_list(gp("stop_class_ids")),
+        highway_enter_class_ids=_normalize_int_list(gp("highway_enter_class_ids")),
+        highway_exit_class_ids=_normalize_int_list(gp("highway_exit_class_ids")),
+        crosswalk_class_ids=_normalize_int_list(gp("crosswalk_class_ids")),
+        path_stop_class_ids=_normalize_int_list(gp("path_stop_class_ids")),
+        park_class_ids=_normalize_int_list(gp("park_class_ids")),
+
+        # vehicle-on-path reasoning
+        car_class_id=int(gp("car_class_id")),
+        car_min_score=float(gp("car_min_score")),
+        car_box_length_m=float(gp("car_box_length_m")),
+        car_box_width_m=float(gp("car_box_width_m")),
+        car_box_height_m=float(gp("car_box_height_m")),
+        rear_anchor_shift_ratio=float(gp("rear_anchor_shift_ratio")),
+        car_max_projection_distance_m=float(gp("car_max_projection_distance_m")),
+        car_max_range_m=float(gp("car_max_range_m")),
+        car_min_s_ahead_m=float(gp("car_min_s_ahead_m")),
+        car_blocking_s_max_m=float(gp("car_blocking_s_max_m")),
+        car_require_forward_detection=bool(gp("car_require_forward_detection")),
+        car_min_forward_x_m=float(gp("car_min_forward_x_m")),
+        car_min_confirm_frames=int(gp("car_min_confirm_frames")),
+        car_track_timeout_sec=float(gp("car_track_timeout_sec")),
+        car_track_match_distance_m=float(gp("car_track_match_distance_m")),
+        car_current_lane_half_width_m=float(gp("car_current_lane_half_width_m")),
+        car_width_overlap_margin_m=float(gp("car_width_overlap_margin_m")),
+        car_min_lane_overlap_m=float(gp("car_min_lane_overlap_m")),
+        car_blocking_confirm_frames=int(gp("car_blocking_confirm_frames")),
+        car_projection_use_path_order=bool(gp("car_projection_use_path_order")),
+        car_projection_backtrack_m=float(gp("car_projection_backtrack_m")),
+        car_projection_forward_m=float(gp("car_projection_forward_m")),
+        car_d_lpf_alpha=float(gp("car_d_lpf_alpha")),
+        car_lane_hysteresis_m=float(gp("car_lane_hysteresis_m")),
+        car_d_outlier_jump_m=float(gp("car_d_outlier_jump_m")),
+        car_d_outlier_hold_sec=float(gp("car_d_outlier_hold_sec")),
+
+        # confirmation/holding
+        lane_change_trigger_mode=str(gp("lane_change_trigger_mode")),
+        lane_change_confirm_frames=int(gp("lane_change_confirm_frames")),
+        stop_confirm_frames=int(gp("stop_confirm_frames")),
+        crosswalk_confirm_frames=int(gp("crosswalk_confirm_frames")),
+        lane_change_max_hold_sec=float(gp("lane_change_max_hold_sec")),
+        mission_event_hold_sec=float(gp("mission_event_hold_sec")),
+        stop_hold_sec=float(gp("stop_hold_sec")),
+        stop_cooldown_sec=float(gp("stop_cooldown_sec")),
+        crosswalk_max_hold_sec=float(gp("crosswalk_max_hold_sec")),
+        blocking_count_hold_sec=float(gp("blocking_count_hold_sec")),
+        obstacle_hold_sec=float(gp("obstacle_hold_sec")),
+        use_tracked_objects=bool(gp("use_tracked_objects")),
+        tracked_objects_topic=str(gp("tracked_objects_topic")),
+        tracked_car_class_id=int(gp("tracked_car_class_id")),
+        tracked_obj_stale_timeout_sec=float(gp("tracked_obj_stale_timeout_sec")),
+        blocking_vehicle_stop_outside_zone_enabled=bool(
+            gp("blocking_vehicle_stop_outside_zone_enabled")
+        ),
+        blocking_suppress_after_lane_change_sec=float(
+            gp("blocking_suppress_after_lane_change_sec")
+        ),
+        use_locked_obstacle_logic=bool(gp("use_locked_obstacle_logic")),
+        locked_obstacle_timeout_sec=float(gp("locked_obstacle_timeout_sec")),
+        lock_on_start_timeout_sec=float(gp("lock_on_start_timeout_sec")),
+        locked_obstacle_candidate_s_max=float(gp("locked_obstacle_candidate_s_max")),
+        locked_pass_margin_m=float(gp("locked_pass_margin_m")),
+        original_lane_clear_confirm_frames=int(
+            gp("original_lane_clear_confirm_frames")
+        ),
+        original_lane_band_half_width_m=float(gp("original_lane_band_half_width_m")),
+        original_lane_forward_check_s_min=float(
+            gp("original_lane_forward_check_s_min")
+        ),
+        original_lane_forward_check_s_max=float(
+            gp("original_lane_forward_check_s_max")
+        ),
+        lights_stop_enabled=bool(gp("lights_stop_enabled")),
+        traffic_light_stop_colors=_normalize_int_list(gp("traffic_light_stop_colors")),
+        cruise_target_speed=float(gp("cruise_target_speed")),
+        crosswalk_target_speed=float(gp("crosswalk_target_speed")),
+        parking_target_speed=float(gp("parking_target_speed")),
+        highway_target_speed=float(gp("highway_target_speed")),
+        detection_event_cooldown_sec=float(gp("detection_event_cooldown_sec")),
+        detection_event_pos_quant_m=float(gp("detection_event_pos_quant_m")),
+        detection_event_neighbor_cells=int(gp("detection_event_neighbor_cells")),
+        pose_sync_tolerance_sec=float(gp("pose_sync_tolerance_sec")),
+        pose_buffer_sec=float(gp("pose_buffer_sec")),
+    )
+    validate_config(cfg)
+    return cfg
+
+
+def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
+    if cfg.lane_width_m <= 0.0:
+        raise ValueError("lane_width_m must be > 0")
+    if cfg.s_min >= cfg.s_max:
+        raise ValueError("s_min must be < s_max")
+    if cfg.sign_roi_x_m < 0.0:
+        raise ValueError("sign_roi_x_m must be >= 0")
+    if cfg.lights_roi_x_m < 0.0:
+        raise ValueError("lights_roi_x_m must be >= 0")
+    if cfg.sign_roi_y_m < 0.0:
+        raise ValueError("sign_roi_y_m must be >= 0")
+    if cfg.crosswalk_release_margin_m < 0.0:
+        raise ValueError("crosswalk_release_margin_m must be >= 0")
+    if cfg.crosswalk_fallback_distance_m < 0.0:
+        raise ValueError("crosswalk_fallback_distance_m must be >= 0")
+    if cfg.bl_x_min > cfg.bl_x_max:
+        raise ValueError("bl_x_min must be <= bl_x_max")
+    if cfg.bl_y_half < 0.0:
+        raise ValueError("bl_y_half must be >= 0")
+    if cfg.car_min_score < 0.0:
+        raise ValueError("car_min_score must be >= 0")
+    if cfg.car_box_length_m <= 0.0:
+        raise ValueError("car_box_length_m must be > 0")
+    if cfg.car_box_width_m <= 0.0:
+        raise ValueError("car_box_width_m must be > 0")
+    if cfg.car_box_height_m <= 0.0:
+        raise ValueError("car_box_height_m must be > 0")
+    if cfg.rear_anchor_shift_ratio < 0.0:
+        raise ValueError("rear_anchor_shift_ratio must be >= 0")
+    if cfg.car_max_projection_distance_m < 0.0:
+        raise ValueError("car_max_projection_distance_m must be >= 0")
+    if cfg.car_max_range_m < 0.0:
+        raise ValueError("car_max_range_m must be >= 0")
+    if cfg.car_min_s_ahead_m < 0.0:
+        raise ValueError("car_min_s_ahead_m must be >= 0")
+    if cfg.car_blocking_s_max_m < cfg.car_min_s_ahead_m:
+        raise ValueError("car_blocking_s_max_m must be >= car_min_s_ahead_m")
+    if cfg.car_min_forward_x_m < 0.0:
+        raise ValueError("car_min_forward_x_m must be >= 0")
+    if cfg.car_min_confirm_frames < 1:
+        raise ValueError("car_min_confirm_frames must be >= 1")
+    if cfg.car_track_timeout_sec < 0.0:
+        raise ValueError("car_track_timeout_sec must be >= 0")
+    if cfg.car_track_match_distance_m < 0.0:
+        raise ValueError("car_track_match_distance_m must be >= 0")
+    if cfg.car_current_lane_half_width_m < 0.0:
+        raise ValueError("car_current_lane_half_width_m must be >= 0")
+    if cfg.car_width_overlap_margin_m < 0.0:
+        raise ValueError("car_width_overlap_margin_m must be >= 0")
+    if cfg.car_min_lane_overlap_m < 0.0:
+        raise ValueError("car_min_lane_overlap_m must be >= 0")
+    if cfg.car_blocking_confirm_frames < 1:
+        raise ValueError("car_blocking_confirm_frames must be >= 1")
+    if cfg.car_projection_backtrack_m < 0.0:
+        raise ValueError("car_projection_backtrack_m must be >= 0")
+    if cfg.car_projection_forward_m < 0.0:
+        raise ValueError("car_projection_forward_m must be >= 0")
+    if not (0.0 <= cfg.car_d_lpf_alpha <= 1.0):
+        raise ValueError("car_d_lpf_alpha must be in [0, 1]")
+    if cfg.car_lane_hysteresis_m < 0.0:
+        raise ValueError("car_lane_hysteresis_m must be >= 0")
+    if cfg.car_d_outlier_jump_m < 0.0:
+        raise ValueError("car_d_outlier_jump_m must be >= 0")
+    if cfg.car_d_outlier_hold_sec < 0.0:
+        raise ValueError("car_d_outlier_hold_sec must be >= 0")
+    if cfg.blocking_count_hold_sec < 0.0:
+        raise ValueError("blocking_count_hold_sec must be >= 0")
+    if cfg.obstacle_hold_sec < 0.0:
+        raise ValueError("obstacle_hold_sec must be >= 0")
+    if cfg.lane_change_trigger_mode not in ("hybrid", "blocking_only"):
+        raise ValueError(
+            "lane_change_trigger_mode must be either 'hybrid' or 'blocking_only'"
+        )
+    if cfg.locked_marker_box_length_m <= 0.0:
+        raise ValueError("locked_marker_box_length_m must be > 0")
+    if cfg.locked_marker_box_width_m <= 0.0:
+        raise ValueError("locked_marker_box_width_m must be > 0")
+    if cfg.locked_marker_box_height_m <= 0.0:
+        raise ValueError("locked_marker_box_height_m must be > 0")
+    if cfg.locked_obstacle_history_max_markers < 0:
+        raise ValueError("locked_obstacle_history_max_markers must be >= 0")
+    if cfg.path_state_timeout_sec < 0.0:
+        raise ValueError("path_state_timeout_sec must be >= 0")
+    if cfg.control_lookahead_state_timeout_sec < 0.0:
+        raise ValueError("control_lookahead_state_timeout_sec must be >= 0")
+    if cfg.control_target_corridor_margin_m < 0.0:
+        raise ValueError("control_target_corridor_margin_m must be >= 0")
+    if cfg.near_path_backtrack_m < 0.0:
+        raise ValueError("near_path_backtrack_m must be >= 0")
+    if cfg.near_path_forward_m < 0.0:
+        raise ValueError("near_path_forward_m must be >= 0")
+    if cfg.near_path_resample_ds <= 0.0:
+        raise ValueError("near_path_resample_ds must be > 0")
+    if cfg.near_path_min_span_m < 0.0:
+        raise ValueError("near_path_min_span_m must be >= 0")
+    if cfg.path_state_max_distance_to_path_m < 0.0:
+        raise ValueError("path_state_max_distance_to_path_m must be >= 0")
+    if cfg.path_state_max_s_deviation_m < 0.0:
+        raise ValueError("path_state_max_s_deviation_m must be >= 0")
+    if cfg.progress_regression_reset_m < 0.0:
+        raise ValueError("progress_regression_reset_m must be >= 0")
+    if cfg.car_blocking_window_lifetime_sec < 0.0:
+        raise ValueError("car_blocking_window_lifetime_sec must be >= 0")
+    if cfg.car_blocking_window_ds <= 0.0:
+        raise ValueError("car_blocking_window_ds must be > 0")
+    if cfg.locked_obstacle_timeout_sec < 0.0:
+        raise ValueError("locked_obstacle_timeout_sec must be >= 0")
+    if cfg.blocking_suppress_after_lane_change_sec < 0.0:
+        raise ValueError("blocking_suppress_after_lane_change_sec must be >= 0")
+    if cfg.lock_on_start_timeout_sec < 0.0:
+        raise ValueError("lock_on_start_timeout_sec must be >= 0")
+    if cfg.locked_obstacle_candidate_s_max < 0.0:
+        raise ValueError("locked_obstacle_candidate_s_max must be >= 0")
+    if cfg.locked_pass_margin_m < 0.0:
+        raise ValueError("locked_pass_margin_m must be >= 0")
+    if cfg.original_lane_clear_confirm_frames < 1:
+        raise ValueError("original_lane_clear_confirm_frames must be >= 1")
+    if cfg.original_lane_band_half_width_m < 0.0:
+        raise ValueError("original_lane_band_half_width_m must be >= 0")
+    if cfg.original_lane_forward_check_s_min < 0.0:
+        raise ValueError("original_lane_forward_check_s_min must be >= 0")
+    if (
+        cfg.original_lane_forward_check_s_max
+        < cfg.original_lane_forward_check_s_min
+    ):
+        raise ValueError(
+            "original_lane_forward_check_s_max must be >= original_lane_forward_check_s_min"
+        )
+    for color in cfg.traffic_light_stop_colors:
+        if color not in (0, 1, 2):
+            raise ValueError("traffic_light_stop_colors values must be 0, 1, or 2")
+    if cfg.cruise_target_speed < 0.0:
+        raise ValueError("cruise_target_speed must be >= 0")
+    if cfg.crosswalk_target_speed < 0.0:
+        raise ValueError("crosswalk_target_speed must be >= 0")
+    if cfg.parking_target_speed < 0.0:
+        raise ValueError("parking_target_speed must be >= 0")
+    if cfg.highway_target_speed < 0.0:
+        raise ValueError("highway_target_speed must be >= 0")
+    if cfg.detection_event_cooldown_sec < 0.0:
+        raise ValueError("detection_event_cooldown_sec must be >= 0")
+    if cfg.detection_event_pos_quant_m < 0.0:
+        raise ValueError("detection_event_pos_quant_m must be >= 0")
+    if cfg.detection_event_neighbor_cells < 0:
+        raise ValueError("detection_event_neighbor_cells must be >= 0")
+    if cfg.pose_sync_tolerance_sec < 0.0:
+        raise ValueError("pose_sync_tolerance_sec must be >= 0")
+    if cfg.pose_buffer_sec < 0.0:
+        raise ValueError("pose_buffer_sec must be >= 0")

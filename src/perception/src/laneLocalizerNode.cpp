@@ -3137,8 +3137,38 @@ private:
 
     path_start_ = path_points_.front();
     path_start_valid_ = true;
+
+    // 진단: path_callback에서 path_start 상태 확인. manual_start 회귀 디버깅용.
+    static bool path_cb_first_log = false;
+    if (!path_cb_first_log) {
+      RCLCPP_INFO(
+        this->get_logger(),
+        "path_cb first: path_start=(%.3f,%.3f,yaw=%.3f) path_size=%zu "
+        "pf_initialized=%d last_odom_valid=%d path_start_init_done=%d "
+        "map_odom_valid=%d",
+        path_start_.x, path_start_.y, path_start_.yaw, path_points_.size(),
+        int(particle_filter_.initialized()), int(last_odom_valid_),
+        int(path_start_init_done_), int(map_odom_valid_));
+      path_cb_first_log = true;
+    }
+
     if (!particle_filter_.initialized() && last_odom_valid_) {
-      try_init_from_path_start(last_odom_);
+      const bool ok = try_init_from_path_start(last_odom_);
+      RCLCPP_INFO(
+        this->get_logger(),
+        "try_init_from_path_start: ok=%d map_odom=(%.3f,%.3f,yaw=%.3f) "
+        "path_start=(%.3f,%.3f)",
+        int(ok), map_odom_x_, map_odom_y_, map_odom_yaw_,
+        path_start_.x, path_start_.y);
+    } else {
+      RCLCPP_INFO_THROTTLE(
+        this->get_logger(),
+        *this->get_clock(),
+        3000,
+        "path_cb: skip try_init — pf_initialized=%d last_odom_valid=%d "
+        "(pose will NOT reset to path_start=(%.3f,%.3f))",
+        int(particle_filter_.initialized()), int(last_odom_valid_),
+        path_start_.x, path_start_.y);
     }
     if (last_path_nearest_idx_ < 0) {
       last_path_nearest_idx_ = 0;

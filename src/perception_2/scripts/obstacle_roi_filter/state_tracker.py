@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+# coding: utf-8
+"""State tracking for obstacle_roi_filter."""
+
+from dataclasses import dataclass
+
+
+LONGITUDINAL_COMMAND_CRUISE = 0
+LONGITUDINAL_COMMAND_CHANGE = 1
+LONGITUDINAL_COMMAND_STOP = 2
+
+LONGITUDINAL_REASON_NONE = 0
+LONGITUDINAL_REASON_PEDESTRIAN = 1
+LONGITUDINAL_REASON_STOP_SIGN = 2
+LONGITUDINAL_REASON_TRAFFIC_LIGHT = 3
+LONGITUDINAL_REASON_CROSSWALK = 4
+LONGITUDINAL_REASON_HIGHWAY_PROFILE = 5
+LONGITUDINAL_REASON_PARKING = 6
+
+LATERAL_COMMAND_KEEP_LANE = 0
+LATERAL_COMMAND_LANE_CHANGE = 1
+LATERAL_COMMAND_PARKING = 2
+
+LATERAL_REASON_NONE = 0
+LATERAL_REASON_OBSTACLE = 1
+LATERAL_REASON_PARKING_MARKER = 2
+
+
+@dataclass(frozen=True)
+class LongitudinalDecision:
+    command: int
+    reason: int
+    highway_mode: bool
+    target_speed: float
+
+
+@dataclass(frozen=True)
+class LateralDecision:
+    command: int
+    reason: int
+
+
+@dataclass
+class FilterState:
+    lane_change_count: int = 0
+    front_blocking_count: int = 0
+    stop_count: int = 0
+    crosswalk_count: int = 0
+
+    lane_change_needed: bool = False
+    stop_required: bool = False
+    crosswalk_required: bool = False
+    crosswalk_active: bool = False
+    path_obstacle_active: bool = False
+    front_blocking_vehicle_active: bool = False
+    locked_obstacle_active: bool = False
+    locked_track_id: int = -1
+    locked_s_obs: float = 0.0
+    locked_d_obs: float = 0.0
+    locked_x: float = 0.0
+    locked_y: float = 0.0
+    locked_z: float = 0.0
+    locked_width_est: float = 0.0
+    locked_length_est: float = 0.0
+    locked_yaw: float = 0.0
+    locked_seen_count: int = 0
+    locked_confirmed: bool = False
+    locked_range_m: float = 0.0
+    locked_confidence: float = 0.0
+    locked_class_name: str = ""
+    locked_last_seen_ns: int = 0
+    locked_start_ns: int = 0
+    locked_start_ego_s: float = 0.0
+    locked_passed: bool = False
+    locked_obstacle_stale: bool = False
+    original_lane_front_clear: bool = False
+    original_lane_clear_count: int = 0
+
+    parking_flag: bool = False
+    highway_mode: bool = False
+
+    lane_change_detected: bool = False
+    pedestrian_on_path: bool = False
+    stop_sign_detected: bool = False
+    traffic_light_detected: bool = False
+    traffic_light_color: int = -1
+    traffic_light_stop_active: bool = False
+    crosswalk_detected: bool = False
+    parking_detected: bool = False
+    highway_enter_detected: bool = False
+    highway_exit_detected: bool = False
+    path_in_lane_change_zone: bool = False
+    path_state_zone_valid: bool = False
+
+    car_s: float = 0.0
+    _has_car_s: bool = False
+    _park_seen: bool = False
+    _lane_change_true_start_ns: int = 0
+    _mission_event_code: int = 0
+    _mission_event_until_ns: int = 0
+    _stop_active_until_ns: int = 0
+    _stop_ignore_until_ns: int = 0
+    _stop_hold_reason: int = LONGITUDINAL_REASON_NONE
+    _crosswalk_release_s: float = -1.0
+    _crosswalk_active_until_ns: int = 0
+    # Timestamp of the last frame where blocking_confirmed was True.
+    # Used to protect pre-zone stop locks from stale-clear when detection
+    # is momentarily lost but blocking was recently confirmed.
+    _blocking_confirmed_last_ns: int = 0
+
+
+class StateTracker:
+    def __init__(self) -> None:
+        self.state = FilterState()
+
+    def _clear_detection_flags(self) -> None:
+        st = self.state
+        st.lane_change_detected = False
+        st.pedestrian_on_path = False
+        st.stop_sign_detected = False
+        st.traffic_light_detected = False
+        st.crosswalk_detected = False
+        st.parking_detected = False
+        st.highway_enter_detected = False
+        st.highway_exit_detected = False
+
+    def reset_on_no_path(self) -> None:
+        st = self.state
+        st.lane_change_count = 0
+        st.front_blocking_count = 0
+        st.stop_count = 0
+        st.crosswalk_count = 0
+        st.lane_change_needed = False
+        st.stop_required = False
+        st.crosswalk_required = False
+        st.path_obstacle_active = False
+        st.front_blocking_vehicle_active = False
+        st.traffic_light_stop_active = False
+        st.path_in_lane_change_zone = False
+        st.path_state_zone_valid = False
+        st._lane_change_true_start_ns = 0
+        st._blocking_confirmed_last_ns = 0
+        self.clear_locked_obstacle()
+        self._clear_detection_flags()
+
+    def set_traffic_light_color(self, color: int) -> None:
+        self.state.traffic_light_color = int(color)
+
+    def set_path_lane_change_zone(
+        self, *, in_lane_change_zone: bool, valid: bool
+    ) -> None:
+        st = self.state
+        st.path_in_lane_change_zone = bool(in_lane_change_zone)
+        st.path_state_zone_valid = bool(valid)
+
+    def clear_locked_obstacle(self) -> None:
+        st = self.state
+        st.locked_obstacle_active = False
+        st.locked_track_id = -1
+        st.locked_s_obs = 0.0
+        st.locked_d_obs = 0.0
+        st.locked_x = 0.0
+        st.locked_y = 0.0
+        st.locked_z = 0.0
+        st.locked_width_est = 0.0
+        st.locked_length_est = 0.0
+        st.locked_yaw = 0.0
+        st.locked_seen_count = 0
+        st.locked_confirmed = False
+        st.locked_range_m = 0.0
+        st.locked_confidence = 0.0
+        st.locked_class_name = ""
+        st.locked_last_seen_ns = 0
+        st.locked_start_ns = 0
+        st.locked_start_ego_s = 0.0
+        st.locked_passed = False
+        st.locked_obstacle_stale = False
+        st.original_lane_front_clear = False
+        st.original_lane_clear_count = 0
+
+    def _lane_change_trigger_ready(self) -> bool:
+        st = self.state
+        return bool(st.path_state_zone_valid and st.path_in_lane_change_zone)
+
+    def set_locked_obstacle(
+        self,
+        *,
+        track_id: int,
+        s_obs: float,
+        d_obs: float,
+        x: float,
+        y: float,
+        z: float,
+        width_est: float,
+        length_est: float,
+        yaw: float,
+        seen_count: int,
+        confirmed: bool,
+        range_m: float,
+        confidence: float,
+        class_name: str,
+        now_ns: int,
+        ego_s: float,
+    ) -> None:
+        st = self.state
+        st.locked_obstacle_active = True
+        st.locked_track_id = int(track_id)
+        st.locked_s_obs = float(s_obs)
+        st.locked_d_obs = float(d_obs)
+        st.locked_x = float(x)
+        st.locked_y = float(y)
+        st.locked_z = float(z)
+        st.locked_width_est = float(width_est)
+        st.locked_length_est = float(length_est)
+        st.locked_yaw = float(yaw)
+        st.locked_seen_count = int(seen_count)
+        st.locked_confirmed = bool(confirmed)
+        st.locked_range_m = float(range_m)
+        st.locked_confidence = float(confidence)
+        st.locked_class_name = str(class_name)
+        st.locked_last_seen_ns = int(now_ns)
+        st.locked_start_ns = int(now_ns)
+        st.locked_start_ego_s = float(ego_s)
+        st.locked_passed = False
+        st.locked_obstacle_stale = False
+        st.original_lane_front_clear = False
+        st.original_lane_clear_count = 0
+
+    def apply_hits(
+        self,
+        hits,
+        now_ns: int,
+        cfg,
+        *,
+        car_s=None,
+        crosswalk_release_s=None,
+        vehicle_blocking_active=None,
+    ) -> None:
+        st = self.state
+
+        if car_s is None:
+            car_s = hits.car_s
+        if crosswalk_release_s is None:
+            crosswalk_release_s = hits.crosswalk_release_s
+
+        blocking_active = bool(vehicle_blocking_active)
+        st.front_blocking_vehicle_active = blocking_active
+        if blocking_active:
+            st.front_blocking_count += 1
+        else:
+            hold_ns = int(
+                max(0.0, getattr(cfg, "blocking_count_hold_sec", 0.0)) * 1e9
+            )
+            recently_confirmed = (
+                st._blocking_confirmed_last_ns > 0
+                and hold_ns > 0
+                and (now_ns - st._blocking_confirmed_last_ns) <= hold_ns
+            )
+            if recently_confirmed:
+                # detection miss 직후에도 count를 confirm_frames-1로 유지해
+                # 다음 프레임에 바로 confirmed 상태로 복귀할 수 있게 한다.
+                floor = max(0, int(getattr(cfg, "car_blocking_confirm_frames", 1)) - 1)
+                st.front_blocking_count = max(floor, st.front_blocking_count - 1)
+            else:
+                st.front_blocking_count = 0
+        if car_s is not None:
+            st.car_s = float(car_s)
+            st._has_car_s = True
+
+        blocking_confirmed = st.front_blocking_count >= max(
+            1, cfg.car_blocking_confirm_frames
+        )
+        if blocking_confirmed:
+            st._blocking_confirmed_last_ns = now_ns
+        st.pedestrian_on_path = bool(hits.path_obstacle_hit)
+        st.stop_sign_detected = bool(hits.stop_sign_hit)
+        st.traffic_light_detected = bool(hits.traffic_light_hit)
+        st.crosswalk_detected = bool(hits.crosswalk_hit)
+        st.parking_detected = bool(hits.park_hit)
+        st.highway_enter_detected = bool(hits.highway_enter_hit)
+        st.highway_exit_detected = bool(hits.highway_exit_hit)
+
+        stop_sign_candidate_hit = bool(hits.stop_sign_hit)
+        traffic_light_stop_hit = (
+            cfg.lights_stop_enabled
+            and hits.traffic_light_hit
+            and int(st.traffic_light_color) in cfg.traffic_light_stop_colors
+        )
+        stop_sign_required = False
+
+        st.lane_change_count = st.lane_change_count + 1 if hits.lane_change_hit else 0
+        st.stop_count = st.stop_count + 1 if stop_sign_candidate_hit else 0
+        st.crosswalk_count = st.crosswalk_count + 1 if hits.crosswalk_hit else 0
+
+        lane_change_trigger_ready = self._lane_change_trigger_ready()
+        # Start the lane-change latch only after the vehicle reaches the
+        # maneuver zone with a confirmed blocking car. Pre-zone blocking should
+        # keep stop/lock behavior only.
+        st.lane_change_needed = bool(blocking_confirmed and lane_change_trigger_ready)
+        st.lane_change_detected = bool(st.lane_change_needed)
+        st.path_obstacle_active = bool(hits.path_obstacle_hit)
+        stop_sign_required = st.stop_count >= max(1, cfg.stop_confirm_frames)
+        st.traffic_light_stop_active = bool(traffic_light_stop_hit)
+        st.stop_required = stop_sign_required or st.traffic_light_stop_active
+        if st.path_obstacle_active:
+            st.stop_required = True
+        st.crosswalk_required = st.crosswalk_count >= max(
+            1, cfg.crosswalk_confirm_frames
+        )
+
+        if (
+            stop_sign_required
+            and not st.path_obstacle_active
+            and now_ns >= st._stop_ignore_until_ns
+        ):
+            hold_ns = int(max(0.0, cfg.stop_hold_sec) * 1e9)
+            cooldown_ns = int(max(0.0, cfg.stop_cooldown_sec) * 1e9)
+            st._stop_hold_reason = LONGITUDINAL_REASON_STOP_SIGN
+            st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
+            st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
+
+        if st.crosswalk_required:
+            hold_ns = int(max(0.0, cfg.crosswalk_max_hold_sec) * 1e9)
+            st.crosswalk_active = True
+            st._crosswalk_active_until_ns = max(
+                st._crosswalk_active_until_ns, now_ns + hold_ns
+            )
+
+            candidate_release_s = crosswalk_release_s
+            if candidate_release_s is None and st._has_car_s:
+                candidate_release_s = st.car_s + cfg.crosswalk_fallback_distance_m
+
+            if candidate_release_s is not None:
+                candidate_release_s = float(candidate_release_s)
+                if st._crosswalk_release_s < 0.0:
+                    st._crosswalk_release_s = candidate_release_s
+                else:
+                    st._crosswalk_release_s = max(
+                        st._crosswalk_release_s, candidate_release_s
+                    )
+
+        if st.lane_change_needed:
+            if st._lane_change_true_start_ns == 0:
+                st._lane_change_true_start_ns = now_ns
+        elif st._lane_change_true_start_ns > 0 and cfg.lane_change_max_hold_sec > 0.0:
+            # Keep start timestamp so apply_lane_change_hold can maintain
+            # a short latch even when per-frame hits momentarily drop.
+            pass
+        else:
+            st._lane_change_true_start_ns = 0
+
+        if hits.highway_enter_hit:
+            st.highway_mode = True
+            self._set_mission_event(3, now_ns, cfg)
+        if hits.highway_exit_hit:
+            st.highway_mode = False
+            self._set_mission_event(4, now_ns, cfg)
+
+        if hits.park_hit and not st._park_seen:
+            st._park_seen = True
+            if not st.parking_flag:
+                st.parking_flag = True
+                self._set_mission_event(6, now_ns, cfg)
+            else:
+                st.parking_flag = False
+                self._set_mission_event(7, now_ns, cfg)
+        elif not hits.park_hit:
+            st._park_seen = False
+
+    def apply_detection_timeout(self, now_ns: int, last_det_ns: int, cfg) -> None:
+        st = self.state
+        if cfg.detections_timeout_sec <= 0.0:
+            return
+        if (now_ns - last_det_ns) <= int(cfg.detections_timeout_sec * 1e9):
+            return
+
+        st.lane_change_count = 0
+        st.front_blocking_count = 0
+        st.stop_count = 0
+        st.crosswalk_count = 0
+        st.lane_change_needed = False
+        st.stop_required = False
+        st.crosswalk_required = False
+        st.path_obstacle_active = False
+        st.front_blocking_vehicle_active = False
+        st.traffic_light_stop_active = False
+        st._lane_change_true_start_ns = 0
+        st._park_seen = False
+        self._clear_detection_flags()
+
+    def apply_lane_change_hold(self, now_ns: int, cfg) -> None:
+        st = self.state
+        if cfg.lane_change_max_hold_sec <= 0.0:
+            if not st.lane_change_needed:
+                st._lane_change_true_start_ns = 0
+            return
+
+        if st._lane_change_true_start_ns <= 0:
+            return
+
+        hold_ns = int(cfg.lane_change_max_hold_sec * 1e9)
+        if (now_ns - st._lane_change_true_start_ns) > hold_ns:
+            st.lane_change_count = 0
+            st.lane_change_needed = False
+            st._lane_change_true_start_ns = 0
+            return
+
+        if not st.lane_change_needed:
+            st.lane_change_needed = True
+            st.lane_change_detected = True
+
+    def apply_crosswalk_progress(self, now_ns: int) -> None:
+        st = self.state
+        if not st.crosswalk_active:
+            return
+
+        timed_out = (
+            st._crosswalk_active_until_ns > 0
+            and now_ns >= st._crosswalk_active_until_ns
+        )
+        progressed = (
+            st._has_car_s
+            and st._crosswalk_release_s >= 0.0
+            and st.car_s >= st._crosswalk_release_s
+        )
+
+        if not timed_out and not progressed:
+            return
+
+        st.crosswalk_active = False
+        st.crosswalk_required = False
+        st._crosswalk_release_s = -1.0
+        st._crosswalk_active_until_ns = 0
+
+    def _set_mission_event(self, code: int, now_ns: int, cfg) -> None:
+        hold_ns = int(max(0.0, cfg.mission_event_hold_sec) * 1e9)
+        st = self.state
+        st._mission_event_code = int(code)
+        st._mission_event_until_ns = now_ns + hold_ns
+
+    def _locked_obstacle_stop_active(self, cfg) -> bool:
+        st = self.state
+        if not bool(
+            getattr(cfg, "blocking_vehicle_stop_outside_zone_enabled", False)
+        ):
+            return False
+        # Outside the lane-change zone we stop and hold the lane. Once the
+        # path state confirms we are inside the maneuver zone, release STOP so
+        # the lane-change command can propagate to planning/control.
+        if self._lane_change_trigger_ready():
+            return False
+        # Use both locked obstacle state and current per-frame blocking count.
+        # This prevents a momentary stale-clear (which sets locked_obstacle_active
+        # to False) from releasing the STOP command while the blocking car is
+        # still actively being detected in the current frame stream.
+        confirm_frames = max(1, int(getattr(cfg, "car_blocking_confirm_frames", 3)))
+        blocking_confirmed = st.front_blocking_count >= confirm_frames
+        return bool(st.locked_obstacle_active) or blocking_confirmed
+
+    def current_stop_active(self, now_ns: int, cfg) -> bool:
+        st = self.state
+        return (
+            st.path_obstacle_active
+            or st.traffic_light_stop_active
+            or now_ns < st._stop_active_until_ns
+            or self._locked_obstacle_stop_active(cfg)
+        )
+
+    def build_longitudinal_decision(self, now_ns: int, cfg) -> LongitudinalDecision:
+        st = self.state
+        if st.path_obstacle_active:
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_STOP,
+                reason=LONGITUDINAL_REASON_PEDESTRIAN,
+                highway_mode=st.highway_mode,
+                target_speed=0.0,
+            )
+
+        if st.traffic_light_stop_active:
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_STOP,
+                reason=LONGITUDINAL_REASON_TRAFFIC_LIGHT,
+                highway_mode=st.highway_mode,
+                target_speed=0.0,
+            )
+
+        if now_ns < st._stop_active_until_ns:
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_STOP,
+                reason=st._stop_hold_reason,
+                highway_mode=st.highway_mode,
+                target_speed=0.0,
+            )
+
+        if self._locked_obstacle_stop_active(cfg):
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_STOP,
+                reason=LONGITUDINAL_REASON_NONE,
+                highway_mode=st.highway_mode,
+                target_speed=0.0,
+            )
+
+        if st.crosswalk_active:
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_CHANGE,
+                reason=LONGITUDINAL_REASON_CROSSWALK,
+                highway_mode=st.highway_mode,
+                target_speed=float(cfg.crosswalk_target_speed),
+            )
+
+        if st.parking_flag:
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_CHANGE,
+                reason=LONGITUDINAL_REASON_PARKING,
+                highway_mode=st.highway_mode,
+                target_speed=float(cfg.parking_target_speed),
+            )
+
+        if st.highway_mode:
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_CHANGE,
+                reason=LONGITUDINAL_REASON_HIGHWAY_PROFILE,
+                highway_mode=st.highway_mode,
+                target_speed=float(cfg.highway_target_speed),
+            )
+
+        return LongitudinalDecision(
+            command=LONGITUDINAL_COMMAND_CRUISE,
+            reason=LONGITUDINAL_REASON_NONE,
+            highway_mode=st.highway_mode,
+            target_speed=float(cfg.cruise_target_speed),
+        )
+
+    def build_lateral_decision(self, cfg) -> LateralDecision:
+        st = self.state
+        if st.parking_flag:
+            return LateralDecision(
+                command=LATERAL_COMMAND_PARKING,
+                reason=LATERAL_REASON_PARKING_MARKER,
+            )
+        # lane_change_needed를 먼저 체크한다.
+        # hold 중 zone이 일시적으로 끊기면 _locked_obstacle_stop_active()가 True를 반환해
+        # lane_change_needed=True임에도 KEEP_LANE으로 덮어쓰는 oscillation을 방지한다.
+        # lane_change_needed는 blocking_confirmed AND zone_trigger_ready를 최초 만족한
+        # 뒤에만 True가 되므로 zone 밖에서 이 분기가 잘못 실행될 위험은 없다.
+        if st.lane_change_needed:
+            return LateralDecision(
+                command=LATERAL_COMMAND_LANE_CHANGE,
+                reason=LATERAL_REASON_OBSTACLE,
+            )
+        if self._locked_obstacle_stop_active(cfg):
+            return LateralDecision(
+                command=LATERAL_COMMAND_KEEP_LANE,
+                reason=LATERAL_REASON_NONE,
+            )
+        return LateralDecision(
+            command=LATERAL_COMMAND_KEEP_LANE,
+            reason=LATERAL_REASON_NONE,
+        )
+
+    def select_mission_code(self, now_ns: int, cfg) -> int:
+        long_decision = self.build_longitudinal_decision(now_ns, cfg)
+        lat_decision = self.build_lateral_decision(cfg)
+
+        if long_decision.command == LONGITUDINAL_COMMAND_STOP:
+            return 1
+        if lat_decision.command == LATERAL_COMMAND_LANE_CHANGE:
+            return 2
+        if now_ns < self.state._mission_event_until_ns and self.state._mission_event_code:
+            return int(self.state._mission_event_code)
+        if long_decision.command == LONGITUDINAL_COMMAND_CHANGE:
+            return 5
+        return 0
+
+    def crosswalk_release_s(self) -> float:
+        return float(self.state._crosswalk_release_s)

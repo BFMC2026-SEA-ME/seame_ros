@@ -196,6 +196,8 @@ center_line_topic: "/center_line_points"
 
 # longitudinal speed 명령을 받을 토픽
 longitudinal_cmd_topic: "/longitudinal_cmd"
+# [SEAME_PATCH parking_cmd_split] parking 모드에서만 읽는 C 전용 longitudinal topic
+parking_longitudinal_cmd_topic: "/longitudinal_cmd/parking"
 
 # longitudinal speed 명령 유효 시간 [s]
 # 이 시간 이상 새 명령이 없으면 base_speed로 복귀한다.
