@@ -122,10 +122,11 @@ def _build_runtime_nodes(
     )
 
     # patch 파라미터 yaml — global_planning이 in-process patch를 수행하므로
-    # 기존 obstacle_path_patcher.yaml을 주입한다.
-    # 상세: 0421_research/global_planning_inline_patch_plan.md
+    # planning_2 package share에서 가져옴.
+    # (0422_research/workspace_merge_plan.md 참조: lab_ws → seame_ros 통합)
     patcher_yaml_path = os.path.join(
-        "/home/dongmin/seame/lab_ws/install/planning_2/share/planning_2/config",
+        get_package_share_directory("planning_2"),
+        "config",
         "obstacle_path_patcher.yaml",
     )
 

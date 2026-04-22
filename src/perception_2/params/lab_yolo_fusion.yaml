@@ -1,0 +1,58 @@
+/**:
+  ros__parameters:
+  
+    engine_path: "/home/team1/dongmin_test/lab_environment/src/perception_2/model/model.engine"
+    score_threshold: 0.7
+    nms_threshold: 0.45
+    top_k: 100
+
+    rgb_topic: /d455f/d455f/color/image_raw/compressed
+    depth_topic: /d455f/d455f/aligned_depth_to_color/image_raw
+    camera_info_topic: /d455f/d455f/color/camera_info
+    detections_info_topic: /yolo/detections_info
+    detections_msg_topic: /yolo/detections
+    detections_map_topic: /yolo/detections_map
+    detections_map_xy_topic: /yolo/detections_map_xy
+    publish_detections_msg: true
+    publish_detections_json: false
+    publish_detections_map: false
+    publish_detections_map_xy: false
+    sync_tolerance_sec: 0.05
+    frame_buffer_size: 4
+    process_every_n_frames: 2
+
+    base_frame: base_link
+    map_frame: map
+    use_tf_latest: false
+    publish_markers: false
+    marker_topic: /yolo/obstacle_markers
+    publish_debug_image: true
+    debug_image_topic: /yolo/roi_debug
+
+    roi_ratio: 0.8
+    min_samples: 20
+    min_samples_by_class: ""
+    depth_scale: 0.001
+    min_depth_m: 0.05
+    max_depth_m: 3.0
+    depth_repr_mode: "base_x_repeated_min"
+    base_x_eps_m: 0.06
+    base_x_min_count: 6
+    base_x_min_ratio: 0.15
+    repr_exclude_bottom_v_ratio: 0.05
+    repr_min_v_ratio: 0.35
+    repr_max_v_ratio: 0.92
+    use_base_link_filter: true
+    use_base_link_z_filter: true
+    min_base_x_m: 0.15
+    max_base_x_m: 3.0
+    min_base_y_m: -1.0
+    max_base_y_m: 1.0
+    min_base_z_m: -0.06
+    max_base_z_m: 1.0
+
+    cam_height: 0.27
+    cam_pitch: 0.3735005
+    cam_x: -0.042
+    cam_y: -0.02
+    cam_z: 0.195

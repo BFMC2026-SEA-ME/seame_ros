@@ -1,0 +1,54 @@
+/**:
+  ros__parameters:
+    base_path_topic: "/global_path"
+    pose_topic: "/global_pose"
+    locked_obstacle_topic: "/planning/locked_obstacle_state"
+    patch_path_topic: "/planning/patch_path"
+    publish_rate_hz: 20.0
+
+    patch_obstacle_timeout_sec: 0.60
+    patch_target_offset_m: 0.34
+
+    # ─── Ramp geometry ──────────────────────────────────────────────
+    # Patch 구조:
+    #   start_s = obs_s - rear_ext - extra_leadin
+    #   ├─ entry_ramp_m 동안 0 → max offset
+    #   ├─ flat (full offset)
+    #   └─ return_ramp_m 동안 max → 0
+    #   end_s = obs_s + front_ext
+    # 여기서 rear_ext = rear_clear + 0.5*obs_len + 0.5*ego_len (0.635m default)
+    # 여기서 front_ext = front_clear + 0.5*obs_len + 0.5*ego_len
+    #
+    # 튜닝 시 고려:
+    #   - entry ramp 시작이 장애물에서 멀면(= extra_leadin 큼) 빠른 반응, 부자연스러운 geometry
+    #   - return ramp 종료가 장애물에서 가까우면(= front_clear 작음) 차량 뒷면 채 못 지나고 복귀 (위험)
+    # 상세: 0422_research/patch_ramp_start_distance_analysis.md
+    patch_entry_ramp_m: 0.20
+    patch_return_ramp_m: 0.20
+    patch_front_clear_m: 0.55
+    patch_rear_clear_m: 0.25
+    patch_default_obstacle_length_m: 0.40
+    patch_ego_length_m: 0.37
+
+    # extra_leadin_m: entry ramp 시작을 차량 쪽으로 당기는 추가 거리.
+    # 크면 Pure Pursuit lookahead가 ramp에 즉시 닿아 반응 빠름.
+    # 작으면 patch가 장애물 근처에서 시작되어 자연스러운 AD 스타일.
+    # 0.0 ~ 0.5 범위 튜닝. 0.0이면 extra leadin 없음 (기본 rear_ext만 적용).
+    patch_extra_leadin_m: 0.0
+
+    patch_min_obstacle_ahead_m: 0.12
+    patch_backtrack_allow_m: 0.20
+    patch_completion_margin_m: 0.20
+    patch_min_window_m: 0.80
+    patch_max_obstacle_ahead_m: 4.50
+    patch_require_confirmed: false
+    patch_force_left_for_blocking: true
+    patch_min_hold_sec: 12.0
+    patch_lock_loss_hold_sec: 1.0
+    patch_clear_confirm_sec: 0.8
+    patch_max_lifetime_sec: 12.0
+
+    # zone 밖 장애물 정지 — in_lane_change_zone일 때만 차선 변경, 아니면 정지
+    in_lane_change_zone_topic: "/in_lane_change_zone"
+    stop_outside_zone_enabled: true
+    stop_outside_zone_margin_m: 1.0   # 장애물로부터 몇 m 앞에서 끊을지
