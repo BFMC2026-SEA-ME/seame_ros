@@ -3137,8 +3137,38 @@ private:
 
     path_start_ = path_points_.front();
     path_start_valid_ = true;
+
+    // 진단: path_callback에서 path_start 상태 확인. manual_start 회귀 디버깅용.
+    static bool path_cb_first_log = false;
+    if (!path_cb_first_log) {
+      RCLCPP_INFO(
+        this->get_logger(),
+        "path_cb first: path_start=(%.3f,%.3f,yaw=%.3f) path_size=%zu "
+        "pf_initialized=%d last_odom_valid=%d path_start_init_done=%d "
+        "map_odom_valid=%d",
+        path_start_.x, path_start_.y, path_start_.yaw, path_points_.size(),
+        int(particle_filter_.initialized()), int(last_odom_valid_),
+        int(path_start_init_done_), int(map_odom_valid_));
+      path_cb_first_log = true;
+    }
+
     if (!particle_filter_.initialized() && last_odom_valid_) {
-      try_init_from_path_start(last_odom_);
+      const bool ok = try_init_from_path_start(last_odom_);
+      RCLCPP_INFO(
+        this->get_logger(),
+        "try_init_from_path_start: ok=%d map_odom=(%.3f,%.3f,yaw=%.3f) "
+        "path_start=(%.3f,%.3f)",
+        int(ok), map_odom_x_, map_odom_y_, map_odom_yaw_,
+        path_start_.x, path_start_.y);
+    } else {
+      RCLCPP_INFO_THROTTLE(
+        this->get_logger(),
+        *this->get_clock(),
+        3000,
+        "path_cb: skip try_init — pf_initialized=%d last_odom_valid=%d "
+        "(pose will NOT reset to path_start=(%.3f,%.3f))",
+        int(particle_filter_.initialized()), int(last_odom_valid_),
+        path_start_.x, path_start_.y);
     }
     if (last_path_nearest_idx_ < 0) {
       last_path_nearest_idx_ = 0;
@@ -3874,6 +3904,19 @@ private:
         allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
       }
 
+      // Final authority: weak pose-match quality must never permit a direct PF update.
+      const bool final_weak_block =
+        !has_pose_match ||
+        pose_match_confidence < 0.65 ||
+        pose_match_metrics.weighted_score < 0.60 ||
+        pose_match_metrics.inlier_ratio < 0.70;
+      if (final_weak_block) {
+        allow_yaw_update = false;
+        allow_xy_update = false;
+        allow_yaw_coast = map_odom_valid_ && stabilized_pose_valid_;
+        allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
+      }
+
       // cmh --> 디버그 로그: 각 조건과 점프 일관성 카운트 포함
       
       if (cfg_.debug) {
@@ -3906,7 +3949,7 @@ private:
           cfg_.relocalize_required_frames,
           jump_hold_active_ ? 1 : 0,
           jump_release_count_,
-          weak_match_for_jump_hold ? 1 : 0,
+          final_weak_block ? 1 : 0,
           strong_match_for_release ? 1 : 0,
           allow_yaw_update ? 1 : 0,
           allow_xy_update ? 1 : 0,

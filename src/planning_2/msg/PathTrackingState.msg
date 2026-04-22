@@ -1,0 +1,5 @@
+int32 path_index
+int32 edge_id
+float32 distance_to_path
+float32 s_on_path
+bool in_lane_change_zone
