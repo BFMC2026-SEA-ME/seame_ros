@@ -10,15 +10,15 @@ edge_tracker:
     track_path_topic: /global_path
     lane_change_node_ranges:
       # "14 29 92 102"
-      # "31 47 103 110"
-      "44 60 112 120"
+      "31 47 103 110"
+      # "44 60 112 120"
 
 local_path:
   ros__parameters:
     lane_change_sections:
       # "14 29 92 102 0 92 102 14 29 0"
-      # "31 47 103 110 0 103 110 31 47 0"
-      "44 60 112 120 0 112 120 44 60 0"
+      "31 47 103 110 0 103 110 31 47 0"
+      # "44 60 112 120 0 112 120 44 60 0"
     use_fixed_maneuver_planner: true
     maneuver_profile_mode: ad_fixed_window
     locked_obstacle_topic: /planning/locked_obstacle_state
