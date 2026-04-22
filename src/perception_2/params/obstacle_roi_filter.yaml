@@ -74,11 +74,11 @@ obstacle_roi_filter:
     roi_margin_m: -0.03
     path_stop_roi_margin_m: 0.08
     s_min: 0.05
-    s_max: 1.8
+    s_max: 1.2
     path_stop_s_max: 0.8
     search_window: 200
     resample_ds: 0.05
-    sign_roi_x_m: 0.8
+    sign_roi_x_m: 0.45
     lights_roi_x_m: 0.7
     sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
