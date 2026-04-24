@@ -254,11 +254,15 @@ class ObstaclePathPatcher(Node):
             self._inactive_state_published = False
             return
 
-        # zone 밖에서 장애물이 감지됐을 때 → stop path 발행 (차선 변경 없이 정지)
+        # zone 밖에서 장애물이 감지됐을 때 → stop path 발행 (차선 변경 없이 정지).
+        # stop_candidate=True(=장애물이 car_stop_s_max_m 이내 근접)일 때만 발동.
+        # blocking_candidate 전체(더 먼 거리 포함)로 게이팅하면 stop이 너무 멀리서 걸린다.
         stop_valid = (
             self.stop_outside_zone_enabled
             and not self._in_lane_change_zone
             and self._locked_obstacle_patchable(now_ns)
+            and self._latest_locked_obstacle is not None
+            and bool(self._latest_locked_obstacle.stop_candidate)
         )
 
         if stop_valid:

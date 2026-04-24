@@ -115,6 +115,8 @@ class ObstacleRoiFilterConfig:
     car_max_range_m: float = 1.50
     car_min_s_ahead_m: float = 0.05
     car_blocking_s_max_m: float = 2.00
+    # stop은 이 거리 이내일 때만 트리거. blocking(lane_change) 창의 부분집합.
+    car_stop_s_max_m: float = 0.80
     car_require_forward_detection: bool = True
     car_min_forward_x_m: float = 0.05
     car_track_timeout_sec: float = 0.40
@@ -350,6 +352,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         car_max_range_m=float(gp("car_max_range_m")),
         car_min_s_ahead_m=float(gp("car_min_s_ahead_m")),
         car_blocking_s_max_m=float(gp("car_blocking_s_max_m")),
+        car_stop_s_max_m=float(gp("car_stop_s_max_m")),
         car_require_forward_detection=bool(gp("car_require_forward_detection")),
         car_min_forward_x_m=float(gp("car_min_forward_x_m")),
         car_track_timeout_sec=float(gp("car_track_timeout_sec")),
@@ -463,6 +466,13 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("car_min_s_ahead_m must be >= 0")
     if cfg.car_blocking_s_max_m < cfg.car_min_s_ahead_m:
         raise ValueError("car_blocking_s_max_m must be >= car_min_s_ahead_m")
+    if cfg.car_stop_s_max_m < cfg.car_min_s_ahead_m:
+        raise ValueError("car_stop_s_max_m must be >= car_min_s_ahead_m")
+    if cfg.car_stop_s_max_m > cfg.car_blocking_s_max_m:
+        raise ValueError(
+            "car_stop_s_max_m must be <= car_blocking_s_max_m "
+            "(stop window must be subset of blocking window)"
+        )
     if cfg.car_min_forward_x_m < 0.0:
         raise ValueError("car_min_forward_x_m must be >= 0")
     if cfg.car_track_timeout_sec < 0.0:

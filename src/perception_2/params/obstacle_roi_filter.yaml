@@ -108,6 +108,8 @@ obstacle_roi_filter:
     car_max_range_m: 1.6
     car_min_s_ahead_m: 0.15
     car_blocking_s_max_m: 1.2
+    # stop 트리거 거리. ego 기준 이 거리 이내일 때만 정지. blocking(lane_change) 창의 부분집합.
+    car_stop_s_max_m: 0.8
     car_require_forward_detection: true
     car_min_forward_x_m: 0.05
     car_current_lane_half_width_m: 0.14

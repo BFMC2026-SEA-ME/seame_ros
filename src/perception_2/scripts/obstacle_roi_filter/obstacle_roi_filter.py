@@ -706,6 +706,10 @@ class ObstacleRoiFilter(Node):
         # _latest_blocking_vehicle로 들어가 _apply_obstacle_trigger가 소비한다.
         length_m = float(obj.size.x) if obj.size.x > 0.0 else float(self.cfg.car_box_length_m)
         width_m = float(obj.size.y) if obj.size.y > 0.0 else float(self.cfg.car_box_width_m)
+        # legacy 경로와 일관되게 stop은 근접(s_obs - ego_s <= car_stop_s_max_m)일 때만 True.
+        stop_candidate = bool(
+            (float(s_obs) - float(s_car)) <= float(self.cfg.car_stop_s_max_m)
+        )
         adapter = VehicleObstacle(
             track_id=int(obj.id),
             class_id=int(obj.class_id),
@@ -720,7 +724,7 @@ class ObstacleRoiFilter(Node):
             width_est=width_m,
             length_est=length_m,
             blocking_candidate=True,
-            stop_candidate=True,
+            stop_candidate=bool(stop_candidate),
             ignore_for_lateral=False,
             in_current_lane_band=True,
             in_left_lane_band=False,
@@ -1273,6 +1277,11 @@ class ObstacleRoiFilter(Node):
             )
             if suppress_blocking:
                 blocking_candidate = False
+            # stop은 blocking의 부분집합. ROI 재판정이 아니라 "근접 여부" 1회 비교.
+            stop_candidate = bool(
+                blocking_candidate
+                and (s_center - ego_s) <= self.cfg.car_stop_s_max_m
+            )
             confidence = float(score) if score is not None else 0.0
             class_name = (
                 CUSTOM_CLASS_NAMES[class_id]
@@ -1293,7 +1302,7 @@ class ObstacleRoiFilter(Node):
                 width_est=float(self.cfg.car_box_width_m),
                 length_est=float(self.cfg.car_box_length_m),
                 blocking_candidate=bool(blocking_candidate),
-                stop_candidate=bool(blocking_candidate),
+                stop_candidate=bool(stop_candidate),
                 ignore_for_lateral=bool(not confirmed),
                 in_current_lane_band=bool(in_current_lane),
                 in_left_lane_band=bool(in_left_lane),
@@ -1491,6 +1500,7 @@ class ObstacleRoiFilter(Node):
             st.locked_last_seen_ns = now_ns
             st.locked_obstacle_stale = False
             st.locked_passed = False
+            st.locked_stop_candidate = bool(best.stop_candidate)
             if not st.locked_start_ns:
                 st.locked_start_ns = now_ns
             self.get_logger().info(
@@ -2127,7 +2137,7 @@ class ObstacleRoiFilter(Node):
         msg.width_est = float(st.locked_width_est)
         msg.length_est = float(st.locked_length_est)
         msg.blocking_candidate = bool(not st.locked_passed)
-        msg.stop_candidate = False
+        msg.stop_candidate = bool(st.locked_stop_candidate and not st.locked_passed)
         msg.ignore_for_lateral = False
         msg.in_current_lane_band = bool(in_current_lane)
         msg.in_left_lane_band = bool(in_left_lane)

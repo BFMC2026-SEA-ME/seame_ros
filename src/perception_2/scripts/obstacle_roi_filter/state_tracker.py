@@ -69,6 +69,7 @@ class FilterState:
     locked_start_ns: int = 0
     locked_start_ego_s: float = 0.0
     locked_passed: bool = False
+    locked_stop_candidate: bool = False
     locked_obstacle_stale: bool = False
     original_lane_front_clear: bool = False
     original_lane_clear_count: int = 0
@@ -169,6 +170,7 @@ class StateTracker:
         st.locked_start_ns = 0
         st.locked_start_ego_s = 0.0
         st.locked_passed = False
+        st.locked_stop_candidate = False
         st.locked_obstacle_stale = False
         st.original_lane_front_clear = False
         st.original_lane_clear_count = 0
