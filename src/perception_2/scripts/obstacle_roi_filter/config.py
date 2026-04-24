@@ -84,6 +84,10 @@ class ObstacleRoiFilterConfig:
     # park sign 전용 ROI. 공용 sign_roi(0.45m)로는 주차 트리거 거리가 짧아 분리.
     park_sign_roi_x_m: float = 1.2
     park_sign_roi_y_m: float = 1.4
+    # crosswalk 전용 sign ROI. stop/highway 표지판과 공유된 sign_roi 로는
+    # 보행자 분류 timing 확보가 어려워 분리. crosswalk_active 가 더 일찍 켜짐.
+    crosswalk_sign_roi_x_m: float = 1.0
+    crosswalk_sign_roi_y_m: float = 1.4
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
     bl_x_min: float = 0.0
@@ -136,6 +140,8 @@ class ObstacleRoiFilterConfig:
     stop_hold_sec: float = 4.0
     stop_cooldown_sec: float = 4.0
     crosswalk_max_hold_sec: float = 5.0
+    # 경로상 보행자 감지 시 STOP을 최소 이 시간만큼 유지 (detection 깜빡임 흡수)
+    pedestrian_hold_sec: float = 2.0
     # detection miss 후 front_blocking_count를 보존할 시간(초). 0.0이면 즉시 리셋.
     blocking_count_hold_sec: float = 0.0
     # Point-ROI Trigger: 장애물 미감지 프레임에서 locked 상태를 유지할 시간(초).
@@ -315,6 +321,8 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         sign_roi_y_m=float(gp("sign_roi_y_m")),
         park_sign_roi_x_m=float(gp("park_sign_roi_x_m")),
         park_sign_roi_y_m=float(gp("park_sign_roi_y_m")),
+        crosswalk_sign_roi_x_m=float(gp("crosswalk_sign_roi_x_m")),
+        crosswalk_sign_roi_y_m=float(gp("crosswalk_sign_roi_y_m")),
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
         bl_x_min=float(gp("bl_x_min")),
@@ -366,6 +374,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         stop_hold_sec=float(gp("stop_hold_sec")),
         stop_cooldown_sec=float(gp("stop_cooldown_sec")),
         crosswalk_max_hold_sec=float(gp("crosswalk_max_hold_sec")),
+        pedestrian_hold_sec=float(gp("pedestrian_hold_sec")),
         blocking_count_hold_sec=float(gp("blocking_count_hold_sec")),
         obstacle_hold_sec=float(gp("obstacle_hold_sec")),
         use_tracked_objects=bool(gp("use_tracked_objects")),
@@ -424,6 +433,10 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("park_sign_roi_x_m must be >= 0")
     if cfg.park_sign_roi_y_m < 0.0:
         raise ValueError("park_sign_roi_y_m must be >= 0")
+    if cfg.crosswalk_sign_roi_x_m < 0.0:
+        raise ValueError("crosswalk_sign_roi_x_m must be >= 0")
+    if cfg.crosswalk_sign_roi_y_m < 0.0:
+        raise ValueError("crosswalk_sign_roi_y_m must be >= 0")
     if cfg.crosswalk_release_margin_m < 0.0:
         raise ValueError("crosswalk_release_margin_m must be >= 0")
     if cfg.crosswalk_fallback_distance_m < 0.0:
@@ -480,6 +493,8 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("blocking_count_hold_sec must be >= 0")
     if cfg.obstacle_hold_sec < 0.0:
         raise ValueError("obstacle_hold_sec must be >= 0")
+    if cfg.pedestrian_hold_sec < 0.0:
+        raise ValueError("pedestrian_hold_sec must be >= 0")
     if cfg.locked_marker_box_length_m <= 0.0:
         raise ValueError("locked_marker_box_length_m must be > 0")
     if cfg.locked_marker_box_width_m <= 0.0:

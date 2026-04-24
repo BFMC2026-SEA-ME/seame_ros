@@ -2190,6 +2190,11 @@ class ObstacleRoiFilter(Node):
                 if 0 <= cand.class_id < len(CUSTOM_CLASS_NAMES)
                 else str(cand.class_id)
             )
+            if cand.class_id == 11:
+                if self.state.state.crosswalk_active:
+                    class_name = "PEDESTRIAN_ON_CROSSWALK"
+                else:
+                    class_name = "PEDESTRIAN_ON_ROAD"
             x_out = round(float(map_x), 3)
             y_out = round(float(map_y), 3)
             out = String()

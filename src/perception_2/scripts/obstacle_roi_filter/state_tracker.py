@@ -314,6 +314,17 @@ class StateTracker:
             st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
             st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
 
+        # 경로상 보행자 감지 시 최소 pedestrian_hold_sec 동안 STOP 유지.
+        # detection 깜빡임에도 STOP이 끊기지 않게 하고, 보행자가 지나간 뒤에도
+        # 최소 시간은 멈춰 있도록 보장한다.
+        if st.path_obstacle_active:
+            ped_hold_ns = int(max(0.0, getattr(cfg, "pedestrian_hold_sec", 0.0)) * 1e9)
+            if ped_hold_ns > 0:
+                st._stop_hold_reason = LONGITUDINAL_REASON_PEDESTRIAN
+                st._stop_active_until_ns = max(
+                    st._stop_active_until_ns, now_ns + ped_hold_ns
+                )
+
         if st.crosswalk_required:
             hold_ns = int(max(0.0, cfg.crosswalk_max_hold_sec) * 1e9)
             st.crosswalk_active = True

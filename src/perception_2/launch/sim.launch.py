@@ -75,7 +75,7 @@ def generate_launch_description():
         perception_share, "params", "yolo_fusion.yaml"
     )
     default_roi_filter_params = os.path.join(
-        perception_share, "params", "obstacle_roi_filter.yaml"
+        perception_share, "params", "obstacle_roi_filter_sim.yaml"
     )
     default_tracking_params = os.path.join(
         perception_share, "params", "tracking_sim.yaml"

@@ -7,7 +7,13 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .detection_utils import extract_class_id_and_score
 from .projection import project_detection_to_path, project_vehicle_to_path
-from .roi_checks import in_base_link_roi, in_lights_rect, in_park_sign_rect, in_sign_rect
+from .roi_checks import (
+    in_base_link_roi,
+    in_crosswalk_sign_rect,
+    in_lights_rect,
+    in_park_sign_rect,
+    in_sign_rect,
+)
 
 
 @dataclass(frozen=True)
@@ -150,6 +156,7 @@ def evaluate_detections(
         z = float(det.bbox.center.position.z)
 
         sign_rect_hit = in_sign_rect(x, y, cfg)
+        crosswalk_sign_rect_hit = in_crosswalk_sign_rect(x, y, cfg)
         lights_rect_hit = in_lights_rect(x, y, cfg)
         park_sign_rect_hit = in_park_sign_rect(x, y, cfg)
         in_cur = False
@@ -162,7 +169,7 @@ def evaluate_detections(
         d_p = None
         needs_lane_roi = class_id in lane_change_ids or class_id in path_stop_ids
         needs_crosswalk_projection = (
-            use_path_roi and class_id in crosswalk_ids and sign_rect_hit
+            use_path_roi and class_id in crosswalk_ids and crosswalk_sign_rect_hit
         )
         if use_path_roi and (needs_lane_roi or needs_crosswalk_projection):
             proj = project_detection_to_path(path_cache, pf_pose, cfg, car_seg, x, y)
@@ -219,7 +226,7 @@ def evaluate_detections(
             traffic_light_hit = True
             event_hit = True
 
-        if class_id in crosswalk_ids and sign_rect_hit:
+        if class_id in crosswalk_ids and crosswalk_sign_rect_hit:
             crosswalk_hit = True
             event_hit = True
             crosswalk_points.append((x, y))
