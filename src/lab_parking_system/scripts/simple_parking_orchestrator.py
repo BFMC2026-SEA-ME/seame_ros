@@ -4,7 +4,7 @@ import csv
 import json
 import math
 from enum import Enum
-from pathlib import Path
+from pathlib import Path as FilePath
 from typing import Callable, List, Optional, Tuple
 
 import rclpy
@@ -257,11 +257,11 @@ class SimpleParkingOrchestrator(Node):
     def _resolve_repo_relative_path(config_file_path: str, raw_path: str) -> str:
         if not raw_path:
             return ""
-        p = Path(raw_path)
+        p = FilePath(raw_path)
         if p.is_absolute() or p.exists():
             return str(p)
         if config_file_path:
-            c = Path(config_file_path)
+            c = FilePath(config_file_path)
             if c.exists():
                 # config path: <repo>/src/parking_system/config/*.yaml
                 repo_root = c.parent.parent.parent
@@ -308,7 +308,7 @@ class SimpleParkingOrchestrator(Node):
     def _load_parking_path_points(self, path: str) -> List[Tuple[float, float]]:
         if not path:
             return []
-        p = Path(path)
+        p = FilePath(path)
         if not p.exists():
             self.get_logger().warn(f"parking_path_file not found: {path}")
             return []
@@ -1005,10 +1005,11 @@ class SimpleParkingOrchestrator(Node):
                             f"checkpoint_idx={k} (path_idx={cp_idx})"
                         )
                         return k
-                self.get_logger().info(
-                    f"Nearest path idx={nearest_path_idx} is past all checkpoint path indices."
+                self.get_logger().warn(
+                    f"Nearest path idx={nearest_path_idx} is past all checkpoint path indices. "
+                    f"Falling back to nearest checkpoint by distance."
                 )
-                return len(self.checkpoints_xy)
+                # fall through to distance-based fallback
 
         # fallback: nearest checkpoint by configured distance metric
         px = float(pose.position.x)
