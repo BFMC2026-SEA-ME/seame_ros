@@ -166,21 +166,399 @@ src/perception_2/scripts/obstacle_roi_filter/
 
 ### 1.6 Vehicle-on-path reasoning (차량 정지 / 추월 판단)
 
-| Parameter | Default | 의미 |
-|-----------|---------|------|
-| `car_class_id` | 12 | car detection class |
-| `car_min_score` | 0.6 | 최소 confidence |
-| `car_max_projection_distance_m` | 0.5 m | path projection 시 d 거리 한계 |
-| `car_max_range_m` | 1.7 m | 차량과의 거리 (range) 한계 |
-| `car_min_s_ahead_m` | 0.15 m | 차가 이만큼 이상 앞에 있어야 후보 |
-| `car_blocking_s_max_m` | 1.3 m | blocking window 의 s 끝 |
-| `car_require_forward_detection` | true | base_link x > 0 강제 |
-| `car_min_forward_x_m` | 0.05 m | base_link x 최소 |
-| `car_current_lane_half_width_m` | 0.14 m | "현재 차선" 의 half width (overlap 판단) |
-| `car_blocking_confirm_frames` | 1 | blocking 확정에 필요한 연속 frame 수 |
-| `car_projection_use_path_order` | true | path order 보존 검색 |
-| `car_projection_backtrack_m` / `car_projection_forward_m` | 0.20 / 6.00 | car projection 검색 범위 |
-| `car_lane_hysteresis_m` | 0.01 m | 차선 안/밖 판단 hysteresis |
+`_extract_vehicle_obstacles` ([obstacle_roi_filter.py:878-1245](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L878)) 안에서 detection 마다 게이트 역할. 순서가 중요.
+
+#### 1.6.0 차량 → blocking 후보까지 게이트 순서
+
+```
+yolo det 1개 → ① class id → ② score → ③ forward x → ④ path projection
+              → ⑤ s 앞 → ⑥ proj distance d → ⑦ range → ⑧ s_max 안
+              → ⑨ lane band overlap → ⑩ stop window
+              → (다음 frame 누적) ⑪ confirm frames → blocking_confirmed
+```
+
+#### 1.6.1 `car_class_id` = 12
+
+**의미**: yolo 모델의 "car" class id.
+
+**코드 사용**: [L1061](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1061)
+```python
+if class_id != self.cfg.car_class_id:
+    continue
+```
+다른 class (보행자, 표지판) 는 _extract_vehicle_obstacles 에서 즉시 탈락. 이 함수는 차량 전용.
+
+**튜닝**: yolo 모델 학습 시 정해진 값. BFMC custom 모델이라 12. 모델 바꾸면 같이 조정.
+
+**Phase 1 tracker 와의 관계**: tracking_node 도 별도로 `tracked_car_class_id=12` 를 갖는데 ([L553](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L553)) 둘 다 동일하게 유지.
+
+#### 1.6.2 `car_min_score` = 0.6
+
+**의미**: yolo confidence score 의 최소값.
+
+**코드 사용**: [L1063](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1063)
+```python
+if score is not None and float(score) < self.cfg.car_min_score:
+    continue
+```
+
+**튜닝**:
+- ↑ (예 0.75): false positive 줄지만, 멀리 있는 차/측면 차 놓칠 수 있음 → blocking 늦게 확정 → STOP/lane_change 늦어짐
+- ↓ (예 0.5): 반응 빠르지만 도로 노이즈 (그늘, 표지판 측면 등) 를 차로 오인할 위험
+- 대회 차량처럼 작은 모델 차에 대해선 score 분포가 낮아 0.6 은 균형값. yolo confusion matrix 보고 튜닝 권장.
+
+#### 1.6.3 `car_require_forward_detection` (bool=true) + `car_min_forward_x_m` = 0.05 m 
+    >>> car_min_forward_x_m도 굳이 있어야하나 이미 뒤에 car_min_s_ahead_m이 있는데
+
+**의미**: 차량이 base_link 좌표계 기준 **앞쪽 (x > 0.05m)** 에 있어야 후보. 옆이나 뒤의 차는 무시.
+
+**코드 사용**: [L1068-1073](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1068)
+```python
+if (
+    self.cfg.car_require_forward_detection
+    and det_frame == "base_link"
+    and x_in < self.cfg.car_min_forward_x_m
+):
+    continue
+```
+
+**왜 0.05 (5cm) 인가**: depth/projection 노이즈로 차 앞범퍼 detection 의 x 가 일시적으로 음수까지 흔들릴 수 있음. 0 으로 두면 자기 차의 카메라 앞 범퍼 등이 잠깐씩 들락거리며 noise 됨. 5cm 마진으로 차단.
+
+**튜닝**:
+- `car_require_forward_detection=false`: 옆/뒤 차도 검토 — BFMC 환경에선 보통 의미 없음 (단방향 도로)
+- ↑ 0.10~0.15m: depth 노이즈 큰 카메라에서 안전. 단 매우 가까운 차 (충돌 직전) 는 놓침
+- ↓ 0.0: 가까운 차 빨리 잡지만 false positive 위험
+
+##### 사용자 의견 검토 — "이미 `car_min_s_ahead_m` 이 있는데 굳이 있어야 하나?"
+
+**시나리오별 분석**:
+
+| 시나리오 | base_link x | path s | ① `car_min_forward_x_m`=0.05 | ② `car_min_s_ahead_m`=0.15 |
+|---------|-------------|--------|-------------------|-------------------|
+| A. 직선, 차 1m 앞 | 1.0 | 1.0 | 통과 | 통과 (둘 다 의미 없이 통과) |
+| B. **곡선 (path 가 차량 옆으로 휨)** | **0.03** | **0.20** | **차단** ⚠️ | 통과 — ① 이 잘못 차단 |
+| C. 차량 바로 앞 (충돌 직전) | 0.03 | 0.05 | 차단 | 차단 (동일 결과) |
+| D. 자기 차 false detection | -0.02 ~ 0.03 | 0.0 ~ 0.10 | 차단 (도움) | 차단 (도움) |
+
+**결론**:
+- 거의 모든 정상 case 에서 ② 가 더 보수적 (0.05 < 0.15) → **① 은 중복**
+- 시나리오 B (곡선) 에서 ① 이 **false reject 일으킬 수 있음** — 오히려 유해
+- 시나리오 D (자기 차 noise) 차단은 ① 의 유일한 가치지만, yolo_fusion 의 `min_base_x_m=0.15` 가 이미 더 보수적으로 차단 중 → ① 의 실효 효과 0
+- ① 의 성능 가치 (path projection 호출 회피) 는 detection 5~10개/frame 환경에서 무시 수준
+
+**제거 권고**: ✓ 가능 (사용자 직관 정확)
+- **Step 1 (안전)**: yaml `car_require_forward_detection: false` — 게이트 ① 비활성. 코드 변경 0, 회귀 발생 시 즉시 복원
+- **Step 2 (코드 정리)**: 회귀 없음 확인 후 `car_require_forward_detection`, `car_min_forward_x_m` 두 파라미터 + L1068-1073 코드 게이트 삭제
+
+**잔여 위험**: 시나리오 D 가 실제 발생 시 yolo_fusion 의 `min_base_x_m` 으로 차단. 또는 자기 차 mask region 추가 (yolo 단계 정석 처리).
+
+#### 1.6.4 `car_min_s_ahead_m` = 0.15 m
+
+**의미**: detection 의 path-frenet 좌표 기준 차량보다 **최소 0.15m 앞에 있어야** 후보.
+
+**코드 사용**: [L1093](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1093)
+```python
+if (s_anchor - ego_s) < self.cfg.car_min_s_ahead_m:
+    continue
+```
+
+**`car_min_forward_x_m` 와의 차이**:
+- `car_min_forward_x_m` = base_link 직선 x 거리 (0.05m). 카메라 직진 방향
+- `car_min_s_ahead_m` = path arc length 거리 (0.15m). 코너에서도 일관됨
+
+코너에서 base_link x 는 작아도 path s 는 클 수 있음 (옆에 있는 차). 두 게이트 모두 통과해야.
+
+**튜닝**:
+- ↑ 0.30m+: 매우 가까운 차 무시 → STOP 타이밍 늦음
+- ↓ 0.05m: 자기 차 자체 (depth 노이즈) 가 후보에 들 위험
+
+#### 1.6.5 `car_max_projection_distance_m` = 0.5 m
+
+**의미**: detection 의 path 와의 lateral 거리 (`|d_anchor|`) 한계. 0.5m 보다 멀면 차선 밖이라 무시.
+
+**코드 사용**: [L1095-1099](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1095)
+```python
+if (
+    max_proj_dist > 0.0
+    and abs(d_anchor) > max_proj_dist
+):
+    continue
+```
+
+**튜닝**:
+- BFMC 차선 폭 0.35m, 옆 차선까지 합치면 0.7m 정도 → 0.5m 는 "내 차선 + 약간의 인접 차선" 을 포괄
+- ↑ 0.7m+: 옆 차선의 차도 후보에 → 잘못된 lane_change trigger 가능
+- ↓ 0.3m: 차선 안에서도 횡방향 흔들리는 차 놓칠 가능성
+
+`car_current_lane_half_width_m` (0.14m) 와의 차이: 이 파라미터는 "후보 진입" 게이트, half_width 는 그 안에서 "blocking 으로 확정" 게이트. 즉 0.5m 는 넓게 후보를 받아들이고 → 0.14m 로 좁게 confirm.
+
+#### 1.6.6 `car_max_range_m` = 1.7 m >>> 안사용하는 방향으로 하고 싶은데? 굳이 있어야하나
+
+**의미**: 차량과 detection 의 직선 거리 (Euclidean range, base_link 기준).
+
+**코드 사용**: [L1112-1114](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1112)
+```python
+range_m = math.hypot(center_x - ego_xy[0], center_y - ego_xy[1])
+if self.cfg.car_max_range_m > 0.0 and range_m > self.cfg.car_max_range_m:
+    continue
+```
+
+**`car_blocking_s_max_m` (1.3m) 와의 차이**:
+- range = 직선 거리 (corner cutting 무시)
+- blocking_s_max = path arc length (corner 따라감)
+
+코너 직전에 차가 있으면 path s 는 1.5m 인데 직선 range 는 1.0m 일 수 있음. 둘 다 통과해야.
+
+**튜닝**:
+- ↑ 2.5m+: 멀리 있는 차도 후보 → false positive 위험 + depth 정확도 떨어짐
+- ↓ 1.0m: 너무 가까이 와서야 잡힘 → STOP 거리 부족
+
+depth 카메라 (D455f) 의 신뢰 거리 (보통 ~3m, 그 이상은 변동 큼) 와 일치하게 1.7m 정도로 튜닝.
+
+##### 사용자 의견 검토 — "안 쓰는 방향으로 가고 싶은데? 굳이 있어야 하나?"
+
+**시나리오별 분석**:
+
+| 시나리오 | range (직선) | path s | ① `car_max_range_m`=1.7 | ② `car_blocking_s_max_m`=1.3 |
+|---------|-------------|--------|---------|---------|
+| A. 직선, 차 1m 앞 | 1.0 | 1.0 | 통과 | 통과 (동일) |
+| B. 코너 진입 (직진 너머에 path 휨) | 1.5 | 2.0 | 통과 | **차단** — ② 가 더 강함 |
+| C. 코너 직전 (차가 코너 안쪽) | 0.8 | 1.5 | 통과 | **차단** — ② 가 더 강함 |
+| D. closed loop nearest 점프 | 0.5 | 0.05 | 통과 | 차단 (`car_min_s_ahead_m=0.15`) + `car_projection_use_path_order=true` 가 추가 차단 |
+| E. 옆 차선 객체 | 1.0 | 1.0 | 통과 | 통과 → ③ `car_max_projection_distance_m=0.5` (d) 가 차단 |
+| F. depth 노이즈로 멀게 잡힘 | 2.5 | 2.5 | 차단 | 차단 (둘 다) |
+
+**결론**:
+- **모든 정상 시나리오에서 ② 가 더 보수적** — ① 단독 차단 케이스 없음
+- depth 신뢰성 게이트 역할 (~3m 한계) 은 yolo_fusion 의 `max_depth_m=3.0` 이 1차에서 이미 차단 → ① 의 1.7~3.0m 영역 추가 차단은 path s 게이트가 이미 처리
+- loop closure 안전망 역할은 `car_projection_use_path_order=true` (검색 영역을 [-0.20, +6.0] 로 제한) 이 더 정확하게 처리
+- 옆 차선 차 차단은 `car_max_projection_distance_m`(0.5), `car_current_lane_half_width_m`(0.14) 가 처리
+- **① 은 사실상 dead 게이트** — 설정값 1.7m 안에서 ② 가 항상 먼저 자름
+
+**제거 권고**: ✓ 매우 안전 (사용자 직관 정확)
+- **Step 1 (안전)**: yaml `car_max_range_m: 0.0` — 코드 [L1113](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1113) 의 `if self.cfg.car_max_range_m > 0.0 and ...` 분기로 게이트 자동 비활성. **코드 변경 0**, 회귀 발생 시 즉시 복원.
+- **Step 2 (코드 정리)**: 회귀 없음 확인 후 yaml 항목 + config.py + L1112-1114 코드 게이트 삭제
+
+**잔여 위험**: 사실상 없음. ② path s + d 게이트들 + yolo_fusion `max_depth_m` 이 모든 시나리오 커버.
+
+#### 1.6.7 `car_blocking_s_max_m` = 1.3 m
+
+**의미**: blocking window 의 끝 s 거리. 차가 path 따라 1.3m 안에 있을 때만 blocking 후보.
+
+**코드 사용**:
+- [L917](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L917): `blocking_window_end_s = ego_s + car_blocking_s_max_m`
+- [L1131-1132](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1131): `if s_center > blocking_window_end_s: continue`
+- [L1151-1155](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1151): blocking_candidate 판정에 `s_center <= blocking_window_end_s` 사용
+
+**Window 정의**:
+```
+blocking_window = [ego_s + car_min_s_ahead_m, ego_s + car_blocking_s_max_m]
+                = [ego_s + 0.15, ego_s + 1.3]
+```
+즉 차량 앞 0.15~1.3m 영역.
+
+**튜닝**:
+- ↑ 2.0m+: 멀리서부터 미리 lane_change → 부드러운 동작, but 추월 결정 너무 일찍
+- ↓ 0.8m: 가까이 와서야 lane_change → 충돌 위험 증가, 반응 시간 부족
+
+**`car_max_range_m` 와 중복?**: 둘 다 거리 게이트지만 하나는 path-aware (s) 다른 하나는 raw (range). 코너 + 직선 모두에서 합리적 동작 보장 위해 둘 다 사용.
+
+#### 1.6.8 `car_current_lane_half_width_m` = 0.14 m
+
+**의미**: "현재 차선" 의 half width. 차량 detection 의 d 값이 이 안에 들어와야 in_current_lane=true.
+
+**코드 사용**: [L1133-1138](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1133)
+```python
+in_current_lane = point_in_lane_band(
+    d_for_lane,
+    0.0,                                                          # band center
+    lane_half + (lane_hyst if prev_in_current_lane else 0.0),    # half_width
+    overlap_margin,                                               # car_width_overlap_margin_m
+)
+```
+
+**lane_width_m (0.35) 와의 관계**:
+- lane_width = 0.35 (전체 차선 폭)
+- car_current_lane_half_width = 0.14 (실제 차가 차지할 가운데 영역만)
+
+차선 폭 절반 = 0.175m 인데 0.14 로 더 좁게 잡은 이유: depth/projection 노이즈로 차의 d 값이 ±2~3cm 흔들려도 인접 차선과의 모호 영역을 만들지 않으려고. **inner band** 개념.
+
+**튜닝**:
+- ↑ 0.18 (lane_width/2): 차선 안 어디 있든 잡힘. 단 인접 차선 차가 lateral noise 로 잠깐 들어오면 false trigger
+- ↓ 0.10: 차가 차선 가운데 정확히 있어야 잡힘. lane_change 필요한데 trigger 안 되는 false negative
+
+`car_lane_hysteresis_m` (0.01) 가 prev frame 에서 in_current_lane=true 였으면 추가로 1cm 더 허용 → 경계에서 toggle 방지.
+
+#### 1.6.9 `car_lane_hysteresis_m` = 0.01 m
+
+**의미**: 차선 안/밖 판정의 hysteresis. 직전 frame 에서 in_current_lane=true 였으면 이번 frame 의 half_width 한계를 1cm 더 넓힘.
+
+**코드 사용**: [L1136](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1136)
+```python
+in_current_lane = point_in_lane_band(
+    d_for_lane,
+    0.0,
+    lane_half + (lane_hyst if prev_in_current_lane else 0.0),  # ← 여기
+    overlap_margin,
+)
+```
+
+**의도**: 차의 d 값이 0.14m 경계 근처에서 흔들리면 매 frame in_current_lane 이 toggle → blocking_confirmed 깨짐 → state.lane_change_needed flicker. 1cm hysteresis 로 toggling 방지.
+
+**튜닝**: 보통 0.01~0.03m. 너무 크면 (0.05+) 한 번 in_current_lane 진입한 후 차가 차선 밖으로 가도 한참 in 으로 남음 → false blocking.
+
+**현재 코드 주석** ([L1116-1123](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1116)): "Point-ROI Trigger" 모드에선 `prev_in_current_lane=False`, `lane_hyst=0.0` 으로 hysteresis 비활성. 즉 매 frame 독립 판정. 이는 ID 매칭 없이 점-ROI 만으로 즉시 confirmed 처리하는 모드라 hysteresis 가 의미 없음. **현재 정상 코드 경로에서 이 파라미터는 실효적으로 dead** — 다만 코드가 남겨둔 형태로, Phase 1 tracker (per-track 동작) 에선 활성화될 수 있음.
+
+#### 1.6.10 `car_blocking_confirm_frames` = 1
+
+**의미**: blocking 으로 확정하기 위해 연속 frame 수.
+
+**코드 사용**: [state_tracker.py:267-269](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L267)
+```python
+blocking_confirmed = st.front_blocking_count >= max(
+    1, cfg.car_blocking_confirm_frames
+)
+```
+
+apply_hits 안에서 `front_blocking_count` 를 매 frame 갱신 (active 면 ++, inactive 면 0 또는 hold).
+
+**값=1 의 의미**: 한 frame 만 잡혀도 즉시 blocking_confirmed → state.lane_change_needed=true → patch trigger. 즉 **detection 즉시 반응**.
+
+**왜 1 인가**:
+- 코드 코멘트 ([L1116](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1116)) "Point-ROI Trigger: ID 매칭/프레임 카운트 없이 즉시 confirmed"
+- BFMC 환경에서 차량 등장은 명확하고 yolo confidence 충분 → confirm 1 frame 으로 충분
+- `blocking_count_hold_sec`(0.4s) 가 detection miss 흡수 → 1 frame 이라도 안정적
+
+**튜닝**:
+- ↑ 3~5: false trigger 줄지만 STOP 늦어짐 (detection 3프레임 = 100~300ms 지연)
+- 1: 가장 빠른 반응
+
+config.py default 는 3 인데 sim yaml 에서 1 로 override 한 것은 BFMC 트랙 환경에 맞게 **즉시 반응** 우선시한 결정.
+
+#### 1.6.11 `car_projection_use_path_order` (bool=true)
+
+**의미**: detection 을 path 에 투영할 때 **path 진행 순서를 보존**하는 검색 사용. 차량 ego_seg 부근의 좁은 영역만 검색해 loop closure 점프 방지.
+
+**코드 사용**: [L929-942](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L929)
+```python
+if bool(self.cfg.car_projection_use_path_order) and len(s_list) >= 2:
+    # path order 보존 영역 검색
+    backtrack_m = max(0.0, float(self.cfg.car_projection_backtrack_m))  # 0.20
+    forward_m = ...
+        float(self.cfg.car_projection_forward_m),                       # 6.00
+        float(self.cfg.car_blocking_s_max_m) + float(self.cfg.car_box_length_m),
+    ...
+```
+
+**왜 필요한가**: BFMC 트랙은 closed loop 라 path 의 시작점과 끝점이 공간상 가까울 수 있음. detection 의 (x,y) 를 path 전체에서 nearest 검색하면 잘못된 segment (loop closure 끝쪽) 로 점프할 수 있음. 차량 현재 ego_seg 기준 [-backtrack, +forward] 영역만 검색해 차단.
+
+`car_projection_backtrack_m` = 0.20 + `car_projection_forward_m` = 6.00 이 검색 윈도우의 양쪽 길이.
+
+**튜닝**:
+- false: 전체 path 검색 (단순하지만 closed loop 위험)
+- true (권고): 안전성 보장
+- backtrack 0.20: 차량이 경로 약간 뒤에 있을 때도 (jitter) 잡음
+- forward 6.00: 1.3m blocking_s_max + box length + 여유. 6m 면 충분
+
+#### 1.6.12 `car_projection_backtrack_m` = 0.20 m
+
+§1.6.11 의 한쪽 길이. detection 이 차량보다 약간 뒤에 잡혀도 (depth jitter, occlusion 등) 안전하게 검색. 0.20m 면 차 box length 절반 정도.
+
+#### 1.6.13 `car_projection_forward_m` = 6.00 m
+
+§1.6.11 의 다른 한쪽. 차량 앞 6m 까지의 path segment 에서 검색. `car_blocking_s_max_m`(1.3) + box 여유보다 훨씬 넉넉. 코너 / curve 에서 detection 의 s 가 실제보다 일시적으로 크게 추정될 수 있어 여유분 확보.
+
+**튜닝**:
+- ↑ 10m+: 매우 멀리까지 검색 → 대부분 의미 없음 (어차피 car_blocking_s_max 게이트로 잘림)
+- ↓ 2m: 검색 범위 부족해 detection 누락 위험
+
+기본값 충분.
+
+#### 1.6.14 yaml 에 없지만 코드에 있는 관련 파라미터
+
+config.py 에 default 로 정의됐지만 sim yaml 에 명시 안 된 것들 — yaml 미설정 시 코드 default 사용:
+
+| Parameter | Code default | 코드 사용 | 의미 |
+|-----------|--------------|----------|------|
+| `car_box_length_m` | 0.40 | [L1125](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1125), patch length 추정에도 사용 | 차량 길이 (default, detection bbox 가 없을 때) |
+| `car_box_width_m` | 0.20 | [L1126](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1126), `_publish_locked_obstacle_state` 에서 width_est 로 사용 | 차량 폭 |
+| `car_box_height_m` | 0.18 | [L906](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L906), marker z 중심 | 차량 높이 |
+| `car_stop_s_max_m` | 0.80 | [L1161](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1161) | blocking 차가 이만큼 가까우면 stop_candidate=true (locked 정지 트리거) |
+| `car_width_overlap_margin_m` | 0.02 | [L908, L1219](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L908) | lane band overlap 판정 마진 (lane_half + 이만큼 까지 in_lane) |
+| `car_min_lane_overlap_m` | 0.10 | locked_obstacle_state 발행 시 [L1986](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1986) | 차 box 가 lane band 와 최소 이만큼 겹쳐야 in_lane 으로 보고 |
+| `car_d_lpf_alpha` | 0.35 | (Phase 1 tracker 모드) | d 값 LPF 계수 (현재 Point-ROI 모드에서 dead) |
+| `car_d_outlier_jump_m` | 0.18 | (Phase 1 tracker) | d 점프 outlier threshold |
+| `car_d_outlier_hold_sec` | 0.20 | (Phase 1 tracker) | outlier 상태 hold |
+| `car_track_timeout_sec` | 0.40 | (Phase 1 tracker) | track 메시지 stale 기준 |
+| `car_track_match_distance_m` | 0.45 | (Phase 1 tracker) | internal track 매칭 거리 |
+| `rear_anchor_shift_ratio` | 0.5 | grep 결과 사용처 0 (dead) | 코드에 미사용 |
+
+#### 1.6.15 게이트 통과 단계 정리 (frame 1개 detection 당)
+
+| # | 게이트 | 파라미터 | fail 시 |
+|---|------|----------|---------|
+| ① | yolo class | `car_class_id=12` | `continue` (다른 class 는 무시) |
+| ② | confidence | `car_min_score=0.6` | `continue` |
+| ③ | base_link 앞쪽 | `car_require_forward_detection`, `car_min_forward_x_m=0.05` | `continue` |
+| ④ | path projection 성공 | `car_projection_use_path_order`, `car_projection_backtrack_m=0.20`, `car_projection_forward_m=6.0` | `continue` (path-frenet 변환 실패) |
+| ⑤ | path 앞쪽 | `car_min_s_ahead_m=0.15` | `continue` |
+| ⑥ | path 횡방향 거리 | `car_max_projection_distance_m=0.5` | `continue` |
+| ⑦ | 직선 거리 | `car_max_range_m=1.7` | `continue` |
+| ⑧ | blocking window 안 | `car_blocking_s_max_m=1.3` | `continue` |
+| ⑨ | lane band overlap | `car_current_lane_half_width_m=0.14`, `car_lane_hysteresis_m=0.01`, `car_width_overlap_margin_m=0.02` | `blocking_candidate=False` (후보엔 들어가지만 best 아님) |
+| ⑩ | stop window | `car_stop_s_max_m=0.80` | `stop_candidate=False` (lock candidate 만, 즉시 정지 안 함) |
+| ⑪ | confirm frames (state) | `car_blocking_confirm_frames=1` | `blocking_confirmed=False` |
+
+⑨까지 통과 → `VehicleObstacle` 객체로 `_latest_car_obstacles` 에 추가
+⑨ + best key (가장 가까운 / d 작은 / score 높은) → `_latest_blocking_vehicle`
+⑪ 통과 + zone_trigger_ready → `state.lane_change_needed=True` → lock + lane_change
+
+#### 1.6.16 튜닝 전략 요약
+
+| 목표 | 권장 변경 |
+|------|----------|
+| **STOP/추월 더 빨리** | `car_min_s_ahead_m` ↓ 0.10, `car_blocking_confirm_frames` 그대로 1, `car_min_score` ↓ 0.5 |
+| **False positive 줄이기** | `car_min_score` ↑ 0.7, `car_blocking_confirm_frames` ↑ 2~3, `car_current_lane_half_width_m` ↓ 0.12 |
+| **인접 차선 노이즈 차단** | `car_max_projection_distance_m` ↓ 0.4, `car_current_lane_half_width_m` ↓ 0.12 |
+| **코너에서 차량 놓치는 문제** | `car_max_range_m` ↑ 2.0, `car_projection_forward_m` ↑ 8.0 |
+| **lane_change 진동 (toggling)** | `car_lane_hysteresis_m` ↑ 0.03, `blocking_count_hold_sec` ↑ 0.6 |
+
+#### 1.6.17 단순화 — 중복 게이트 제거 검토 종합
+
+§1.6.3 (`car_min_forward_x_m`) 와 §1.6.6 (`car_max_range_m`) 의 분석을 종합하면 두 파라미터 모두 **다른 게이트와 의미적 중복** 이고, **모든 정상 시나리오에서 더 강한 게이트가 먼저 차단** 함. 단순화 가치가 있음.
+
+| 파라미터 | 중복 대응 게이트 | 단독 차단 시나리오 | 제거 위험도 | 부작용 |
+|----------|-----------------|--------------------|-------------|--------|
+| `car_require_forward_detection` + `car_min_forward_x_m`=0.05 | `car_min_s_ahead_m`=0.15 (path s) + yolo_fusion `min_base_x_m`=0.15 | 곡선에서 **false reject** 가 오히려 발생 | 낮음 | 시나리오 D (자기 차 noise) — 단 yolo `min_base_x_m` 이 이미 더 보수적 |
+| `car_max_range_m`=1.7 | `car_blocking_s_max_m`=1.3 (path s) + yolo_fusion `max_depth_m`=3.0 | 사실상 없음 (모든 시나리오에서 ② 가 먼저 차단) | 매우 낮음 | 사실상 없음 |
+
+**제거 단계 권고**:
+
+| Step | 변경 | 코드 변경 | 검증 |
+|------|------|----------|------|
+| 1 | yaml `car_require_forward_detection: false`, `car_max_range_m: 0.0` | 0 (분기 자동 비활성) | sim 1회 주행, lane_change 정상 trigger 확인 |
+| 2 (Step 1 회귀 없음 후) | yaml + config.py + obstacle_roi_filter.py L1068-1073, L1112-1114 코드 게이트 삭제 | 약 10 LoC 삭제 | 동일 |
+
+**Step 1 + 2 후의 게이트 그래프 (간소화 결과)**:
+```
+yolo det → ① class id → ② score
+         → ③ path projection 성공 (← car_projection_use_path_order)
+         → ④ s 앞 (car_min_s_ahead_m)
+         → ⑤ d 거리 (car_max_projection_distance_m)
+         → ⑥ blocking window 안 (car_blocking_s_max_m)
+         → ⑦ lane band overlap (car_current_lane_half_width_m)
+         → ⑧ stop window (car_stop_s_max_m)
+         → ⑨ confirm frames (car_blocking_confirm_frames)
+```
+
+11 단계 → **9 단계**. 모든 게이트가 **path-frenet 기반** 으로 일관 (base_link 직선 게이트 제거 — projection 후 단일 좌표계로 통일). 의미적으로 더 깔끔하고 곡선/코너에서의 false reject 위험도 제거.
+
+**검증 항목** (Step 1 진행 시):
+- [ ] sim 1회 주행 — lane_change 정상 trigger (회귀 0)
+- [ ] 자기 차 false detection 없음 — 있으면 yolo 단계 mask region 추가 권고
+- [ ] 직선 / 곡선 / 코너 진입 / 코너 직후 4개 case 에서 차 정지 거리 동일
+
+> **실행 시점은 사용자 결정**. 본 문서는 분석/검토만 반영, 코드/yaml 변경 미적용.
 
 ### 1.7 Confirmation / Holding
 
