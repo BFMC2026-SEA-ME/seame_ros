@@ -9,7 +9,7 @@ from typing import Callable, List, Optional, Tuple
 
 import rclpy
 from geometry_msgs.msg import Pose, PoseStamped
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, Path
 from rclpy.node import Node
 from seame_msgs.msg import LongitudinalCommand
 from std_msgs.msg import Bool, String
@@ -36,6 +36,7 @@ class SimpleParkingOrchestrator(Node):
 
         self._load_params()
         self.parking_path_points = self._load_parking_path_points(self.parking_path_file)
+        self.park_in_path_points = self._load_parking_path_points(self.park_in_path_file)
         self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
         self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
 
@@ -57,6 +58,10 @@ class SimpleParkingOrchestrator(Node):
 
         self._hardcoded_timer = None
         self._once_timer = None
+        self.park_in_goal_abs: Optional[Tuple[float, float]] = None
+        self.park_out_goal_abs: Optional[Tuple[float, float]] = None
+        # PARK_IN/PARK_OUT 중 global_planning 2Hz 덮어쓰기 방지용 절대경로 캐시
+        self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
 
         self.create_subscription(Bool, self.sign_topic, self.on_sign, 10)
         self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
@@ -72,6 +77,7 @@ class SimpleParkingOrchestrator(Node):
         self.mode_exit_pub = self.create_publisher(Bool, self.parking_mode_exit_topic, 10)
         self.succeeded_pub = self.create_publisher(Bool, self.succeeded_topic, 10)
         self.auto_cmd_pub = self.create_publisher(String, self.command_topic, 10)
+        self.global_path_pub = self.create_publisher(Path, "/global_path", 10)
 
         self.timer = self.create_timer(0.1, self.on_timer)
         self.speed_timer = self.create_timer(
@@ -92,6 +98,7 @@ class SimpleParkingOrchestrator(Node):
         defaults = {
             "config_file": "",
             "parking_path_file": "",
+            "park_in_path_file": "",
             # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
             # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
             "checkpoint_indices": [-1],
@@ -176,6 +183,9 @@ class SimpleParkingOrchestrator(Node):
         self.config_file = str(self.get_parameter("config_file").value).strip()
         self.parking_path_file = self._resolve_repo_relative_path(
             self.config_file, str(self.get_parameter("parking_path_file").value).strip()
+        )
+        self.park_in_path_file = self._resolve_repo_relative_path(
+            self.config_file, str(self.get_parameter("park_in_path_file").value).strip()
         )
 
         self.checkpoint_indices_raw = []
@@ -450,6 +460,7 @@ class SimpleParkingOrchestrator(Node):
             return
 
         self._enter_parking_mode_if_needed()
+        self._publish_parking_driving_path()
         self.control_pause_pub.publish(Bool(data=False))
         self.publish_cruise_speed()
 
@@ -476,6 +487,9 @@ class SimpleParkingOrchestrator(Node):
         self.stop_start_time = None
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
+        self.park_in_goal_abs = None
+        self.park_out_goal_abs = None
+        self._active_maneuver_path = None
         self.get_logger().info("Mission complete.")
 
     def on_speed_timer(self):
@@ -486,6 +500,16 @@ class SimpleParkingOrchestrator(Node):
             return
         if self.state in (State.WAIT_SIGN_STOP, State.WAIT_STOP, State.WAIT_FORWARD_STOP):
             self.publish_stop_speed()
+            return
+        # global_planning이 2Hz로 /global_path를 덮어쓰므로 10Hz로 재발행해서 override
+        if self.state == State.PARK_IN and self._active_maneuver_path:
+            path_msg = self._build_path_msg(self._active_maneuver_path)
+            self.global_path_pub.publish(path_msg)
+            self._publish_longitudinal(float(-abs(self.parking_target_speed)))
+        elif self.state == State.PARK_OUT and self._active_maneuver_path:
+            path_msg = self._build_path_msg(self._active_maneuver_path)
+            self.global_path_pub.publish(path_msg)
+            self._publish_longitudinal(float(abs(self.parking_target_speed)))
 
     def on_timer(self):
         if not self.mission_started:
@@ -533,7 +557,7 @@ class SimpleParkingOrchestrator(Node):
                 self.get_logger().warn(
                     "Forward target missing while DRIVE_FORWARD. Start hardcoded parking now."
                 )
-                self._start_hardcoded_parking()
+                self._start_path_based_parking()
                 return
             fx, fy = self.current_forward_xy
             dist = self._distance_to_point(fx, fy, use_euclidean=True)
@@ -562,7 +586,7 @@ class SimpleParkingOrchestrator(Node):
             if elapsed < self.forward_stop_sec:
                 return
             self.get_logger().info("Forward stop complete -> start hardcoded parking")
-            self._start_hardcoded_parking()
+            self._start_path_based_parking()
             return
 
         if self.state == State.WAIT_STOP:
@@ -585,11 +609,35 @@ class SimpleParkingOrchestrator(Node):
                     self.get_logger().warn(
                         "No valid forward target for this checkpoint. Start hardcoded parking now."
                     )
-                    self._start_hardcoded_parking()
+                    self._start_path_based_parking()
                 return
 
             reason = det if det is not None else "unknown"
             self._advance_to_next_checkpoint(reason)
+            return
+
+        if self.state == State.PARK_IN:
+            if self.park_in_goal_abs is None:
+                return
+            goal_x, goal_y = self.park_in_goal_abs
+            dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
+            if dist is not None and dist <= self.checkpoint_reach_dist:
+                self.get_logger().info(
+                    f"Park-in goal reached (dist={dist:.3f}) -> PARK_IN complete"
+                )
+                self._on_park_in_complete()
+            return
+
+        if self.state == State.PARK_OUT:
+            if self.park_out_goal_abs is None:
+                return
+            goal_x, goal_y = self.park_out_goal_abs
+            dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
+            if dist is not None and dist <= self.checkpoint_reach_dist:
+                self.get_logger().info(
+                    f"Park-out goal reached (dist={dist:.3f}) -> PARK_OUT complete"
+                )
+                self._complete_park_out()
             return
 
     def _advance_to_next_checkpoint(self, reason: str):
@@ -614,18 +662,79 @@ class SimpleParkingOrchestrator(Node):
             f"= ({tx:.4f}, {ty:.4f})"
         )
 
-    def _start_hardcoded_parking(self):
-        if not self.park_in_steps or not self.park_out_steps:
-            self.get_logger().warn("Park steps are empty. Finishing mission without hardcoded parking.")
+    def _build_path_msg(self, points) -> Path:
+        path_msg = Path()
+        path_msg.header.stamp = self.get_clock().now().to_msg()
+        path_msg.header.frame_id = "map"
+        for (x, y) in points:
+            ps = PoseStamped()
+            ps.header = path_msg.header
+            ps.pose.position.x = x
+            ps.pose.position.y = y
+            ps.pose.orientation.w = 1.0
+            path_msg.poses.append(ps)
+        return path_msg
+
+    def _publish_parking_driving_path(self):
+        if not self.parking_path_points:
+            self.get_logger().warn("No parking_path_points. Cannot publish driving path.")
+            return
+        path_msg = self._build_path_msg(self.parking_path_points)
+        self.global_path_pub.publish(path_msg)
+        self.get_logger().info(
+            f"Published parking driving path: {len(path_msg.poses)} points"
+        )
+
+    def _transform_relative_path(self, pose) -> List[Tuple[float, float]]:
+        """park_in_path_points(F 기준 상대좌표)를 절대 map 좌표로 변환."""
+        px = float(pose.position.x)
+        py = float(pose.position.y)
+        yaw = self._quat_to_yaw(pose.orientation)
+        cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+        return [
+            (px + xr * cos_y - yr * sin_y,
+             py + xr * sin_y + yr * cos_y)
+            for (xr, yr) in self.park_in_path_points
+        ]
+
+    def _start_path_based_parking(self):
+        if not self.park_in_path_points:
+            self.get_logger().warn("No park_in_path_points. Finishing mission.")
             self.finish_mission(publish_stop=True)
+            return
+
+        pose = self.pose_for_checks()
+        if pose is None:
+            self.get_logger().warn("No pose available for park-in path transform.")
             return
 
         self._clear_forward_target()
         self.forward_stop_start_time = None
         self.state = State.PARK_IN
-        self.control_pause_pub.publish(Bool(data=True))
-        self.publish_stop_speed()
-        self._run_sequence(self.park_in_steps, on_complete=self._on_park_in_complete)
+
+        abs_points = self._transform_relative_path(pose)
+        self.park_in_goal_abs = abs_points[-1]
+        self.park_out_goal_abs = abs_points[0]
+        self._active_maneuver_path = abs_points  # 10Hz 재발행용 캐시
+
+        path_msg = self._build_path_msg(abs_points)
+        self.global_path_pub.publish(path_msg)
+        self.get_logger().info(
+            f"Published park-in path: {len(abs_points)} points "
+            f"(goal=({self.park_in_goal_abs[0]:.3f}, {self.park_in_goal_abs[1]:.3f}))"
+        )
+
+        self.control_pause_pub.publish(Bool(data=False))
+        msg = LongitudinalCommand()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.command = LongitudinalCommand.COMMAND_CRUISE
+        msg.reason = LongitudinalCommand.REASON_PARKING
+        msg.highway_mode = False
+        msg.target_speed = float(-abs(self.parking_target_speed))
+        self.longitudinal_cmd_pub.publish(msg)
+        self.get_logger().info(
+            f"Path-based parking started: reverse speed={-abs(self.parking_target_speed):.2f} m/s"
+        )
 
     def _start_forward_drive(self) -> bool:
         target = self._select_forward_target(self.current_idx)
@@ -720,25 +829,35 @@ class SimpleParkingOrchestrator(Node):
         self._schedule_once(self.park_in_to_park_out_wait_sec, _start_out)
 
     def _start_park_out(self):
+        if self.park_out_goal_abs is None:
+            self.get_logger().warn("No park-out goal. park_in may not have run yet.")
+            return
+
         self.state = State.PARK_OUT
 
-        def _after_steps():
-            if not self.use_park_out_final_align:
-                self.get_logger().info(
-                    "Park OUT steps complete -> skip final yaw align and exit parking mode"
-                )
-                self._complete_park_out()
-                return
-            self._run_until_yaw(
-                self.park_out_final_steer_deg,
-                self.park_out_final_speed,
-                self.park_out_final_target_yaw,
-                on_complete=self._complete_park_out,
-                tol=self.park_out_final_yaw_tol,
-                max_sec=self.park_out_final_yaw_max_sec,
+        # PARK_IN에서 캐시된 절대경로를 역순으로 발행 (슬롯 → F 방향 전진)
+        # 현재 pose로 다시 변환하지 않고 PARK_IN 시작 시 캡처한 좌표 재사용
+        if self._active_maneuver_path:
+            reversed_points = list(reversed(self._active_maneuver_path))
+            self._active_maneuver_path = reversed_points  # 10Hz 재발행용 캐시 갱신
+            path_msg = self._build_path_msg(reversed_points)
+            self.global_path_pub.publish(path_msg)
+            self.get_logger().info(
+                f"Published park-out path: {len(reversed_points)} points "
+                f"(goal=({self.park_out_goal_abs[0]:.3f}, {self.park_out_goal_abs[1]:.3f}))"
             )
 
-        self._run_sequence(self.park_out_steps, on_complete=_after_steps)
+        self.control_pause_pub.publish(Bool(data=False))
+        msg = LongitudinalCommand()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.command = LongitudinalCommand.COMMAND_CRUISE
+        msg.reason = LongitudinalCommand.REASON_PARKING
+        msg.highway_mode = False
+        msg.target_speed = float(abs(self.parking_target_speed))
+        self.longitudinal_cmd_pub.publish(msg)
+        self.get_logger().info(
+            f"Path-based park OUT started: forward speed={abs(self.parking_target_speed):.2f} m/s"
+        )
 
     def _complete_park_out(self):
         self.get_logger().info("Park OUT complete -> exit parking mode")
@@ -959,6 +1078,15 @@ class SimpleParkingOrchestrator(Node):
         msg.reason = LongitudinalCommand.REASON_PARKING
         msg.highway_mode = False
         msg.target_speed = 0.0
+        self.longitudinal_cmd_pub.publish(msg)
+
+    def _publish_longitudinal(self, speed: float):
+        msg = LongitudinalCommand()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.command = LongitudinalCommand.COMMAND_CRUISE
+        msg.reason = LongitudinalCommand.REASON_PARKING
+        msg.highway_mode = False
+        msg.target_speed = speed
         self.longitudinal_cmd_pub.publish(msg)
 
     @staticmethod

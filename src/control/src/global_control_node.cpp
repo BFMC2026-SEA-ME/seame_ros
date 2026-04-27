@@ -1406,8 +1406,62 @@ void GlobalControlNode::on_timer()
   const double pose_x = pose.pose.position.x;
   const double pose_y = pose.pose.position.y;
   const double pose_yaw = yaw_from_quat(pose.pose.orientation);
-  const double ctrl_x = pose_x + std::cos(pose_yaw) * control_point_x_offset_;
-  const double ctrl_y = pose_y + std::sin(pose_yaw) * control_point_x_offset_;
+
+  // [REVERSE PATCH] speed command를 pose_yaw 직후에 먼저 읽어서 reverse 여부를 결정한다.
+  // 기존에는 이 블록이 line ~1842 (steering 계산 이후)에 있었으나,
+  // reverse_tracking 판단이 lookahead 계산보다 앞서야 하므로 여기로 이동.
+  double requested_speed = parking_mode_active_ ? 0.0 : base_speed_;
+  auto is_cmd_fresh = [&](const std::optional<rclcpp::Time> & stamp_opt) -> bool {
+    if (!stamp_opt.has_value()) return false;
+    const double age = (now - stamp_opt.value()).seconds();
+    return (longitudinal_cmd_timeout_s_ <= 0.0 || (age >= 0.0 && age <= longitudinal_cmd_timeout_s_));
+  };
+  const seame_msgs::msg::LongitudinalCommand * selected_long_cmd = nullptr;
+  if (parking_mode_active_) {
+    if (latest_parking_longitudinal_cmd_.has_value() &&
+        is_cmd_fresh(latest_parking_longitudinal_cmd_stamp_))
+    {
+      selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
+    }
+  } else {
+    if (latest_longitudinal_cmd_.has_value() && is_cmd_fresh(latest_longitudinal_cmd_stamp_)) {
+      selected_long_cmd = &latest_longitudinal_cmd_.value();
+    }
+  }
+  bool parking_reason_override = false;
+  if (selected_long_cmd) {
+    const auto & long_cmd = *selected_long_cmd;
+    if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
+      requested_speed = 0.0;
+    } else {
+      const double target = static_cast<double>(long_cmd.target_speed);
+      if (std::isfinite(target)) {
+        requested_speed = target;
+      }
+    }
+    parking_reason_override =
+      (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
+  }
+
+  // [REVERSE PATCH] parking 모드 + 후진 속도일 때만 reverse_tracking 활성화.
+  // reverse_tracking_ = true이면 tracking_yaw를 180도 뒤집어 기존 lookahead 로직을 재사용한다.
+  constexpr double kReverseEps = 0.01;
+  reverse_tracking_ = parking_mode_active_ &&
+                      parking_reverse_enable_ &&
+                      (requested_speed < -kReverseEps);
+
+  const double tracking_yaw    = reverse_tracking_
+    ? normalize_angle(pose_yaw + M_PI)
+    : pose_yaw;
+  const double tracking_ld     = reverse_tracking_
+    ? reverse_lookahead_distance_
+    : lookahead_distance_;
+  const double tracking_offset = reverse_tracking_
+    ? reverse_control_point_x_offset_
+    : control_point_x_offset_;
+
+  const double ctrl_x = pose_x + std::cos(pose_yaw) * tracking_offset;
+  const double ctrl_y = pose_y + std::sin(pose_yaw) * tracking_offset;
 
   bool lane_state_valid = false;
   double lane_state_y = 0.0;
@@ -1480,14 +1534,14 @@ void GlobalControlNode::on_timer()
     }
   }
 
-  double Ld_cmd = lookahead_distance_;
+  double Ld_cmd = tracking_ld;
   TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
-        path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
+        path, ctrl_x, ctrl_y, tracking_yaw, Ld_cmd,
         extra_adv_limit, extra_tgt_limit,
         selection))
   {
-    if (!try_reuse_previous_target(path, ctrl_x, ctrl_y, pose_yaw, selection)) {
+    if (!try_reuse_previous_target(path, ctrl_x, ctrl_y, tracking_yaw, selection)) {
       if (strict_path_order_) {
         return;
       }
@@ -1499,7 +1553,7 @@ void GlobalControlNode::on_timer()
             path,
             ctrl_x,
             ctrl_y,
-            pose_yaw,
+            tracking_yaw,
             Ld_cmd,
             fallback_target_base,
             fallback_target_map,
@@ -1552,7 +1606,7 @@ void GlobalControlNode::on_timer()
 
         if (pending_target_flip_cycles_ < std::max(1, target_sign_flip_required_cycles_)) {
           TargetSelection held_selection;
-          if (try_reuse_previous_target(path, ctrl_x, ctrl_y, pose_yaw, held_selection)) {
+          if (try_reuse_previous_target(path, ctrl_x, ctrl_y, tracking_yaw, held_selection)) {
             held_selection.used_branch_hop_fallback = selection.used_branch_hop_fallback;
             held_selection.used_nearest_heading_fallback = selection.used_nearest_heading_fallback;
             held_selection.used_target_heading_fallback = selection.used_target_heading_fallback;
@@ -1611,7 +1665,9 @@ void GlobalControlNode::on_timer()
 
   // 조향각 계산 (Ackermann 모델, pure pursuit)
   double raw_steer = std::atan(car_L * curvature);
-  const double pp_steer = raw_steer * g_steergain * steer_sign_;
+  // [REVERSE PATCH] 후진 중에는 조향 부호를 반전한다 (차 뒤가 목표 방향으로 가려면 핸들이 반대)
+  const double reverse_steer_sign = reverse_tracking_ ? -1.0 : 1.0;
+  const double pp_steer = raw_steer * g_steergain * steer_sign_ * reverse_steer_sign;
   double steer_cmd = pp_steer;
   bool lane_debug_ok = false;
   double lane_debug_x = 0.0;
@@ -1622,7 +1678,8 @@ void GlobalControlNode::on_timer()
   std::string lane_debug_reason = "disabled";
 
   // lane centerline departure guard (optional)
-  if (lane_enable_) {
+  // [REVERSE PATCH] 후진 주차 중에는 차선 보정이 간섭하므로 비활성화
+  if (lane_enable_ && !(reverse_tracking_ && reverse_disable_lane_guard_)) {
     bool has = false;
     double lx = 0.0;
     double ly = 0.0;
@@ -1838,44 +1895,9 @@ void GlobalControlNode::on_timer()
 
   prev_steer_cmd_ = steer_cmd;
 
-  // parking runtime mode에서는 explicit longitudinal command가 없으면 default speed를 다시 쓰지 않는다.
-  double requested_speed = parking_mode_active_ ? 0.0 : base_speed_;
-  auto is_cmd_fresh = [&](const std::optional<rclcpp::Time> & stamp_opt) -> bool {
-    if (!stamp_opt.has_value()) return false;
-    const double age = (now - stamp_opt.value()).seconds();
-    return (longitudinal_cmd_timeout_s_ <= 0.0 || (age >= 0.0 && age <= longitudinal_cmd_timeout_s_));
-  };
-
-  // [SEAME_PATCH parking_cmd_split]
-  // parking mode에서는 parking 전용 토픽만 사용하고, 그 외에는 기존 토픽만 사용한다.
-  const seame_msgs::msg::LongitudinalCommand * selected_long_cmd = nullptr;
-  if (parking_mode_active_) {
-    if (latest_parking_longitudinal_cmd_.has_value() &&
-        is_cmd_fresh(latest_parking_longitudinal_cmd_stamp_))
-    {
-      selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
-    }
-  } else {
-    if (latest_longitudinal_cmd_.has_value() && is_cmd_fresh(latest_longitudinal_cmd_stamp_)) {
-      selected_long_cmd = &latest_longitudinal_cmd_.value();
-    }
-  }
-  const bool use_longitudinal_cmd = (selected_long_cmd != nullptr);
-
-  bool parking_reason_override = false;
-  if (use_longitudinal_cmd) {
-    const auto & long_cmd = *selected_long_cmd;
-    if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
-      requested_speed = 0.0;
-    } else {
-      const double target = static_cast<double>(long_cmd.target_speed);
-      if (std::isfinite(target)) {
-        requested_speed = target;
-      }
-    }
-    parking_reason_override =
-      (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
-  }
+  // [REVERSE PATCH] requested_speed / selected_long_cmd / parking_reason_override 는
+  // on_timer() 상단 (pose_yaw 직후)으로 이동했으므로 여기서는 삭제.
+  // speed_scale / adaptive_speed 계산만 유지.
   double speed_scale = 1.0;
   std::string speed_debug_reason = "path_preview";
   double speed_heading_error = std::abs(std::atan2(target_base.x, std::max(1e-3, target_base.y)));
@@ -1902,7 +1924,9 @@ void GlobalControlNode::on_timer()
       speed_scale = 1.0 - t * (1.0 - target_heading_min_scale_);
     }
   }
-  if (lane_error_mag > lane_speed_slow_start_y_ &&
+  // [REVERSE PATCH] 후진 중에는 차선 오차 기반 감속도 스킵
+  if (!reverse_tracking_ &&
+      lane_error_mag > lane_speed_slow_start_y_ &&
       lane_speed_slow_full_y_ > lane_speed_slow_start_y_) {
     const double t = std::clamp(
       (lane_error_mag - lane_speed_slow_start_y_) /
@@ -1914,17 +1938,28 @@ void GlobalControlNode::on_timer()
   }
 
   double target_v = 0.0;
-  const double speed_floor = parking_reason_override ? 0.0 : min_speed_;
-  if (requested_speed > 0.0) {
-    const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
-    target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
+  if (reverse_tracking_) {
+    // [REVERSE PATCH] 후진: 크기를 reverse_max_speed_ 로 제한하고 부호는 음수 유지
+    const double spd_abs = std::min(std::abs(requested_speed), reverse_max_speed_);
+    target_v = -spd_abs;
+  } else {
+    const double speed_floor = parking_reason_override ? 0.0 : min_speed_;
+    if (requested_speed > 0.0) {
+      const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
+      target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
+    }
   }
 
   double v = target_v;
-  if (requested_speed <= 0.0) {
+  if (reverse_tracking_) {
+    // [REVERSE PATCH] 후진은 rate limiter 바이패스 (즉각 반응, parking_reason_override 와 동일)
+    v = target_v;
+    prev_speed_cmd_ = v;
+  } else if (requested_speed <= 0.0) {
     prev_speed_cmd_ = 0.0;
   } else if (parking_reason_override) {
     // Parking mode: bypass speed filter and rate limiter for immediate response.
+    const double speed_floor = parking_reason_override ? 0.0 : min_speed_;
     v = std::clamp(target_v, speed_floor, max_speed_);
     prev_speed_cmd_ = v;
   } else {
@@ -1935,12 +1970,14 @@ void GlobalControlNode::on_timer()
     const double lower = prev_speed_cmd_ - max_down;
     const double upper = prev_speed_cmd_ + max_up;
     v = std::clamp(filtered_v, lower, upper);
-    v = std::clamp(v, speed_floor, max_speed_);
+    v = std::clamp(v, min_speed_, max_speed_);
     prev_speed_cmd_ = v;
   }
 
   if (pose_stale && pose_stale_limit_speed_enable_) {
-    v = std::min(v, std::max(0.0, pose_stale_limit_speed_mps_));
+    // [REVERSE PATCH] 부호를 유지한 채로 크기만 제한
+    const double v_sign = (v < 0.0) ? -1.0 : 1.0;
+    v = v_sign * std::min(std::abs(v), std::max(0.0, pose_stale_limit_speed_mps_));
     prev_speed_cmd_ = v;
     speed_debug_reason += "+pose_stale";
   }
@@ -2213,6 +2250,17 @@ void GlobalControlNode::LoadParam()
     if (node["branch_hop_allow_on_large_heading_change"])
       branch_hop_allow_on_large_heading_change_ =
         node["branch_hop_allow_on_large_heading_change"].as<bool>();
+    // --- reverse parking params ---
+    if (node["parking_reverse_enable"])
+      parking_reverse_enable_ = node["parking_reverse_enable"].as<bool>();
+    if (node["reverse_lookahead_distance"])
+      reverse_lookahead_distance_ = node["reverse_lookahead_distance"].as<double>();
+    if (node["reverse_control_point_x_offset"])
+      reverse_control_point_x_offset_ = node["reverse_control_point_x_offset"].as<double>();
+    if (node["reverse_max_speed"])
+      reverse_max_speed_ = node["reverse_max_speed"].as<double>();
+    if (node["reverse_disable_lane_guard"])
+      reverse_disable_lane_guard_ = node["reverse_disable_lane_guard"].as<bool>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])

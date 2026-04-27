@@ -253,6 +253,16 @@ private:
   int branch_hop_max_index_jump_ = 24;
   bool branch_hop_allow_on_large_heading_change_ = true;
 
+  // --- reverse parking params ---
+  bool   parking_reverse_enable_          = true;
+  double reverse_lookahead_distance_      = 0.35;   // 후진은 짧게
+  double reverse_control_point_x_offset_ = -0.15;  // 후진 방향으로 오프셋
+  double reverse_max_speed_              = 0.15;   // 후진 속도 제한
+  bool   reverse_disable_lane_guard_     = true;
+
+  // --- runtime reverse state ---
+  bool   reverse_tracking_{false};
+
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
 
