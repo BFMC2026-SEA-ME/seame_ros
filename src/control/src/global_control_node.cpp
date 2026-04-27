@@ -1254,6 +1254,58 @@ bool GlobalControlNode::compute_speed_preview_heading_error(
   return std::isfinite(heading_error);
 }
 
+// [RAPP P1-2] 경로 Menger 곡률 계산
+// anchor_idx 기준으로 앞뒤에서 min_sep 이상 떨어진 두 점을 골라 곡률 κ [1/m] 반환.
+// 직선 구간 또는 점 부족 시 0.0 반환.
+double GlobalControlNode::compute_path_curvature(
+  const nav_msgs::msg::Path & path,
+  int anchor_idx) const
+{
+  const int n = static_cast<int>(path.poses.size());
+  if (n < 3) return 0.0;
+  if (anchor_idx < 0 || anchor_idx >= n) return 0.0;
+
+  constexpr double min_sep = 0.05; // [m] 수치 안정성을 위한 최소 점 간격
+
+  const auto & pa = path.poses[static_cast<std::size_t>(anchor_idx)].pose.position;
+
+  // anchor 기준 후방에서 min_sep 이상 떨어진 점 탐색
+  int b_idx = anchor_idx - 1;
+  while (b_idx >= 0) {
+    const auto & pb = path.poses[static_cast<std::size_t>(b_idx)].pose.position;
+    if (std::hypot(pb.x - pa.x, pb.y - pa.y) >= min_sep) break;
+    --b_idx;
+  }
+  if (b_idx < 0) return 0.0;
+
+  // anchor 기준 전방에서 min_sep 이상 떨어진 점 탐색
+  int c_idx = anchor_idx + 1;
+  while (c_idx < n) {
+    const auto & pc = path.poses[static_cast<std::size_t>(c_idx)].pose.position;
+    if (std::hypot(pc.x - pa.x, pc.y - pa.y) >= min_sep) break;
+    ++c_idx;
+  }
+  if (c_idx >= n) return 0.0;
+
+  const auto & pB = path.poses[static_cast<std::size_t>(b_idx)].pose.position; // 후방점
+  // pa == anchor
+  const auto & pC = path.poses[static_cast<std::size_t>(c_idx)].pose.position; // 전방점
+
+  // Menger curvature: κ = 2|cross(b-a, c-a)| / (|b-a| * |c-a| * |b-c|)
+  const double bax = pB.x - pa.x, bay = pB.y - pa.y; // b - a
+  const double cax = pC.x - pa.x, cay = pC.y - pa.y; // c - a
+
+  const double cross = std::abs(bax * cay - bay * cax);
+  const double ab = std::hypot(bax, bay);
+  const double ac = std::hypot(cax, cay);
+  const double bc = std::hypot(pB.x - pC.x, pB.y - pC.y);
+
+  const double denom = ab * ac * bc;
+  if (denom < 1e-9) return 0.0;
+
+  return 2.0 * cross / denom;
+}
+
 void GlobalControlNode::publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id)
 {
   if (!target_marker_pub_) return;
@@ -1480,7 +1532,19 @@ void GlobalControlNode::on_timer()
     }
   }
 
-  double Ld_cmd = lookahead_distance_;
+  // [RAPP] Speed-proportional adaptive lookahead
+  // 속도를 min~max 범위로 정규화해서 lookahead를 선형 보간.
+  // firmware 단위에 의존하지 않고 min_speed/max_speed 기준으로만 계산.
+  // prev_speed_cmd_: 이전 주기 실제 출력 속도 (proxy for current speed)
+  double Ld_cmd;
+  {
+    const double speed_range = max_speed_ - min_speed_;
+    const double speed_ratio = (speed_range > 1e-3)
+      ? std::clamp((prev_speed_cmd_ - min_speed_) / speed_range, 0.0, 1.0)
+      : 0.0;
+    Ld_cmd = min_lookahead_ + speed_ratio * (max_lookahead_ - min_lookahead_);
+  }
+
   TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
         path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
@@ -1877,31 +1941,19 @@ void GlobalControlNode::on_timer()
       (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
   }
   double speed_scale = 1.0;
-  std::string speed_debug_reason = "path_preview";
-  double speed_heading_error = std::abs(std::atan2(target_base.x, std::max(1e-3, target_base.y)));
-  double speed_preview_now_heading = pose_yaw;
-  double speed_preview_future_heading = pose_yaw;
-  double speed_preview_actual_dist = actual_ld;
-  if (adaptive_speed_enable_) {
-    if (!compute_speed_preview_heading_error(
-          path,
-          std::max(lookahead_distance_, speed_preview_distance_),
-          speed_heading_error,
-          speed_preview_now_heading,
-          speed_preview_future_heading,
-          speed_preview_actual_dist)) {
-      speed_debug_reason = "target_heading_fallback";
-    }
+  std::string speed_debug_reason = "curvature";
 
-    if (target_heading_slow_full_rad_ > target_heading_slow_start_rad_ &&
-        speed_heading_error > target_heading_slow_start_rad_) {
-      const double t = std::clamp(
-        (speed_heading_error - target_heading_slow_start_rad_) /
-        (target_heading_slow_full_rad_ - target_heading_slow_start_rad_),
-        0.0, 1.0);
-      speed_scale = 1.0 - t * (1.0 - target_heading_min_scale_);
-    }
+  // [RAPP P1-3] Curvature-based speed regulation
+  // nearest_idx 기준 Menger 곡률로 물리 기반 최대 속도를 계산하고 requested_speed를 상한 제한.
+  // v_regulated = sqrt(max_lateral_accel / max(κ, κ_min))
+  const double path_kappa = compute_path_curvature(path, last_nearest_idx_);
+  const double v_regulated = std::sqrt(
+    max_lateral_accel_ / std::max(path_kappa, min_curvature_));
+  if (requested_speed > v_regulated) {
+    requested_speed = v_regulated;
+    speed_debug_reason = "curvature_cap";
   }
+
   if (lane_error_mag > lane_speed_slow_start_y_ &&
       lane_speed_slow_full_y_ > lane_speed_slow_start_y_) {
     const double t = std::clamp(
@@ -1948,27 +2000,27 @@ void GlobalControlNode::on_timer()
   if (control_debug_logs_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 500,
-      "pose_dbg age=%.3f stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d)",
+      "pose_dbg age=%.3f stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d) Ld=%.3f(v=%.1f)",
       pose_age,
       pose_stale ? 1 : 0,
       extra_adv_limit,
       extra_tgt_limit,
       last_nearest_idx_,
-      last_target_idx_);
+      last_target_idx_,
+      Ld_cmd,
+      prev_speed_cmd_);
   }
 
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "speed_dbg req=%.1f scale=%.2f target=%.1f cmd=%.1f err=%.1fdeg prev=%.2fm hdg=(%.1f->%.1f) reason=%s",
+      "speed_dbg req=%.2f scale=%.2f target=%.2f cmd=%.2f kappa=%.4f v_reg=%.2f reason=%s",
       requested_speed,
       speed_scale,
       target_v,
       v,
-      speed_heading_error * 180.0 / M_PI,
-      speed_preview_actual_dist,
-      speed_preview_now_heading * 180.0 / M_PI,
-      speed_preview_future_heading * 180.0 / M_PI,
+      path_kappa,
+      v_regulated,
       speed_debug_reason.c_str());
   }
 
@@ -2129,6 +2181,11 @@ void GlobalControlNode::LoadParam()
       adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
     if (node["speed_preview_distance"])
       speed_preview_distance_ = node["speed_preview_distance"].as<double>();
+    // [RAPP P1-3] Curvature-based speed regulation
+    if (node["max_lateral_accel"])
+      max_lateral_accel_ = node["max_lateral_accel"].as<double>();
+    if (node["min_curvature"])
+      min_curvature_ = node["min_curvature"].as<double>();
     if (node["target_heading_slow_start_deg"])
       target_heading_slow_start_rad_ =
         node["target_heading_slow_start_deg"].as<double>() * M_PI / 180.0;

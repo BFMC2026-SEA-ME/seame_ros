@@ -143,6 +143,11 @@ private:
     double & preview_path_heading,
     double & preview_actual_dist) const;
 
+  // [RAPP P1-2] 경로 3점 Menger 곡률 계산 (nearest_idx 기준)
+  double compute_path_curvature(
+    const nav_msgs::msg::Path & path,
+    int anchor_idx) const;
+
   static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q);
 
   void publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id);
@@ -224,6 +229,10 @@ private:
   double target_heading_slow_start_rad_ = 10.0 * M_PI / 180.0;
   double target_heading_slow_full_rad_ = 30.0 * M_PI / 180.0;
   double target_heading_min_scale_ = 0.55;
+
+  // [RAPP P1-3] Curvature-based speed regulation
+  double max_lateral_accel_ = 1.5;   // [m/s²] 최대 허용 횡가속도
+  double min_curvature_     = 0.001; // [1/m]  직선 구간 0 나눔 방지
   double lane_large_error_y_ = 0.08;
   double steer_cmd_alpha_ = 0.40;
   double steer_cmd_max_rate_ = 1.20;

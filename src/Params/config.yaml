@@ -109,18 +109,20 @@ planning_turn_penalty: 0.0
 # - global path 기반 pure pursuit 조향
 # - centerline 기반 lane correction 보정
 
-# Pure Pursuit 기본 lookahead 거리 [m]
-# 값 ↑ : 멀리 보고 조향 -> 부드럽지만 코너 반응 느림/코너 컷 가능
-# 값 ↓ : 가까이 보고 조향 -> 반응 빠르지만 지그재그/오버슈트 가능
+# Pure Pursuit 기본 lookahead 거리 [m] (fallback용, 현재 Ld는 속도 비례로 계산됨)
 lookahead_distance: 0.41
 
-# lookahead 하한 [m]
-# 속도/상황에 따라 계산된 lookahead가 너무 작아지면
-# 조향이 과민해지므로 최소값을 제한한다.
+# [RAPP] Speed-proportional Adaptive Lookahead
+# 실제 사용 Ld = min_lookahead + (v - min_speed) / (max_speed - min_speed) * (max_lookahead - min_lookahead)
+#
+# min_lookahead: 최저속도(min_speed)일 때 적용되는 lookahead [m]
+#   값 ↓ → 저속에서 경로를 가까이 보며 정밀 추종 (주차, 교차로)
+#   값 ↑ → 저속에서도 부드럽게 (과민 조향 방지)
 min_lookahead: 0.41
 
-# lookahead 상한 [m]
-# 너무 큰 lookahead로 코너에서 밖으로 밀리는 것을 방지하기 위한 최대값 제한
+# max_lookahead: 최고속도(max_speed)일 때 적용되는 lookahead [m]
+#   값 ↑ → 고속에서 멀리 보며 안정적 추종
+#   값 ↓ → 고속에서도 코너 반응 빠름 (단, 진동 위험)
 max_lookahead: 0.65
 
 # 차량 wheelbase(축간거리) [m]
@@ -340,21 +342,24 @@ lane_speed_slow_full_y: 0.10
 # lane 오차 기반 감속의 최소 속도 배율
 lane_speed_min_scale: 0.60
 
-# path 곡률에 따라 자동 감속/가속할지 여부
+# path 곡률에 따라 자동 감속/가속할지 여부 (레거시, P2에서 제거 예정)
 adaptive_speed_enable: true
 
-# 속도 판단용 path preview 거리 [m]
-# 조향용 lookahead보다 조금 더 멀리 보면서 코너 진입 전 감속 타이밍을 당긴다.
+# 속도 판단용 path preview 거리 [m] (레거시, P2에서 제거 예정)
 speed_preview_distance: 0.85
 
-# 현재 path heading과 preview path heading의 차이가 이 값 이상이면 감속 시작 [deg]
-target_heading_slow_start_deg: 4.0
+# [RAPP P1-3] 물리 기반 곡률 감속 파라미터
+# v_regulated = sqrt(max_lateral_accel / max(κ, min_curvature))
+# requested_speed는 v_regulated 이하로 제한됨
+#
+# 단위 주의: speed가 firmware 단위(25~50)이므로 SI 물리값과 다름
+# 초기값 2450 = (κ=2 [1/m] 코너에서 fw=35로 제한하도록 역산)
+# 값이 크면 코너에서도 감속 없음, 작으면 과도한 감속 → 실차 튜닝 필수
 
-# preview heading 차이가 이 값에 도달하면 최소 배율까지 감속 [deg]
-target_heading_slow_full_deg: 11.0
+max_lateral_accel: 2450.0
 
-# preview heading 기반 감속의 최소 속도 배율 (0~1)
-target_heading_min_scale: 0.28
+# 직선 구간(κ≈0) 0 나눔 방지용 최소 곡률 [1/m]
+min_curvature: 0.001
 
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
@@ -464,4 +469,4 @@ branch_hop_max_index_jump: 18
 branch_hop_allow_on_large_heading_change: true
 
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
-steer_debug: false # terminal debugging
+steer_debug: true # terminal debugging
