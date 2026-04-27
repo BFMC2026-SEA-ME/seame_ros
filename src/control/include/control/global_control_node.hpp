@@ -231,8 +231,9 @@ private:
   double target_heading_min_scale_ = 0.55;
 
   // [RAPP P1-3] Curvature-based speed regulation
-  double max_lateral_accel_ = 1.5;   // [m/s²] 최대 허용 횡가속도
-  double min_curvature_     = 0.001; // [1/m]  직선 구간 0 나눔 방지
+  double max_lateral_accel_      = 1.5;   // [m/s²] 최대 허용 횡가속도
+  double min_curvature_          = 0.001; // [1/m]  직선 구간 0 나눔 방지
+  double curvature_preview_dist_ = 1.5;  // [m]   전방 곡률 예측 거리
   double lane_large_error_y_ = 0.08;
   double steer_cmd_alpha_ = 0.40;
   double steer_cmd_max_rate_ = 1.20;

@@ -1943,10 +1943,23 @@ void GlobalControlNode::on_timer()
   double speed_scale = 1.0;
   std::string speed_debug_reason = "curvature";
 
-  // [RAPP P1-3] Curvature-based speed regulation
-  // nearest_idx 기준 Menger 곡률로 물리 기반 최대 속도를 계산하고 requested_speed를 상한 제한.
-  // v_regulated = sqrt(max_lateral_accel / max(κ, κ_min))
-  const double path_kappa = compute_path_curvature(path, last_nearest_idx_);
+  // [RAPP P1-3] Curvature-based speed regulation (with forward preview)
+  // nearest_idx에서 curvature_preview_dist 앞까지 스캔해 최대 곡률을 구한 뒤
+  // v_regulated = sqrt(max_lateral_accel / max(κ_max, κ_min)) 으로 속도 상한 제한.
+  // 코너 진입 전부터 감속, 최대 곡률 지점에서 최저 속도, 탈출 후 가속.
+  double path_kappa = compute_path_curvature(path, last_nearest_idx_);
+  {
+    const int n = static_cast<int>(path.poses.size());
+    double acc = 0.0;
+    for (int i = last_nearest_idx_; i < n - 1; ++i) {
+      const auto & pa = path.poses[static_cast<std::size_t>(i)].pose.position;
+      const auto & pb = path.poses[static_cast<std::size_t>(i + 1)].pose.position;
+      acc += std::hypot(pb.x - pa.x, pb.y - pa.y);
+      if (acc > curvature_preview_dist_) break;
+      const double k = compute_path_curvature(path, i + 1);
+      if (k > path_kappa) path_kappa = k;
+    }
+  }
   const double v_regulated = std::sqrt(
     max_lateral_accel_ / std::max(path_kappa, min_curvature_));
   if (requested_speed > v_regulated) {
@@ -2186,6 +2199,8 @@ void GlobalControlNode::LoadParam()
       max_lateral_accel_ = node["max_lateral_accel"].as<double>();
     if (node["min_curvature"])
       min_curvature_ = node["min_curvature"].as<double>();
+    if (node["curvature_preview_dist"])
+      curvature_preview_dist_ = node["curvature_preview_dist"].as<double>();
     if (node["target_heading_slow_start_deg"])
       target_heading_slow_start_rad_ =
         node["target_heading_slow_start_deg"].as<double>() * M_PI / 180.0;

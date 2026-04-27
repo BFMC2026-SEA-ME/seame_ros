@@ -364,6 +364,11 @@ max_lateral_accel: 681.0
 # 직선 구간(κ≈0) 0 나눔 방지용 최소 곡률 [1/m]
 min_curvature: 0.001
 
+# 전방 곡률 예측 거리 [m]
+# nearest_idx에서 이 거리 앞까지 스캔해 최대 kappa를 찾아 선제 감속
+# 값이 크면 더 일찍 감속 시작, 작으면 늦게 감속 (너무 크면 직선에서도 감속)
+curvature_preview_dist: 1.2
+
 # |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
 # PP guard와 추가 감속을 함께 강하게 건다.
 lane_large_error_y: 0.10
