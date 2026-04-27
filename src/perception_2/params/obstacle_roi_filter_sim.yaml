@@ -54,7 +54,8 @@ obstacle_roi_filter:
     near_path_resample_ds: 0.05
     near_path_min_span_m: 0.8
     use_path_state_progress: false
-    use_control_lookahead_reference: true
+    # /control/lookahead_state publisher 부재 (global_control이 발행 안 함). 활성화 시 dead sub.
+    use_control_lookahead_reference: false
     control_lookahead_state_timeout_sec: 0.15
     control_lookahead_require_tracking_mode: true
     control_target_corridor_enable: false

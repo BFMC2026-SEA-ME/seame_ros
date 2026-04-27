@@ -186,7 +186,7 @@ def generate_launch_description():
         use_sim_time_arg,
         engine_path_arg,
         obj_detect,
-        tracking_node,  # use_tracked_objects=true 전환 시 주석 해제
+        # tracking_node,  # use_tracked_objects=true 전환 시 주석 해제 — 현재 false라 idle work
         edge_tracker,
         traffic_light_selector,
         obstacle_roi_filter,

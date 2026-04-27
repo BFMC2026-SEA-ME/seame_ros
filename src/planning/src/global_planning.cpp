@@ -354,8 +354,6 @@ public:
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
-    edge_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
-      "track_path_edge_ids", rclcpp::QoS(1).transient_local().reliable());
     node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
       "track_path_node_ids", rclcpp::QoS(1).transient_local().reliable());
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
@@ -3306,12 +3304,9 @@ private:
     //     stamp refresh + late subscriber 대응용 안전망.
     publish_control_path_now();
 
-    // ─── 3) edge/node ids — cached_path_ 기준 (/global_path와 index 정합성) ───
-    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
-      std_msgs::msg::Int32MultiArray edge_ids_msg;
-      edge_ids_msg.data = cached_edge_ids_;
-      edge_ids_pub_->publish(edge_ids_msg);
-    }
+    // ─── 3) node ids — cached_path_ 기준 (/global_path와 index 정합성) ───
+    //     /track_path_edge_ids publisher는 외부 consumer 부재로 제거.
+    //     cached_edge_ids_는 내부 path 빌드/선택 로직에서 계속 사용.
     if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
       std_msgs::msg::Int32MultiArray node_ids_msg;
       node_ids_msg.data = cached_node_ids_;
@@ -3496,7 +3491,6 @@ private:
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
-  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr edge_ids_pub_;
   rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr node_ids_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;

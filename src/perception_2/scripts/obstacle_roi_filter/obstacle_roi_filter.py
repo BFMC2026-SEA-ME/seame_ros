@@ -410,26 +410,16 @@ class ObstacleRoiFilter(Node):
         self._last_lane_change_zone_bool_ns = self.get_clock().now().nanoseconds
 
     def _path_lane_change_zone_status(self, now_ns: int) -> tuple[bool, bool]:
-        # Zone SSOT 우선: /in_lane_change_zone (Bool) topic이 살아있으면 그 값을 사용.
+        # Zone SSOT: /in_lane_change_zone (Bool) topic 단일 source.
+        # PathTrackingState.in_lane_change_zone fallback은 제거됨 — 두 callback 의 race 제거.
+        # Bool topic이 stale 또는 미수신 시 valid=False 반환 (안전 측 디폴트).
         bool_timeout_sec = float(self.cfg.lane_change_zone_bool_timeout_sec)
-        if self._last_lane_change_zone_bool_ns > 0:
-            age_ns = now_ns - self._last_lane_change_zone_bool_ns
-            if bool_timeout_sec <= 0.0 or age_ns <= int(bool_timeout_sec * 1e9):
-                return bool(self._lane_change_zone_bool), True
-        # Fallback: PathTrackingState.in_lane_change_zone
-        # (lane_change_zone_bool_topic이 빈 문자열이거나 아직 수신 전인 경우)
-        if self.path_state is None or self._last_path_state_ns <= 0:
+        if self._last_lane_change_zone_bool_ns <= 0:
             return False, False
-        if (
-            self.cfg.path_state_timeout_sec > 0.0
-            and (now_ns - self._last_path_state_ns)
-            > int(self.cfg.path_state_timeout_sec * 1e9)
-        ):
+        age_ns = now_ns - self._last_lane_change_zone_bool_ns
+        if bool_timeout_sec > 0.0 and age_ns > int(bool_timeout_sec * 1e9):
             return False, False
-        try:
-            return bool(self.path_state.in_lane_change_zone), True
-        except AttributeError:
-            return False, False
+        return bool(self._lane_change_zone_bool), True
 
     def _control_lookahead_state_cb(self, msg):
         self._lookahead_state = msg
