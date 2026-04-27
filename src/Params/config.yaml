@@ -359,7 +359,7 @@ speed_preview_distance: 0.85
 # 예) kappa=1.25 코너에서 fw=25(min_speed)로 제한: 25²×1.25 = 781
 # 값이 크면 코너에서도 감속 없음, 작으면 과도한 감속 → 실차 튜닝 필수
 
-max_lateral_accel: 781.0
+max_lateral_accel: 681.0
 
 # 직선 구간(κ≈0) 0 나눔 방지용 최소 곡률 [1/m]
 min_curvature: 0.001
