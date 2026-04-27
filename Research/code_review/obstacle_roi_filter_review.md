@@ -1,0 +1,1140 @@
+---
+title: obstacle_roi_filter 모듈 코드 리뷰 — 함수별/파라미터별 상세 분석
+target_dir: src/perception_2/scripts/obstacle_roi_filter/
+launch_file: src/perception_2/launch/sim.launch.py
+yaml: src/perception_2/params/obstacle_roi_filter_sim.yaml
+date: 2026-04-27
+---
+
+# obstacle_roi_filter 모듈 코드 리뷰
+
+## 0. 개요
+
+`obstacle_roi_filter` 는 BFMC 자율주행 스택의 **perception 후처리 + 의사결정** 핵심 노드. yolo 의 3D detection 결과를 받아 path 좌표계 (s-d frenet) 로 변환·필터링·분류해서 다음을 산출:
+
+1. **차량 정지 / 추월 결정** — 길 위의 차량 (`car_class_id=12`) 이 차선을 막고 있는지 판단해 `LongitudinalCommand` (cruise/stop/change) + `LateralCommand` (keep_lane/lane_change) 발행
+2. **`/planning/locked_obstacle_state`** — global_planning 의 in-process patch 가 사용할 lock 정보 (track id + s/d 좌표 + length)
+3. **표지판/신호등/횡단보도/주차/하이웨이 인식** — 각각의 ROI rect 안에 들어온 detection 으로 mission state 갱신
+4. **/parking/sign** — parking 표지판 oneshot trigger
+5. **시각화 마커** — locked obstacle markers, car blocking window markers
+
+### 0.1 디렉토리 구조
+
+```
+src/perception_2/scripts/obstacle_roi_filter/
+├── __init__.py            (1 LoC, empty)
+├── obstacle_roi_filter.py (2497 LoC) ← 메인 ROS Node
+├── config.py              (558 LoC) ← 파라미터 정의 + load
+├── state_tracker.py       (559 LoC) ← FilterState + StateTracker (decision builder)
+├── evaluator.py           (326 LoC) ← evaluate_detections (ROI hit 판정)
+├── path_utils.py          (504 LoC) ← path cache, frenet projection
+├── projection.py          (110 LoC) ← project_vehicle_to_path, project_detection_to_path
+├── vehicle_logic.py       (110 LoC) ← VehicleObstacle, lane band overlap
+├── roi_checks.py          (27 LoC)  ← in_*_rect 헬퍼
+├── detection_utils.py     (20 LoC)  ← extract_class_id_and_score
+└── traffic_light_selector.py (178 LoC) ← 별도 ROS Node (sim.launch.py 가 같이 실행)
+```
+
+총 4916 LoC.
+
+### 0.2 sim.launch.py 가 실행하는 노드
+
+| Node | Executable | Yaml |
+|------|-----------|------|
+| `obstacle_roi_filter` | `obstacle_roi_filter.py` | `params/obstacle_roi_filter_sim.yaml` |
+| `traffic_light_selector` | `traffic_light_selector.py` | (인자 직접 주입) |
+| `obj_detect` (TensorRT YOLO) | `new_obj_detect_lane_node` | `params/yolo_fusion.yaml` |
+
+### 0.3 토픽 그래프
+
+```
+[Subscribers]                              [Publishers]
+/yolo/detections (Detection3DArray) ────┐
+/control_path (Path) ──────────────────┐│
+/global_pose (PoseStamped) ───────────┐││
+/in_lane_change_zone (Bool) ─────────┐│││
+/traffic_color_nearest (Int32) ─────┐││││
+/perception/tracked_objects (옵션) ──│││││
+                                     ▼▼▼▼▼
+                            obstacle_roi_filter Node
+                                     │││││
+        ┌────────────────────────────┼┼┼┼┼─────────────────────────────────────┐
+        ▼                            │││││                                     │
+/longitudinal_cmd ──┐                │││││             /locked_obstacle_markers
+                    ▼                │││││             /car_blocking_window_markers
+/planning/locked_obstacle_state ←─── │││││ ←────► /obstacle_roi_debug, /obstacle_roi/event_xy
+                                     ▼▼▼▼▼          /parking/sign (oneshot, latched)
+```
+
+### 0.4 외부 의존
+
+- **`/yolo/detections`** — yolo node 의 결과 (`vision_msgs/Detection3DArray`)
+- **`/control_path`** — global_planning_node 발행 (patch 반영된 path)
+- **`/global_pose`** — lane_pf_localizer 발행 (~30 Hz)
+- **`/in_lane_change_zone`** — global_planning_node 발행 (PathProgressTracker, ~30 Hz)
+- **`seame_msgs`** — `LongitudinalCommand`, `ObstacleState`, `TrackedObjectArray` 등
+
+---
+
+## 1. 파라미터 카테고리 (obstacle_roi_filter_sim.yaml)
+
+전체 ~75개 파라미터. 카테고리별 정리.
+
+### 1.1 Topics
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `detections_topic` | `/yolo/detections` | yolo detection 입력 |
+| `longitudinal_cmd_topic` | `/longitudinal_cmd` | (코드 default) 종방향 cmd |
+| `debug_topic` | `/obstacle_roi_debug` | per-detection 디버그 |
+| `publish_debug_topic` | true | 디버그 토픽 발행 여부 |
+| `detection_event_topic` | `/obstacle_roi/event_xy` | mission event point |
+| `publish_detection_event_topic` | true | event 발행 여부 |
+| `locked_obstacle_state_topic` | `/planning/locked_obstacle_state` | global_planning patch 입력 |
+| `locked_obstacle_marker_topic` | `/locked_obstacle_markers` | RViz 마커 |
+| `car_blocking_window_marker_topic` | `/car_blocking_window_markers` | car blocking window 시각화 |
+| `parking_sign_topic` | `/parking/sign` | parking sign oneshot (TRANSIENT_LOCAL, depth=1) |
+| `control_path_topic` | `""` (legacy) | path 입력 (legacy alias) |
+| `blocking_reference_path_topic` | `/control_path` | **실제 path 입력 — patch 반영된 control path** |
+| `fallback_path_topic` | `/global_path` | (legacy) |
+| `pf_pose_topic` | `/global_pose` | 차량 pose 입력 |
+| `traffic_color_topic` | `/traffic_color_nearest` | 신호등 색깔 |
+| `lane_change_zone_bool_topic` | `/in_lane_change_zone` | **Zone SSOT** (global_planning 발행) |
+| `tracked_objects_topic` | `/perception/tracked_objects` | tracking_node 발행 (use_tracked_objects=true 시) |
+| `control_lookahead_state_topic` | `/control/lookahead_state` | (현재 발행자 없음) |
+| `path_topic` | `""` | (legacy alias) |
+
+### 1.2 Path / Pose
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `lane_change_zone_bool_timeout_sec` | 0.5 s | Bool 미수신/stale 시 valid=False |
+| `pose_sync_tolerance_sec` | 0.15 s | detection stamp 와 가장 가까운 pose 허용 시차 |
+| `pose_buffer_sec` | 2.0 s | pose buffer 깊이 |
+
+### 1.3 Behavior / Timing
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `use_path_roi` | true | path-frenet ROI 검사 사용 (false 면 base_link rect 만) |
+| `near_path_enabled` | true | 차량 부근만 잘라낸 near_path 로 projection (성능 + 정확도) |
+| `near_path_backtrack_m` | 0.5 m | near_path 의 차량 뒤쪽 길이 |
+| `near_path_forward_m` | 6.0 m | near_path 의 차량 앞쪽 길이 |
+| `near_path_resample_ds` | 0.05 m | near_path 재샘플링 간격 |
+| `near_path_min_span_m` | 0.8 m | near_path 최소 길이 |
+| `use_control_lookahead_reference` | false | (옵션, 현재 미사용 — `/control/lookahead_state` publisher 없음) |
+| `control_lookahead_state_timeout_sec` | 0.15 s | (옵션) |
+| `control_lookahead_require_tracking_mode` | true | (옵션) |
+| `control_target_corridor_enable` | false | (옵션) |
+| `control_target_corridor_margin_m` | 0.25 m | (옵션) |
+| `progress_regression_reset_m` | 0.30 m | progress car_s 가 이만큼 후퇴하면 full reproj |
+| `detections_timeout_sec` | 0.8 s | detection 미수신 시 mission state reset |
+| `publish_rate_hz` | 20.0 Hz | timer 주기 (decision 발행) |
+
+### 1.4 Geometry / ROI
+
+| Parameter | Default (sim) | 의미 |
+|-----------|---------------|------|
+| `lane_width_m` | 0.35 | 차선 폭 |
+| `roi_margin_m` | -0.03 | path-frenet ROI 의 d 방향 margin (음수 = 안쪽) |
+| `path_stop_roi_margin_m` | 0.08 | path_stop_class (보행자 등) 용 더 넓은 margin |
+| `s_min` | 0.15 m | path-frenet ROI 의 시작 거리 (차량 기준) |
+| `s_max` | 1.4 m | path-frenet ROI 끝 (lane_change/blocking 검사) |
+| `path_stop_s_max` | 1.0 m | path_stop_class 용 ROI 끝 |
+| `search_window` | 200 | (사용 추정 — path 인덱스 검색) |
+| `resample_ds` | 0.05 m | path 재샘플링 간격 |
+| `sign_roi_x_m` / `_y_m` | 1.4 / 1.4 | base_link 좌표계 stop/highway 표지판 ROI rect |
+| `lights_roi_x_m` | 0.6 | 신호등 ROI x (가까이만) |
+| `park_sign_roi_x_m` / `_y_m` | 1.4 / 1.4 | park 표지판 전용 ROI |
+| `crosswalk_sign_roi_x_m` / `_y_m` | 1.4 / 1.4 | crosswalk 표지판 전용 ROI (보행자 분류 timing 위해 더 넓게) |
+| `crosswalk_release_margin_m` | 1.0 m | crosswalk 통과 release s 추가 margin |
+| `crosswalk_fallback_distance_m` | 1.5 m | crosswalk_release 추정 fallback |
+| `bl_x_min` / `bl_x_max` / `bl_y_half` | 0.0 / 1.5 / 0.3 | base_link rect (use_path_roi=false 시) |
+
+### 1.5 Class IDs (yolo class 매핑)
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `lane_change_class_ids` | `[12]` | car (lane change 트리거 가능 class) |
+| `lights_class_ids` | `[9]` | traffic light |
+| `stop_class_ids` | `[2]` | stop sign |
+| `highway_enter_class_ids` | `[1]` | highway enter sign |
+| `highway_exit_class_ids` | `[7]` | highway exit sign |
+| `crosswalk_class_ids` | `[5]` | crosswalk sign |
+| `path_stop_class_ids` | `[11]` | pedestrian 등 (즉시 STOP) |
+| `park_class_ids` | `[4]` | parking sign |
+
+### 1.6 Vehicle-on-path reasoning (차량 정지 / 추월 판단)
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `car_class_id` | 12 | car detection class |
+| `car_min_score` | 0.6 | 최소 confidence |
+| `car_max_projection_distance_m` | 0.5 m | path projection 시 d 거리 한계 |
+| `car_max_range_m` | 1.7 m | 차량과의 거리 (range) 한계 |
+| `car_min_s_ahead_m` | 0.15 m | 차가 이만큼 이상 앞에 있어야 후보 |
+| `car_blocking_s_max_m` | 1.3 m | blocking window 의 s 끝 |
+| `car_require_forward_detection` | true | base_link x > 0 강제 |
+| `car_min_forward_x_m` | 0.05 m | base_link x 최소 |
+| `car_current_lane_half_width_m` | 0.14 m | "현재 차선" 의 half width (overlap 판단) |
+| `car_blocking_confirm_frames` | 1 | blocking 확정에 필요한 연속 frame 수 |
+| `car_projection_use_path_order` | true | path order 보존 검색 |
+| `car_projection_backtrack_m` / `car_projection_forward_m` | 0.20 / 6.00 | car projection 검색 범위 |
+| `car_lane_hysteresis_m` | 0.01 m | 차선 안/밖 판단 hysteresis |
+
+### 1.7 Confirmation / Holding
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `stop_confirm_frames` | 1 | stop sign 확정 frame 수 |
+| `crosswalk_confirm_frames` | 1 | crosswalk 확정 frame 수 |
+| `lane_change_max_hold_sec` | 2.0 s | lane_change_needed 의 hold 시간 |
+| `mission_event_hold_sec` | 0.5 s | mission event code 유지 |
+| `stop_hold_sec` | 3.0 s | stop sign 정지 유지 시간 |
+| `stop_cooldown_sec` | 4.0 s | stop sign 재트리거 쿨다운 |
+| `crosswalk_max_hold_sec` | 5.0 s | crosswalk active 최대 유지 |
+| `pedestrian_hold_sec` | 2.0 s | path_stop (보행자) 감지 후 STOP 최소 유지 |
+| `blocking_count_hold_sec` | 0.40 s | front_blocking_count 보존 시간 (detection miss 흡수) |
+| `obstacle_hold_sec` | 4.0 s | locked_obstacle 감지 miss 시 hold (Point-ROI Trigger) |
+| `blocking_suppress_after_lane_change_sec` | 8.0 s | lane_change 후 blocking 판정 억제 시간 |
+
+### 1.8 Locked obstacle / Lock lifecycle
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `blocking_vehicle_stop_outside_zone_enabled` | true | zone 밖에서 blocking 차량 감지 시 STOP |
+| `locked_obstacle_candidate_s_max` | 1.0 m | lock 후보의 s 거리 상한 |
+| `original_lane_clear_confirm_frames` | 3 | 원래 차선이 비었다고 확인할 frame 수 |
+| `original_lane_forward_check_s_min` / `_s_max` | 0.05 / 1.1 m | 원래 차선 비어있는지 확인할 forward 영역 |
+
+### 1.9 Highway / Traffic light / Speeds
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `lights_stop_enabled` | true | 신호등 정지 enable |
+| `traffic_light_stop_colors` | `[0, 1]` | red, yellow 정지 |
+| `cruise_target_speed` | 35.0 cm/s | cruise 목표 속도 |
+| `crosswalk_target_speed` | 20.0 cm/s | 횡단보도 통과 속도 |
+| `highway_target_speed` | 45.0 cm/s | highway 모드 속도 |
+
+### 1.10 Parking sign
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `parking_sign_confirm_frames` | 1 | confirm frames |
+| `parking_sign_rearm_on_miss` | false | miss 시 rearm 여부 (false = oneshot) |
+
+### 1.11 Detection event publishing
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `detection_event_cooldown_sec` | 6.0 s | 같은 위치 event 재발행 쿨다운 |
+| `detection_event_pos_quant_m` | 0.12 m | event 위치 quantization (cooldown 비교용) |
+| `detection_event_neighbor_cells` | 1 | quantize 인접 셀 검사 범위 |
+
+### 1.12 Markers / History
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `publish_locked_obstacle_markers` | true | locked obstacle 마커 발행 |
+| `persist_locked_obstacle_history` | true | 지나간 locked 마커 RViz 에 누적 표시 |
+| `locked_obstacle_history_max_markers` | 20 | history 최대 개수 |
+| `locked_marker_use_fixed_box` | true (sim) | locked marker 를 고정 box 로 |
+| `locked_marker_box_length_m` / `_width_m` / `_height_m` | 0.37 / 0.20 / 0.18 | 고정 box 크기 |
+| `publish_car_blocking_window_markers` | true | blocking window 시각화 |
+| `car_blocking_window_lifetime_sec` | 0.40 s | marker 수명 |
+| `car_blocking_window_ds` | 0.05 m | marker 점 간격 |
+| `car_blocking_window_show_rejected` | true | 거부된 후보도 표시 |
+
+### 1.13 Phase 1 Tracking (실험적, default false)
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `use_tracked_objects` | false | true 시 tracking_node 결과 사용. tracker stale 시 fallback |
+| `tracked_car_class_id` | 12 | tracking_node 의 car class id |
+| `tracked_obj_stale_timeout_sec` | 1.0 s | tracker 메시지 stale 기준 |
+
+### 1.14 Static blocking reference path (옵션)
+
+| Parameter | Default | 의미 |
+|-----------|---------|------|
+| `control_path_file` | `""` | (옵션) path csv 경로 |
+| `control_path_file_frame` | `map` | path csv frame |
+| `blocking_reference_path_file` | `""` | static blocking reference path |
+| `blocking_reference_path_file_frame` | `map` | |
+| `static_blocking_reference_priority` | true | static path 가 토픽보다 우선 |
+
+---
+
+## 2. 핵심 클래스 / dataclass
+
+### 2.1 `ObstacleRoiFilterConfig` (config.py)
+
+[`config.py:9`](src/perception_2/scripts/obstacle_roi_filter/config.py#L9). frozen dataclass, 모든 파라미터 default 정의. `defaults_dict()` → `declare_params(node)` → `load_config(node)` 순서로 ROS param 시스템에 등록·로드.
+
+`validate_config(cfg)` 가 잘못된 값 (음수 길이, s_min >= s_max 등) 검출.
+
+### 2.2 `FilterState` (state_tracker.py:41)
+
+dataclass. obstacle_roi_filter 의 의사결정 상태머신을 한 곳에 집약:
+
+- **count 류**: lane_change_count, front_blocking_count, stop_count, crosswalk_count
+- **flag 류**: lane_change_needed, stop_required, crosswalk_required, crosswalk_active, path_obstacle_active, front_blocking_vehicle_active, traffic_light_stop_active, highway_mode 등
+- **locked obstacle 류**: locked_obstacle_active, locked_track_id, locked_s_obs, locked_d_obs, locked_x/y/z, locked_yaw, locked_seen_count, locked_confirmed, locked_passed, locked_obstacle_stale, original_lane_*
+- **detection 결과**: lane_change_detected, pedestrian_on_path, stop_sign_detected, traffic_light_detected, traffic_light_color, crosswalk_detected, parking_detected, highway_*_detected
+- **Zone**: path_in_lane_change_zone, path_state_zone_valid (Bool subscription 결과)
+- **Progress**: car_s, _has_car_s
+- **Timing**: _lane_change_true_start_ns, _mission_event_*_ns, _stop_active_until_ns, _stop_ignore_until_ns, _stop_hold_reason, _crosswalk_release_s, _crosswalk_active_until_ns, _blocking_confirmed_last_ns
+
+### 2.3 `LongitudinalDecision`, `LateralDecision` (state_tracker.py:27, 35)
+
+frozen dataclass. command + reason + (long) target_speed.
+
+상수:
+- `LONGITUDINAL_COMMAND_CRUISE=0`, `_CHANGE=1`, `_STOP=2`
+- `LATERAL_COMMAND_KEEP_LANE=0`, `_LANE_CHANGE=1`
+- `LONGITUDINAL_REASON_*` (NONE, PEDESTRIAN, STOP_SIGN, TRAFFIC_LIGHT, CROSSWALK, HIGHWAY_PROFILE)
+- `LATERAL_REASON_*` (NONE, OBSTACLE)
+
+### 2.4 `StateTracker` (state_tracker.py:108)
+
+`FilterState` 의 wrapper. apply_hits / apply_detection_timeout / apply_lane_change_hold / apply_crosswalk_progress 으로 detection frame 이 state 갱신, build_longitudinal_decision / build_lateral_decision 으로 명령 산출.
+
+### 2.5 `EvaluationResult`, `DetectionEventCandidate` (evaluator.py:20, 27)
+
+`evaluate_detections()` 의 반환 구조체.
+
+### 2.6 `VehicleObstacle` (vehicle_logic.py:11)
+
+차량 detection 의 정규화된 표현 (track_id, s_obs, d_obs, x, y, ... + interval, lane_overlap 정보).
+
+### 2.7 `PathCache` (path_utils.py)
+
+path 의 미리 계산된 캐시:
+- 점 시퀀스 + 누적 arc length s
+- 각 segment 의 dx, dy, length, hat normal (precomputed)
+- frenet projection 가속용
+
+`build_path_cache(path_msg, resample_ds)` 가 nav_msgs::Path → PathCache.
+
+### 2.8 `TrafficLightSelector` (별도 노드)
+
+`/traffic_color` (multi-light) → `/traffic_color_nearest` (가장 가까운 light 색깔) 변환 노드.
+
+---
+
+## 3. obstacle_roi_filter.py (메인 노드) 함수 분석
+
+### 3.1 모듈 헬퍼
+
+#### `stamp_to_ns(stamp)` ([L82](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L82))
+
+ROS Time → nanoseconds 변환.
+
+### 3.2 `ObstacleRoiFilter.__init__()` ([L86-380](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L86))
+
+생성자 단계:
+1. `declare_params(self)` → ROS 시스템에 모든 yaml key 선언 (config.py:declare_params)
+2. `load_config(self)` → frozen `ObstacleRoiFilterConfig` 로드 + validate
+3. cached config 추출 (topic 이름, marker 옵션 등)
+4. **runtime state 초기화** (~30 멤버 변수):
+   - `_global_path`, `_last_global_ns` — path cache
+   - `_latest_tracked_objects`, `_last_tracked_objects_ns` — Phase 1 tracker
+   - `_prev_path_size` (-1 = 첫 path) — path 교체 감지 (size 같으면 seed 유지, 다르면 reset)
+   - `_last_det_ns` — detection 수신 시각
+   - `_last_car_seg`, `_last_progress_car_seg`, `_last_progress_car_s`, `_last_progress_path_sig` — projection seed
+   - `_latest_car_obstacles`, `_latest_blocking_vehicle`, `_last_car_obstacles_ns` — vehicle obstacles cache
+   - `_vehicle_tracks`, `_next_vehicle_track_id` — internal track ids
+   - `_car_blocking_window_debug*` — viz cache
+   - `_car_blocking_suppress_until_ns` — lane_change 후 blocking 억제
+   - `_prev_lane_change_cmd`, `_lock_requested`, `_lock_request_start_ns` — lock state machine
+   - `_locked_obstacle_history` — viz 누적 마커
+   - `_static_blocking_reference_loaded`, `_ignore_blocking_reference_topic` — static path mode
+   - `_lane_change_zone_bool`, `_last_lane_change_zone_bool_ns` — Zone SSOT (`/in_lane_change_zone`)
+   - `_lookahead_state`, `_last_lookahead_state_ns` — (옵션, 현재 dead)
+   - `pf_pose`, `_pose_buffer` (deque) — pose buffer (detection stamp sync 용)
+   - `_event_last_pub_ns` — quantized event cooldown 캐시
+5. `state = StateTracker()` 생성
+6. **static blocking reference path** 로드 (옵션). 성공 시 `_global_path` 채움
+7. **Subscriber** 생성:
+   - blocking reference path (`Path`, transient_local QoS) - 옵션
+   - `/in_lane_change_zone` (Bool, depth=10) — Zone SSOT
+   - `/control/lookahead_state` (옵션, 현재 publisher 없음)
+   - `/global_pose` (PoseStamped)
+   - `/traffic_color_nearest` (Int32)
+   - `/yolo/detections` (Detection3DArray)
+   - `/perception/tracked_objects` (옵션, `use_tracked_objects=true` 시)
+8. **Publisher** 생성:
+   - `longitudinal_cmd_pub` (LongitudinalCommand)
+   - `debug_pub` (String, 옵션)
+   - `detection_event_pub` (String, 옵션)
+   - `locked_obstacle_marker_pub` (MarkerArray, 옵션)
+   - `car_blocking_window_marker_pub` (MarkerArray, 옵션)
+   - `locked_obstacle_state_pub` (ObstacleState) — global_planning patch 입력
+   - `parking_sign_pub` (Bool, TRANSIENT_LOCAL+depth=1, latched)
+9. **Timer**: `publish_timer` = `1.0 / publish_rate_hz` (기본 50ms = 20Hz). `_publish_state` 콜백
+10. 초기 상태 + 파라미터 진단 로그
+
+### 3.3 Zone (Bool topic) 콜백
+
+#### `_lane_change_zone_bool_cb(msg: Bool)` ([L385](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L385))
+
+`/in_lane_change_zone` 수신. `_lane_change_zone_bool` + 시각 저장.
+
+#### `_path_lane_change_zone_status(now_ns) → (in_zone, valid)` ([L389](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L389))
+
+Bool topic 의 freshness 체크:
+- 미수신 → (False, False)
+- timeout 초과 → (False, False) — 안전 디폴트 (zone 밖 가정)
+- 정상 → (`_lane_change_zone_bool`, True)
+
+`set_path_lane_change_zone()` 으로 state 갱신은 timer + detection callback 둘 다.
+
+### 3.4 Control lookahead reference (옵션, 현재 dead)
+
+#### `_control_lookahead_state_cb(msg)` ([L399](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L399))
+
+#### `_build_pose_from_xy_yaw(x, y, yaw)` ([L403](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L403))
+
+#### `_resolve_control_lookahead_reference(now_ns)` ([L415](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L415))
+
+control_lookahead_state 가 fresh 면 그 pose + car_s 를 progress reference 로 사용. 현재 publisher 없어 항상 None 반환.
+
+### 3.5 Lane change suppression
+
+#### `_start_car_blocking_suppression(now_ns, reason)` ([L461](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L461))
+
+lane_change 명령 발생 후 `blocking_suppress_after_lane_change_sec` (8s) 동안 다음 blocking 후보 무시.
+
+#### `_is_car_blocking_suppressed(now_ns)` ([L476](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L476))
+
+### 3.6 Locked obstacle state machine
+
+#### `_clear_locked_obstacle_state(reason)` ([L484](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L484))
+
+state.clear_locked_obstacle 호출 + lock_requested flag clear + log.
+
+#### `_request_locked_obstacle(now_ns, reason)` ([L496](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L496))
+
+차 한 대를 lock 대상으로 마크 (still candidate, 아직 confirmed 아님).
+
+### 3.7 Pose / sync
+
+#### `_pf_pose_cb(msg)` ([L506](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L506))
+
+`/global_pose` 수신. `pf_pose = msg`. `_push_pose_sample` 호출.
+
+#### `_push_pose_sample(msg)` ([L710](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L710))
+
+pose buffer 에 (timestamp, pose) 추가. `pose_buffer_sec` 보다 오래된 것 제거.
+
+#### `_resolve_pose_for_stamp(stamp)` ([L721](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L721))
+
+detection stamp 에 가장 가까운 pose 찾아 반환 (`pose_sync_tolerance_sec` 안). 못 찾으면 None.
+
+→ detection 이 캡처된 시각의 차량 위치를 사용해 frenet projection 정확도 확보.
+
+### 3.8 Tracked objects (Phase 1, 옵션)
+
+#### `_tracked_objects_cb(msg)` ([L510](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L510))
+
+`/perception/tracked_objects` 수신.
+
+#### `_tracked_obj_fresh(now_ns)` ([L515](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L515))
+
+tracker 메시지 freshness 체크.
+
+#### `_tracked_blocking_vehicle(path_cache, pose_for_path, now_ns)` ([L523](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L523))
+
+tracker 결과를 VehicleObstacle 로 변환해 blocking 후보 판정. legacy `_extract_vehicle_obstacles` 와 평행 경로.
+
+### 3.9 Traffic color
+
+#### `_traffic_color_cb(msg: Int32)` ([L742](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L742))
+
+`/traffic_color_nearest` 수신 → `state.set_traffic_light_color(int)`.
+
+### 3.10 Path 입력
+
+#### `_global_path_cb(msg: Path)` ([L752](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L752))
+
+`/control_path` (또는 `blocking_reference_path_topic`) 수신 → `build_path_cache(msg, resample_ds)` → `_global_path` 갱신.
+
+`_prev_path_size` 와 비교해 size 변경 시 progress seed (`_last_progress_*`) 모두 reset. 같으면 유지 (patch on/off 같은 같은 size 교체에서 ROI 연속성 보존).
+
+#### `_get_blocking_reference_path()` ([L790](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L790))
+
+`_global_path` 반환.
+
+#### `_get_progress_path(reference_path)` ([L795](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L795))
+
+near_path_enabled=true 면 `_build_projection_path` 로 차량 부근만 잘라낸 path 반환. 아니면 전체.
+
+#### `_path_signature(path_cache)` ([L799](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L799))
+
+path 의 첫/끝 점 + size 로 unique signature. progress seed reset 판단용.
+
+#### `_reset_progress_tracking()` ([L825](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L825))
+
+progress seed 모두 None 으로.
+
+#### `_build_projection_path(base_path, ego_s)` ([L830](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L830))
+
+차량 ego_s 기준 `[ego_s - near_path_backtrack_m, ego_s + near_path_forward_m]` 영역만 잘라 PathCache 재구성. 너무 짧으면 전체 path 반환.
+
+### 3.11 Vehicle obstacle 추출 (legacy)
+
+#### `_clear_vehicle_obstacles()` ([L871](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L871))
+
+#### `_extract_vehicle_obstacles(...)` ([L878-1245](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L878))
+
+매우 큰 핵심 함수 (~370 LoC). yolo detection 중 `car_class_id` 의 후보들을 path-frenet 좌표로 투영, lane band overlap 으로 blocking 여부 판단:
+
+1. detection 마다 `extract_class_id_and_score` → score >= car_min_score 통과
+2. `project_detection_to_path` → (s_obs, d_obs)
+3. forward / range / projection_distance 검사
+4. 차량 length/width 추정 (bbox 기반 또는 default)
+5. `overlaps_lane_band` (vehicle_logic.py) 로 차선 안에 박스가 들어오는지
+6. tangent yaw + lateral hysteresis (low-pass d) 적용
+7. internal track id 매칭 (`_vehicle_tracks` 와 distance 비교 — `car_track_match_distance_m`)
+8. `VehicleObstacle` 리스트 생성 + `_latest_blocking_vehicle` 결정
+
+### 3.12 Lock lifecycle
+
+#### `_car_obstacles_fresh(now_ns)` ([L1246](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1246))
+
+`_last_car_obstacles_ns` 가 `car_track_timeout_sec` 안인지.
+
+#### `_lock_request_alive(now_ns)` ([L1256](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1256))
+
+`lock_on_start_timeout_sec` 안에 lock_request 가 있는지.
+
+#### `_select_lock_candidate(ego_s, now_ns)` ([L1267](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1267))
+
+`_latest_car_obstacles` 중 lock 대상 후보 선정 (s_obs <= locked_obstacle_candidate_s_max).
+
+#### `_find_locked_obstacle(track_id, now_ns)` ([L1306](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1306))
+
+state.locked_track_id 매칭되는 obstacle 다시 찾기 (frame 별).
+
+#### `_update_original_lane_clear(now_ns)` ([L1314](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1314))
+
+원래 차선이 비었는지 (lane change 종료 trigger 판단). `original_lane_forward_check_s_min/max` 영역 안에 obstacle 없으면 clear count++.
+
+#### `_apply_obstacle_trigger(now_ns)` ([L1345](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1345))
+
+매 frame 호출. lock state machine 의 main:
+- `lane_change_trigger_ready` AND `_latest_blocking_vehicle` AND not suppressed → lock 후보 선정/갱신
+- locked 상태에서 obstacle stale (`obstacle_hold_sec` 초과) → state.locked_obstacle_stale=True
+- `lane_change_needed=False` AND `original_lane_clear` 충분 → unlock
+
+### 3.13 Marker / Visualization
+
+#### `_status_frame_id()` ([L1399](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1399))
+
+#### `_record_locked_obstacle_history(obstacle, now_ns)` ([L1404](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1404))
+
+지나간 locked obstacle 위치 기록 (history list).
+
+#### `_publish_locked_obstacle_markers(stamp)` ([L1426-1605](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1426))
+
+locked obstacle 의 fixed/dynamic box marker + history marker MarkerArray 발행.
+
+#### `_marker_point(x, y, z=0.03)`, `_apply_marker_lifetime(marker, sec)` (헬퍼)
+
+#### `_sd_to_xy(path_cache, s, d)` ([L1619](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1619))
+
+frenet (s, d) → world (x, y) 역변환.
+
+#### `_car_blocking_reason(...)` ([L1631](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1631))
+
+blocking 후보가 거부된 이유 기록 (디버깅).
+
+#### `_publish_car_blocking_window_markers(stamp, now_ns)` ([L1647-1956](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1647))
+
+car blocking window (s_min ~ blocking_s_max) 의 path 점 시각화. 거부된 후보도 옵션으로 표시.
+
+### 3.14 Locked obstacle state 발행
+
+#### `_publish_locked_obstacle_state(stamp)` ([L1957-2028](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1957))
+
+`/planning/locked_obstacle_state` (`seame_msgs/ObstacleState`) 발행. global_planning 의 in-process patch 입력. track_id, s_obs, d_obs, x, y, length_est, width_est, blocking_candidate, locked_passed 등.
+
+### 3.15 Detection event 발행 (mission triggers)
+
+#### `_quantize_position(value)` ([L2029](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L2029))
+
+`detection_event_pos_quant_m` 격자 좌표.
+
+#### `_publish_roi_events(result, now_ns, pose)` ([L2035](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L2035))
+
+evaluate_detections 의 event_candidates 를 quantize → cooldown 거른 후 `/obstacle_roi/event_xy` (String JSON) 발행.
+
+### 3.16 Detection callback (main)
+
+#### `_detections_cb(msg: Detection3DArray)` ([L2099-2413](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L2099))
+
+매 yolo detection 수신 시 호출. ~315 LoC. **이 함수가 frame 단위 처리의 중심**.
+
+순서:
+1. `now_ns = clock.now()`, `_last_det_ns = now_ns`
+2. **Zone 갱신** (timer 의 stale 값 race 방지): `_path_lane_change_zone_status` → `state.set_path_lane_change_zone`
+3. detections list + pose sync (`_resolve_pose_for_stamp` ; 실패 시 self.pf_pose fallback)
+4. lookahead reference 시도 (use_control_lookahead_reference=true 시; 보통 None)
+5. `path = _get_blocking_reference_path()`. None 이면 warn + reset + return
+6. `pose_for_path` None 이면 warn + reset + return
+7. **`evaluate_detections(detections, path, pose_for_path, cfg, last_car_seg, CUSTOM_CLASS_NAMES, collect_debug)`** 호출
+   - 반환: `EvaluationResult` (lane_change_hit, stop_sign_hit, traffic_light_hit, crosswalk_hit, park_hit, highway_*, path_obstacle_hit, car_s, last_car_seg, crosswalk_release_s, crosswalk_points, event_candidates, debug)
+8. progress path / progress_car_s / progress_ego_seg 결정 (use_path_roi=true 시 near_path 사용)
+9. progress regression 검사: 후퇴 > `progress_regression_reset_m` 면 full reproj
+10. **`_extract_vehicle_obstacles`** (legacy) 또는 **`_tracked_blocking_vehicle`** (Phase 1) 호출 → `_latest_car_obstacles`, `_latest_blocking_vehicle` 갱신
+11. **`state.apply_hits(hits, now_ns, cfg, ...)`** — count/flag 갱신 (state_tracker.py 의 main entry)
+12. **`_apply_obstacle_trigger(now_ns)`** — lock state machine
+13. detection event publish (`_publish_roi_events`)
+14. parking sign oneshot 처리 (confirm count → publish 1회 latched)
+15. car_blocking_window debug 갱신
+16. (timer 가 아닌 detection callback 에서도 `_publish_locked_obstacle_state` + 마커 발행)
+
+### 3.17 Timer publish
+
+#### `_publish_state()` ([L2414-2453](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L2414))
+
+20 Hz timer.
+
+순서:
+1. `apply_detection_timeout` — detection 미수신 시 mission state reset
+2. `apply_lane_change_hold` — lane_change_needed 의 hold/decay
+3. `apply_crosswalk_progress` — crosswalk active 의 release_s 진행
+4. `_apply_obstacle_trigger`
+5. **Zone 갱신**: `_path_lane_change_zone_status` → `state.set_path_lane_change_zone`
+6. `_publish_locked_obstacle_markers`, `_publish_car_blocking_window_markers`, `_publish_locked_obstacle_state`
+7. **`build_longitudinal_decision`** + **`build_lateral_decision`** + **`select_mission_code`**
+8. `LongitudinalCommand` 메시지 빌드 (command, reason, target_speed, lane_change, mission_code) → `longitudinal_cmd_pub.publish`
+9. (옵션) debug 토픽 publish
+
+#### `_publish_parking_sign_oneshot(now_ns)` ([L2454](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L2454))
+
+state.parking_detected 가 `parking_sign_confirm_frames` 만큼 연속 시 `/parking/sign` Bool=True 1회 발행. latched QoS 이라 늦게 부팅한 미션 노드도 받음.
+
+### 3.18 `main(args=None)` ([L2483](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L2483))
+
+표준 rclpy 부팅 + spin + shutdown.
+
+---
+
+## 4. config.py — 파라미터 정의 + 로드
+
+### 4.1 `ObstacleRoiFilterConfig` (frozen dataclass)
+
+[`config.py:9`](src/perception_2/scripts/obstacle_roi_filter/config.py#L9). 위 §1 표 그대로 모든 파라미터 default 정의. List 타입 (`lane_change_class_ids` 등) 은 `field(default_factory=lambda: [...])`.
+
+### 4.2 `_normalize_int_list(value)` ([config.py:185](src/perception_2/scripts/obstacle_roi_filter/config.py#L185))
+
+yaml 의 list/string/single 어떤 형태든 `List[int]` 으로 정규화. 예: `"12 13"` → `[12, 13]`, `[12]` → `[12]`.
+
+### 4.3 `defaults_dict()`, `declare_params(node)`, `load_config(node)`
+
+declare → ROS param 시스템에 모든 키 등록 (yaml override 가능). load → frozen Config 인스턴스 생성. `validate_config(cfg)` 가 검증.
+
+### 4.4 `validate_config(cfg)` ([config.py:424](src/perception_2/scripts/obstacle_roi_filter/config.py#L424))
+
+invariant 검사 (lane_width > 0, s_min < s_max, car_stop_s_max <= car_blocking_s_max 등). 위반 시 `ValueError`.
+
+---
+
+## 5. state_tracker.py — 의사결정 상태머신
+
+### 5.1 상수
+
+§2.3 참고.
+
+### 5.2 `FilterState`
+
+§2.2 참고.
+
+### 5.3 `StateTracker.__init__()` / `_clear_detection_flags()`
+
+빈 FilterState 생성 + flag reset 헬퍼.
+
+### 5.4 `reset_on_no_path()` ([state_tracker.py:123](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L123))
+
+path 사라지면 모든 count + flag reset, locked obstacle clear.
+
+### 5.5 `set_traffic_light_color(color)` ([L142](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L142))
+
+state.traffic_light_color 업데이트.
+
+### 5.6 `set_path_lane_change_zone(in_zone, valid)` ([L145](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L145))
+
+zone Bool 결과 + freshness 를 state 에 반영.
+
+### 5.7 `clear_locked_obstacle()` ([L152](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L152))
+
+locked_* 필드 모두 0/False reset.
+
+### 5.8 `_lane_change_trigger_ready()` ([L178](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L178))
+
+```python
+return bool(st.path_state_zone_valid and st.path_in_lane_change_zone)
+```
+
+→ Zone Bool 이 fresh 이고 zone 안일 때만 True. lane_change_needed 의 게이트.
+
+### 5.9 `set_locked_obstacle(...)` ([L182](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L182))
+
+vehicle obstacle 의 정보 (track_id, s_obs, d_obs, x, y, length, width, yaw, ego_s) 를 state.locked_* 에 기록. lock 시작 ns + ego_s 도 같이.
+
+### 5.10 `apply_hits(hits, now_ns, cfg, *, car_s, crosswalk_release_s, vehicle_blocking_active)` ([L226-366](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L226))
+
+`evaluate_detections` 결과 + vehicle blocking flag 를 받아 매 frame 상태 갱신:
+
+1. `front_blocking_count` 갱신 (active 면 ++, inactive 면 0 또는 hold)
+2. `blocking_count_hold_sec` hold 로직: 직전 confirmed 후 short miss 흡수
+3. `blocking_confirmed = front_blocking_count >= car_blocking_confirm_frames`
+4. mission detection flags 갱신 (pedestrian_on_path, stop_sign_detected, ...)
+5. `lane_change_count`, `stop_count`, `crosswalk_count` 갱신
+6. **`lane_change_needed = blocking_confirmed AND _lane_change_trigger_ready()`** — zone 안에서만 true
+7. `path_obstacle_active = path_obstacle_hit` (보행자) — 즉시 STOP
+8. `stop_required = stop_sign_count_confirmed OR traffic_light_stop OR path_obstacle_active`
+9. `stop_active_until_ns` 셋업 (stop_hold_sec) + cooldown
+10. path_obstacle 시 `pedestrian_hold_sec` 동안 STOP 보장
+11. crosswalk_active 셋업 + crosswalk_release_s 갱신 (직진 max)
+12. lane_change_true_start_ns 추적 (latch)
+13. highway_enter/exit 시 mission event 발행
+
+### 5.11 `apply_detection_timeout(now_ns, last_det_ns, cfg)` ([L367](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L367))
+
+detection 이 `detections_timeout_sec` 동안 안 오면 count + flag reset (mission state 보존).
+
+### 5.12 `apply_lane_change_hold(now_ns, cfg)` ([L387](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L387))
+
+lane_change_needed 가 false 가 됐어도 `lane_change_max_hold_sec` 동안 latched.
+
+### 5.13 `apply_crosswalk_progress(now_ns)` ([L408](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L408))
+
+crosswalk_active 의 release_s 가 차량 car_s 를 지났으면 deactivate.
+
+### 5.14 `_set_mission_event(code, now_ns, cfg)` ([L431](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L431))
+
+mission event code latch (`mission_event_hold_sec`).
+
+### 5.15 `_locked_obstacle_stop_active(cfg)` ([L437](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L437))
+
+zone 밖에서 locked obstacle 이 너무 가까이 있으면 STOP. `blocking_vehicle_stop_outside_zone_enabled=true` AND not in_zone AND lock 활성 시.
+
+### 5.16 `current_stop_active(now_ns, cfg)` ([L456](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L456))
+
+전체 STOP 조건 OR 합산 (path_obstacle, traffic_light, stop_sign hold, locked outside zone).
+
+### 5.17 `build_longitudinal_decision(now_ns, cfg)` ([L465](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L465))
+
+종방향 명령 산출 (우선순위 순):
+1. `path_obstacle_active` → STOP / PEDESTRIAN
+2. `traffic_light_stop_active` → STOP / TRAFFIC_LIGHT
+3. `now < _stop_active_until_ns` → STOP / `_stop_hold_reason`
+4. `_locked_obstacle_stop_active` → STOP / NONE (zone 밖 차)
+5. `crosswalk_active` → CHANGE / CROSSWALK / `crosswalk_target_speed`
+6. `highway_mode` → CHANGE / HIGHWAY_PROFILE / `highway_target_speed`
+7. else → CRUISE / NONE / `cruise_target_speed`
+
+### 5.18 `build_lateral_decision(cfg)` ([L522](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L522))
+
+횡방향 명령:
+1. `lane_change_needed` → LANE_CHANGE / OBSTACLE
+2. `_locked_obstacle_stop_active` → KEEP_LANE
+3. else → KEEP_LANE
+
+코멘트 강조: lane_change_needed 가 zone-trigger-ready 게이트를 이미 통과한 경우만 true 라 안전.
+
+### 5.19 `select_mission_code(now_ns, cfg)` ([L544](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L544))
+
+mission code 정수 (1=stop, 2=lane_change, 5=cruise change, 0=neutral, 3=highway_enter, 4=highway_exit).
+
+### 5.20 `crosswalk_release_s()` ([L558](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L558))
+
+state._crosswalk_release_s.
+
+---
+
+## 6. evaluator.py — Detection ROI 평가
+
+### 6.1 `DetectionEventCandidate` ([evaluator.py:20](src/perception_2/scripts/obstacle_roi_filter/evaluator.py#L20))
+
+class_id, x, y, score 의 가벼운 표현.
+
+### 6.2 `EvaluationResult` ([L27](src/perception_2/scripts/obstacle_roi_filter/evaluator.py#L27))
+
+`evaluate_detections` 의 반환:
+- bool: lane_change_hit, stop_sign_hit, traffic_light_hit, crosswalk_hit, park_hit, highway_enter_hit, highway_exit_hit, path_obstacle_hit
+- float: car_s, crosswalk_release_s
+- last_car_seg
+- crosswalk_points: List[Tuple]
+- event_candidates: List[DetectionEventCandidate]
+- debug: List[Dict]
+
+### 6.3 `_lane_roi_hit(...)` ([L44](src/perception_2/scripts/obstacle_roi_filter/evaluator.py#L44))
+
+내부 헬퍼. (s_p, d_p) 가 lane_change_class 또는 path_stop_class 의 ROI rect 안인지 판단. 결과: in_cur, in_left, in_right, lane_hit, path_stop_hit.
+
+### 6.4 `evaluate_detections(detections, path_cache, pf_pose, cfg, last_car_seg, class_names, *, collect_debug)` ([L84-326](src/perception_2/scripts/obstacle_roi_filter/evaluator.py#L84))
+
+frame 당 1회 호출. ~240 LoC.
+
+순서:
+1. `use_path_roi=true` 면 차량 frenet projection (`project_vehicle_to_path`) → s_car, car_seg
+2. ROI bounds 계산 (`s_start_base = s_car + s_min`, `s_end_base = s_car + s_max`, `half_w_base = lane_width/2 + roi_margin`)
+3. detection loop:
+   - `extract_class_id_and_score`
+   - base_link xyz 좌표 추출
+   - rect hit 검사 (`in_sign_rect`, `in_lights_rect`, `in_park_sign_rect`, `in_crosswalk_sign_rect`, `in_base_link_roi`)
+   - `needs_lane_roi = class in lane_change_class OR path_stop_class`
+   - `needs_crosswalk_projection = (use_path_roi and class in crosswalk and crosswalk_sign_rect_hit)`
+   - 필요 시 `project_detection_to_path` → (s_p, d_p)
+   - lane_roi_hit / path_stop_hit / crosswalk_hit / lights_hit / stop_sign_hit / park_hit / highway_enter/exit_hit 결정
+   - hit 인 경우 `event_candidates` 에 추가
+4. `crosswalk_points` 누적 (crosswalk box 들의 (x,y))
+5. `EvaluationResult` 반환
+
+class 별 우선순위:
+- lane_change (car) — path-frenet ROI
+- path_stop (보행자) — path-frenet ROI (path_stop_s_max 사용)
+- stop sign / highway / park / crosswalk — base_link rect
+- traffic light — base_link rect (lights_roi)
+
+---
+
+## 7. path_utils.py — Path 캐시 + frenet projection
+
+### 7.1 PathCache 빌드
+
+#### `_parse_double_token(text)`, `_split_tokens(line)`, `_lower_copy(text)` (CSV 파서 헬퍼)
+
+#### `_build_segment_cache(pts)` ([L34](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L34))
+
+각 segment 의 `dx, dy, length, hat_x, hat_y` 미리 계산.
+
+#### `build_path_cache(msg, resample_ds)` ([L73](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L73))
+
+`nav_msgs::Path` → resample → segment cache → arc length s 시퀀스 → PathCache.
+
+#### `build_path_cache_from_csv(file, resample_ds, frame_id)` ([L91](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L91))
+
+CSV → PathCache (static blocking reference 용).
+
+#### `build_near_path_cache(global_path_cache, ego_s, backtrack, forward, resample_ds, min_span)` ([L163](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L163))
+
+global_path 의 [ego_s - back, ego_s + forward] 영역만 잘라 새 PathCache.
+
+#### `resample_points(pts, ds)`, `compute_s(pts)` (헬퍼)
+
+### 7.2 BL ↔ Map transform
+
+#### `quat_to_yaw(q)`, `make_bl_to_map_transform(pf_pose)`, `apply_bl_to_map_transform(transform, x, y)`, `transform_to_path_frame(...)` ([L279-315](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L279))
+
+base_link 좌표의 detection 을 map 좌표로 변환 (pf_pose 의 R + t 사용).
+
+### 7.3 Frenet projection
+
+#### `project_point_to_sd(path_cache, x_map, y_map, last_seg=None, max_distance=None, search_window=None, ...)` ([L316-438](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L316))
+
+map (x, y) → frenet (s, d, seg_idx). prev_seg 부근 (search_window) 검색 후 fallback global. d 의 sign 은 path normal 기준 (좌측 +).
+
+#### `sample_point_tangent_at_s(path_cache, s)` ([L439](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L439))
+
+s 에서 (x, y, tangent_yaw) 추출.
+
+#### `offset_point_with_normal(...)` ([L494](src/perception_2/scripts/obstacle_roi_filter/path_utils.py#L494))
+
+s 기준 점을 d 만큼 normal 방향으로 이동.
+
+---
+
+## 8. projection.py — Path projection wrapper
+
+### 8.1 `project_vehicle_to_path(path_cache, pf_pose, cfg, last_car_seg)` ([projection.py:12](src/perception_2/scripts/obstacle_roi_filter/projection.py#L12))
+
+차량 pose → frenet (s, seg_idx). path_utils.project_point_to_sd 호출 + path_order 보존.
+
+### 8.2 `project_detection_to_path(path_cache, pf_pose, cfg, car_seg, x, y)` ([L46](src/perception_2/scripts/obstacle_roi_filter/projection.py#L46))
+
+base_link 좌표의 detection → map → frenet (s, d, seg). cfg.car_max_projection_distance_m 등 검사.
+
+### 8.3 `estimate_crosswalk_release_s(...)` ([L77](src/perception_2/scripts/obstacle_roi_filter/projection.py#L77))
+
+크로스워크 표지 위치에서 차량이 통과 완료할 release s 계산. crosswalk_release_margin 적용.
+
+### 8.4 `estimate_crosswalk_release_s_from_points(crosswalk_points, ...)` ([L111](src/perception_2/scripts/obstacle_roi_filter/projection.py#L111))
+
+여러 crosswalk box 의 평균/최대 s 기반 release.
+
+---
+
+## 9. vehicle_logic.py — 차량 obstacle 표현
+
+### 9.1 `VehicleObstacle` ([L11](src/perception_2/scripts/obstacle_roi_filter/vehicle_logic.py#L11))
+
+dataclass:
+- track_id, s_obs, d_obs, x, y, z
+- length_est, width_est, yaw
+- bl_x, bl_y (base_link)
+- score, range
+- lane_band_overlap (m)
+- in_current_lane, blocking_confirmed_frames
+- last_seen_ns
+
+### 9.2 `intervals_overlap`, `interval_overlap_length` ([L42, L53](src/perception_2/scripts/obstacle_roi_filter/vehicle_logic.py#L42))
+
+1D interval overlap 계산.
+
+### 9.3 `overlaps_lane_band(d_obs, half_width, vehicle_width, hysteresis)` ([L66](src/perception_2/scripts/obstacle_roi_filter/vehicle_logic.py#L66))
+
+차량 box 의 d 범위 [d-w/2, d+w/2] 가 lane band [-half, +half] 와 겹치는지 + 겹친 길이 반환.
+
+### 9.4 `point_in_lane_band(d_obs, half_width)` ([L84](src/perception_2/scripts/obstacle_roi_filter/vehicle_logic.py#L84))
+
+단일 점이 lane band 안인지.
+
+### 9.5 `tangent_yaw_from_segment(path_cache, seg_idx)` ([L94](src/perception_2/scripts/obstacle_roi_filter/vehicle_logic.py#L94))
+
+해당 segment 의 tangent yaw [rad].
+
+---
+
+## 10. roi_checks.py — base_link rect 검사
+
+매우 작은 헬퍼 모음 (27 LoC).
+
+| 함수 | rect |
+|------|------|
+| `in_sign_rect(x, y, cfg)` | `[0, sign_roi_x_m] × [-sign_roi_y_m, sign_roi_y_m]` |
+| `in_park_sign_rect` | `park_sign_roi_x/y_m` |
+| `in_crosswalk_sign_rect` | `crosswalk_sign_roi_x/y_m` |
+| `in_lights_rect` | `lights_roi_x_m × ±sign_roi_y_m` |
+| `in_base_link_roi` | `[bl_x_min, bl_x_max] × ±bl_y_half` |
+
+base_link 좌표계 (x = forward).
+
+---
+
+## 11. detection_utils.py — class_id 추출
+
+### `extract_class_id_and_score(det)` ([detection_utils.py:8](src/perception_2/scripts/obstacle_roi_filter/detection_utils.py#L8))
+
+`Detection3D.results` 에서 hypothesis.class_id (int) + score 추출. 실패 시 None.
+
+vision_msgs 의 `class_id` 가 string 타입이라 int 변환 필요.
+
+---
+
+## 12. traffic_light_selector.py — 별도 노드
+
+sim.launch.py 가 obstacle_roi_filter 와 함께 실행하는 노드. 기능:
+- `/traffic_color` (Int32MultiArray, 여러 신호등) 구독
+- `/global_pose` 로 차량 위치 받아 가장 가까운 신호등 1개 선택
+- `/traffic_color_nearest` (Int32) 발행
+
+obstacle_roi_filter 의 `_traffic_color_cb` 가 이걸 구독.
+
+`TrafficLightSelector(Node)` 클래스 ([traffic_light_selector.py:22](src/perception_2/scripts/obstacle_roi_filter/traffic_light_selector.py#L22)). 약 178 LoC. sim.launch.py 가 직접 ros 파라미터로 주입 (yaml 없음):
+
+```python
+parameters=[{
+  'raw_traffic_topic': '/traffic_color',
+  'nearest_color_topic': '/traffic_color_nearest',
+  'pf_pose_topic': '/global_pose',
+  'use_sim_time': use_sim_time,
+}]
+```
+
+---
+
+## 13. 동작 시퀀스
+
+### 13.1 detection callback frame (one tick of 10~30Hz yolo)
+
+```
+1. /yolo/detections 도착 (Detection3DArray)
+2. _detections_cb:
+   ├─ now_ns, _last_det_ns 갱신
+   ├─ Zone 갱신: _path_lane_change_zone_status → state.set_path_lane_change_zone
+   ├─ pose sync: _resolve_pose_for_stamp(msg.header.stamp) → pose_for_path
+   ├─ lookahead reference (보통 None)
+   ├─ path = _get_blocking_reference_path() (PathCache)
+   ├─ evaluate_detections() 호출:
+   │   ├─ project_vehicle_to_path → s_car, car_seg
+   │   ├─ for each det:
+   │   │   ├─ class_id 추출
+   │   │   ├─ rect hit 검사 (base_link)
+   │   │   ├─ if needs_lane_roi: project_detection_to_path → (s_p, d_p)
+   │   │   ├─ lane_roi_hit / path_stop_hit / ...
+   │   │   └─ event_candidates 추가
+   │   └─ EvaluationResult 반환
+   ├─ progress path/seg 계산 (near_path)
+   ├─ _extract_vehicle_obstacles → _latest_car_obstacles, _latest_blocking_vehicle
+   ├─ state.apply_hits(hits, now_ns, cfg, vehicle_blocking_active=...)
+   │   ├─ front_blocking_count 갱신
+   │   ├─ blocking_confirmed
+   │   ├─ lane_change_needed = blocking_confirmed AND zone_trigger_ready
+   │   ├─ stop_required = stop_sign OR traffic_light OR pedestrian
+   │   └─ stop_active_until_ns 셋업
+   ├─ _apply_obstacle_trigger:
+   │   ├─ lane_change_needed 시: lock 후보 선정
+   │   ├─ locked stale → state.locked_obstacle_stale=True
+   │   └─ original_lane_clear 충분 → unlock
+   ├─ _publish_roi_events (event quantize + cooldown)
+   ├─ _publish_parking_sign_oneshot
+   └─ debug 발행
+```
+
+### 13.2 timer publish (20 Hz)
+
+```
+1. _publish_state:
+   ├─ apply_detection_timeout (timeout 시 reset)
+   ├─ apply_lane_change_hold (latch decay)
+   ├─ apply_crosswalk_progress (release_s 진행)
+   ├─ _apply_obstacle_trigger (재호출)
+   ├─ Zone 갱신
+   ├─ _publish_locked_obstacle_markers
+   ├─ _publish_car_blocking_window_markers
+   ├─ _publish_locked_obstacle_state → /planning/locked_obstacle_state
+   ├─ build_longitudinal_decision → cmd, reason, target_speed
+   ├─ build_lateral_decision → lane_change_cmd
+   ├─ select_mission_code
+   └─ longitudinal_cmd_pub.publish(LongitudinalCommand{
+        command, reason, target_speed,
+        lane_change=(lat_decision.command == LANE_CHANGE),
+        mission_code
+      })
+```
+
+### 13.3 차 정지 → 추월 시퀀스
+
+```
+t=0:   차량 100m 이상 떨어진 곳, 정상 cruise (state: lane_change_needed=False)
+t=1s:  /yolo/detections 에 car (class_id=12) 등장, s_obs=1.5m
+       → evaluate_detections lane_change_hit=true
+       → _extract_vehicle_obstacles → blocking 후보
+       → in_zone=true (path_progress_tracker 가 매 pose 마다 갱신 중)
+       → _path_lane_change_zone_status valid=true
+       → state.lane_change_trigger_ready() = true
+       → front_blocking_count=1, blocking_confirmed=true
+       → state.lane_change_needed = true
+       → _apply_obstacle_trigger: lock 후보 선정 → set_locked_obstacle
+       → _publish_locked_obstacle_state(/planning/locked_obstacle_state, track_id, s_obs, d_obs, blocking_candidate=true)
+t=1s+ε: global_planning.on_locked_obstacle 수신 → in_lane_change_zone_=true 게이트 통과 →
+        build_local_patch_from_locked → patch_path_active=true → /control_path 갱신
+        (control 측 size_changed=false, last_nearest_idx 유지, lane change 추월 시작)
+t=3s:  차량이 옆 차선에서 obstacle 옆 통과
+       → _apply_obstacle_trigger: original_lane_clear count 증가
+       → 충분히 clear → state.lane_change_needed = false
+       → _start_car_blocking_suppression(8s)
+t=3s+: state._stop_active_until_ns 종료, build_longitudinal_decision = CRUISE
+       → /planning/locked_obstacle_state 의 locked_passed=true 또는 클리어
+       → global_planning.update_active_patch_state 의 patch_completed → clear_active_patch
+       → /control_path 가 다시 selected_path_ 발행 (size 동일이라 reseed 없음)
+```
+
+### 13.4 횡단보도 + 보행자 시퀀스
+
+```
+1. crosswalk sign detection (class_id=5) → crosswalk_sign_rect_hit
+   → state.crosswalk_count 증가 → crosswalk_required → crosswalk_active=true
+   → _crosswalk_release_s 계산 (sign 위치 + margin)
+2. crosswalk 영역 안에 보행자 (path_stop_class=11) detection
+   → path_obstacle_hit → state.path_obstacle_active=true
+   → state._stop_active_until_ns += pedestrian_hold_sec (2s)
+   → build_longitudinal_decision = STOP/PEDESTRIAN
+3. 보행자 사라짐 + 차량 진행 → car_s > _crosswalk_release_s
+   → apply_crosswalk_progress → crosswalk_active=false
+   → STOP hold 끝 (now_ns >= _stop_active_until_ns) → CRUISE 복귀
+```
+
+### 13.5 Stop sign 시퀀스
+
+```
+1. stop sign detection (class_id=2) → in_sign_rect → stop_sign_hit
+2. state.stop_count 증가 → stop_count >= stop_confirm_frames(1) → stop_required
+3. apply_hits: _stop_active_until_ns += stop_hold_sec (3s), _stop_ignore_until_ns += stop_cooldown_sec (4s)
+4. STOP 3초 유지 후 CRUISE 복귀, 이후 4초간 같은 stop sign 재트리거 안 됨 (cooldown)
+```
+
+---
+
+## 14. 디버깅 가이드
+
+### 14.1 자주 보는 로그
+
+| 로그 | 의미 |
+|------|------|
+| `ObstacleRoiFilter started (modular). control_path_topic=...` | 부팅 진단 |
+| `Zone SSOT enabled: subscribing to /in_lane_change_zone` | Bool topic 구독 활성 |
+| `Detections ignored: no blocking reference path` | path 미수신 (global_planning launch 확인) |
+| `Detections ignored: missing pose for path projection` | pf_localizer 미실행 |
+| `Detections ignored: failed to project ego/detections onto path` | path-frenet projection 실패 (path 와 차량 거리가 너무 멈) |
+| `Pose sync miss for detection stamp; using latest global_pose` | pose buffer 와 detection stamp 간격 > pose_sync_tolerance_sec |
+| `Tracking feature flag ON. subscribing to /perception/tracked_objects` | Phase 1 tracker 활성 |
+| `Failed to load blocking_reference_path_file=...` | static path csv 로드 실패 |
+
+### 14.2 핵심 토픽 진단
+
+```bash
+# 입력 토픽 hz
+ros2 topic hz /yolo/detections          # ~10~30 Hz
+ros2 topic hz /control_path             # ~2 Hz
+ros2 topic hz /global_pose              # ~30 Hz
+ros2 topic hz /in_lane_change_zone      # ~30 Hz
+
+# 출력 토픽
+ros2 topic hz /longitudinal_cmd         # 20 Hz (publish_rate_hz)
+ros2 topic echo /planning/locked_obstacle_state
+ros2 topic echo /parking/sign --once    # latched
+```
+
+### 14.3 흔한 버그 시나리오
+
+1. **차 앞에 차량 있는데 정지 안 함** → state.lane_change_needed=true 라 STOP 명령 안 들어감. zone 안인 걸 확인하고, 옆 차선이 비었는지 확인 (lane_change 추월이 정상 동작). zone 밖이면 `blocking_vehicle_stop_outside_zone_enabled=true` 가 STOP 명령 만들어야 함.
+
+2. **patch 안 만들어짐** → `/in_lane_change_zone` echo 가 false 거나 stale → global_planning 의 `lane_change_node_ranges` yaml 확인. 또는 obstacle_roi_filter 가 lock 후보 선정 안 함 → `car_blocking_confirm_frames` (1) 충족 여부, `_lane_change_trigger_ready` 의 valid 여부.
+
+3. **path projection 실패 반복** → `_extract_vehicle_obstacles` 가 `car_max_projection_distance_m`(0.5) 또는 `car_max_range_m`(1.7) 게이트 차단. detection 의 d 거리가 너무 크거나 차에서 너무 멀음. yaml 튜닝.
+
+4. **stop sign 무시됨** → stop_confirm_frames 가 너무 큼 또는 cooldown 안에 있음. `_stop_ignore_until_ns` 확인.
+
+5. **parking sign oneshot 1회 후 다시 안 뜸** — `parking_sign_rearm_on_miss=false` 가 정상 동작. true 로 두면 매 confirm 마다 재발행.
+
+6. **crosswalk 무한 STOP** → release_s 계산 실패. `crosswalk_fallback_distance_m` (1.5) 으로 fallback 동작. 안 되면 path projection 점검.
+
+7. **lane_change 후 즉시 또 lane_change** → `blocking_suppress_after_lane_change_sec`(8s) 가 짧음. 또는 lane_change_max_hold_sec 짧음.
+
+8. **detection 끊김 → STOP 풀림** → `blocking_count_hold_sec`(0.4s) 안에 detection 재수신 시 count 보존. `obstacle_hold_sec`(4s) 도 함께.
+
+### 14.4 의사결정 체크리스트 (lane_change_needed 가 true 여야 하는데 false 일 때)
+
+```
+✓ /yolo/detections 가 car class (id=12) 포함하는가?
+✓ score >= car_min_score(0.6) 인가?
+✓ base_link x > car_min_forward_x_m(0.05) AND s_obs > car_min_s_ahead_m(0.15) 인가?
+✓ s_obs <= car_blocking_s_max_m(1.3) 인가?
+✓ d 거리 (path 에서 lateral) <= car_max_projection_distance_m(0.5) 인가?
+✓ range <= car_max_range_m(1.7) 인가?
+✓ lane band overlap 충분한가? (overlaps_lane_band)
+✓ front_blocking_count >= car_blocking_confirm_frames(1) 인가?
+✓ /in_lane_change_zone == true AND fresh 인가? (lane_change_zone_bool_timeout_sec=0.5)
+✓ _car_blocking_suppress_until_ns 안에 있지 않은가? (이전 lane_change 후 8s)
+```
+
+---
+
+## 15. 결론
+
+`obstacle_roi_filter` 는 perception 후처리 + 의사결정의 단일 포인트 노드. 핵심 디자인:
+
+- **Detection ↔ Path frenet 좌표 매핑** 으로 차선 안/밖 판단 정확도 확보 (use_path_roi=true)
+- **State machine 분리** (state_tracker.py) — count/flag/timing 을 한 곳에 집약, decision builder 가 우선순위 순서로 명령 산출
+- **Zone SSOT** (`/in_lane_change_zone` Bool) 가 lane_change_needed 의 게이트 — global_planning 의 PathProgressTracker 와 coupled
+- **Lock state machine** (`_apply_obstacle_trigger`) 가 patch 활성/clear 트리거 — global_planning 의 in-process patch 와 coupled
+- **Pose buffer 동기화** (pose_sync_tolerance_sec) 로 detection 캡처 시각의 차량 위치 사용
+- **Hold/cooldown 다층** — blocking_count_hold, pedestrian_hold, stop_hold, stop_cooldown, crosswalk_max_hold, lane_change_max_hold, blocking_suppress_after_lane_change 등
+
+파라미터는 단일 yaml (`obstacle_roi_filter_sim.yaml` / `obstacle_roi_filter.yaml`) 에 모두 집약. sim/lab 차이는 yaml 자체 분리.

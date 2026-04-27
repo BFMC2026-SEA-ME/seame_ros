@@ -26,7 +26,7 @@
     patch_entry_ramp_m: 0.6
     patch_return_ramp_m: 0.6
     patch_front_clear_m: 0.8
-    patch_rear_clear_m: 0.20
+    patch_rear_clear_m: 0.25
     patch_default_obstacle_length_m: 0.40
     patch_ego_length_m: 0.42
 
@@ -37,10 +37,10 @@
     patch_extra_leadin_m: 0.0
 
     patch_min_obstacle_ahead_m: 0.12
-    patch_backtrack_allow_m: 0.20
+    patch_backtrack_allow_m: 0.0
     patch_completion_margin_m: 0.20
     patch_min_window_m: 0.80
-    patch_max_obstacle_ahead_m: 4.50
+    patch_max_obstacle_ahead_m: 1.75
     patch_require_confirmed: false
     patch_force_left_for_blocking: true
     patch_min_hold_sec: 12.0
