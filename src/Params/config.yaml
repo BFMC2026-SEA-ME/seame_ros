@@ -355,10 +355,11 @@ speed_preview_distance: 0.85
 # 단위 주의: speed가 firmware 단위(25~50)이므로 SI 물리값과 다름
 # v_regulated = sqrt(max_lateral_accel / kappa)
 # 역산 공식: max_lateral_accel = (원하는_fw)² × kappa
-# 예) kappa=1.25 코너에서 fw=28로 제한: 28²×1.25 = 980
+# 역산: 원하는_fw² × kappa
+# 예) kappa=1.25 코너에서 fw=25(min_speed)로 제한: 25²×1.25 = 781
 # 값이 크면 코너에서도 감속 없음, 작으면 과도한 감속 → 실차 튜닝 필수
 
-max_lateral_accel: 1000.0
+max_lateral_accel: 781.0
 
 # 직선 구간(κ≈0) 0 나눔 방지용 최소 곡률 [1/m]
 min_curvature: 0.001
@@ -382,8 +383,9 @@ speed_cmd_alpha: 0.78
 # 속도 명령 상승 rate limit [m/s^2]
 speed_cmd_max_up_per_s: 4.0
 
-# 속도 명령 하강 rate limit [m/s^2]
-speed_cmd_max_down_per_s: 10.0
+# 속도 명령 하강 rate limit [fw/s] — 클수록 빠르게 감속
+# 30Hz 기준: 30fw/s → 사이클당 1fw → 35→25 도달 10사이클(0.33초)
+speed_cmd_max_down_per_s: 30.0
 
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
