@@ -112,13 +112,11 @@ def _build_runtime_nodes(
         }],
     )
 
-    # patch 파라미터 yaml — global_planning이 in-process patch를 수행하므로
-    # planning_2 package share에서 가져옴. (bfmc_global_follow.launch.py와 동일)
-    patcher_yaml_path = os.path.join(
-        get_package_share_directory("planning_2"),
-        "config",
-        "obstacle_path_patcher.yaml",
-    )
+    # patch 파라미터 yaml — global_planning이 in-process patch를 수행한다.
+    # src/Params 통합 (planning_2 폐기 후).
+    repo_root = Path(__file__).resolve().parent.parent
+    params_dir = repo_root / "src" / "Params"
+    patcher_yaml_path = str(params_dir / "obstacle_path_patcher.yaml")
 
     planning_node = Node(
         package="planning",

@@ -3,7 +3,7 @@ perception_2 lab launch (real-car, BFMC track / lab-tuned yolo).
 
 Companion launch (반드시 먼저 실행, lab_lane_change.yaml override 필수):
     ros2 launch seame_ros/launch/bfmc_global_follow.launch.py \
-      lane_change_params_file:=$(ros2 pkg prefix planning_2)/share/planning_2/config/lab_lane_change.yaml
+      lane_change_params_file:=<repo_root>/src/Params/lab_lane_change.yaml
     → lane_pf_localizer, global_planning(zone publisher), global_control, bfmc_map_making, rviz2
 
 이 launch에서 구동되는 node:
