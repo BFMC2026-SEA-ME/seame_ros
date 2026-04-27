@@ -1906,6 +1906,7 @@ private:
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
+    connector_offset_idx_ = 0;
   }
 
   bool resolve_default_entry_start_pose(geometry_msgs::msg::PoseStamped& out_pose) const
@@ -2044,6 +2045,11 @@ private:
     default_connector_activation_stamp_ = now();
     default_connector_activation_stamp_valid_ = true;
     default_connector_fresh_pose_updates_ = 0;
+    // selected_path_ 안에서 cached_path_ 시작 인덱스. 이후 connector 절단 시
+    // patch nearest search 의 lower bound 로 사용된다.
+    connector_offset_idx_ = (selected_path_.poses.size() > cached_path_.poses.size())
+                              ? (selected_path_.poses.size() - cached_path_.poses.size())
+                              : 0;
     return true;
   }
 
@@ -2177,11 +2183,19 @@ private:
       return;
     }
 
-    set_active_path_from_global();
+    // selected_path_ 통째 교체하지 않음 — control 측 size_changed reseed 회피.
+    // selected_path_ = [connector + cached] 그대로 유지하면 control_path size 가
+    // 불변이라 last_nearest_idx_/last_target_idx_ 가 연속 갱신되어 lookahead 끊김
+    // 없음. connector 부분 (selected_path_[0..connector_offset_idx_-1]) 은 차량이
+    // 이미 통과 → windowed forward search 영향 0. patch nearest search 만
+    // connector_offset_idx_ 로 lower bound 적용 (build_local_patch_from_locked).
+    default_connector_active_ = false;
+    default_connector_activation_stamp_valid_ = false;
+    default_connector_fresh_pose_updates_ = 0;
     RCLCPP_INFO(
       get_logger(),
-      "default mode: switched from connector path back to default path near path start dist=%.3f",
-      d);
+      "default mode: connector merge confirmed (size unchanged, connector_offset=%zu) dist=%.3f",
+      connector_offset_idx_, d);
   }
 
   void prepare_default_mode_entry_resolution()
@@ -2193,6 +2207,7 @@ private:
     default_connector_resolved_ = false;
     default_connector_active_ = false;
     default_path_start_node_id_.clear();
+    connector_offset_idx_ = 0;
 
     geometry_msgs::msg::PoseStamped start_pose;
     if (!resolve_default_entry_start_pose(start_pose)) {
@@ -2452,6 +2467,8 @@ private:
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
+    // selected_path_ 가 cached 만이라 connector 영역 없음.
+    connector_offset_idx_ = 0;
   }
 
   bool nearest_path_index_from_pose(const nav_msgs::msg::Path& path,
@@ -2554,6 +2571,7 @@ private:
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
+    connector_offset_idx_ = 0;
     RCLCPP_INFO(get_logger(), "Switched to global path from nearest index=%zu/%zu",
                 idx, cached_path_.poses.size());
   }
@@ -2569,6 +2587,7 @@ private:
     selected_node_ids_ = local_node_ids_;
     local_active_ = true;
     default_connector_active_ = false;
+    connector_offset_idx_ = 0;
     RCLCPP_INFO(get_logger(), "Switched to local path. poses=%zu", selected_path_.poses.size());
   }
 
@@ -2827,8 +2846,13 @@ private:
     const auto& base = selected_path_;  // connector/cached 반영된 active 경로
     if (base.poses.size() < 2) return false;
 
-    size_t ego_idx = 0;
-    if (!nearest_path_index_from_pose(base, latest_start_pose_.value(), 0, ego_idx)) {
+    // connector 절단 후엔 nearest search 가 connector 영역 (0..connector_offset_idx_-1)
+    // 로 점프하는 것을 차단. closed loop 트랙에서 path_start ≈ path_end 라 차량이
+    // cached 끝쯤일 때 nearest 가 connector 시작 인덱스로 떨어질 수 있음.
+    const size_t patch_search_min =
+      default_connector_active_ ? 0 : connector_offset_idx_;
+    size_t ego_idx = patch_search_min;
+    if (!nearest_path_index_from_pose(base, latest_start_pose_.value(), patch_search_min, ego_idx)) {
       return false;
     }
 
@@ -3534,6 +3558,12 @@ private:
   bool lane_change_active_{false};
   bool local_active_{false};
   size_t global_resume_min_index_{0};
+
+  // selected_path_ 안에서 cached_path_ 가 시작되는 인덱스 (connector merge 후 갱신).
+  // connector 절단 시 selected_path_ 를 통째 교체하는 대신 size 를 유지하기 위해
+  // 이 offset 으로 patch nearest search 의 lower bound 를 잡는다. closed loop 트랙
+  // (path_start ≈ path_end) 에서 nearest 가 connector 영역으로 점프하는 것을 차단.
+  size_t connector_offset_idx_{0};
 
   // patch path state — in-process patch 생성 (obstacle_path_patcher.py에서 이전됨).
   // locked_obstacle_state를 직접 구독해 selected_path_ 위에 window shift 적용.
