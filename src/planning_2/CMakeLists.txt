@@ -11,7 +11,6 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
-  msg/PathTrackingState.msg
   msg/BehaviorFacts.msg
   msg/LongitudinalCommand.msg
   msg/LateralCommand.msg
@@ -35,9 +34,8 @@ endif()
 
 install(DIRECTORY config  DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS
-  scripts/edge_tracker.py
   scripts/obstacle_path_patcher.py
-  
+
   DESTINATION lib/${PROJECT_NAME})
 
 ament_export_dependencies(rosidl_default_runtime)

@@ -21,9 +21,6 @@ from geometry_msgs.msg import Point, Pose, PoseStamped
 from std_msgs.msg import String, Int32, Bool
 from visualization_msgs.msg import Marker, MarkerArray
 from vision_msgs.msg import Detection3DArray
-from planning_2.msg import (
-    PathTrackingState,
-)
 from seame_msgs.msg import LongitudinalCommand, ObstacleState, TrackedObjectArray
 
 try:
@@ -134,7 +131,6 @@ class ObstacleRoiFilter(Node):
         )
         self.path_topic = self.cfg.path_topic  # legacy alias
         self.fallback_path_topic = self.cfg.fallback_path_topic  # legacy alias
-        self.path_tracking_state_topic = self.cfg.path_tracking_state_topic
         self.control_lookahead_state_topic = (
             self.cfg.control_lookahead_state_topic
         )
@@ -177,11 +173,7 @@ class ObstacleRoiFilter(Node):
         self._locked_obstacle_history = []
         self._static_blocking_reference_loaded = False
         self._ignore_blocking_reference_topic = False
-        self.path_state = None
-        self._last_path_state_ns = 0
-        # Zone 일원화: edge_tracker /in_lane_change_zone (Bool) → SSOT.
-        # PathTrackingState.in_lane_change_zone은 lane_change_zone_bool이 없거나 stale일
-        # 때만 fallback으로 사용. 두 체크가 서로 다르게 판단하는 불안정성을 제거.
+        # Zone SSOT: /in_lane_change_zone (Bool) topic 단일 source.
         self._lane_change_zone_bool = None
         self._last_lane_change_zone_bool_ns = 0
         self._lookahead_state = None
@@ -240,15 +232,7 @@ class ObstacleRoiFilter(Node):
                 "blocking_reference_path_topic is empty; blocking/lock path reference will be unavailable.",
                 throttle_duration_sec=2.0,
             )
-        if self.path_tracking_state_topic:
-            self.create_subscription(
-                PathTrackingState,
-                self.path_tracking_state_topic,
-                self._path_state_cb,
-                10,
-            )
-        # Zone 일원화: /in_lane_change_zone (Bool) 구독. edge_tracker가 발행.
-        # 값이 있으면 PathTrackingState보다 우선. 빈 문자열이면 subscribe 자체 skip.
+        # Zone SSOT: /in_lane_change_zone (Bool) 구독. global_planning이 발행.
         lane_change_zone_bool_topic = str(
             self.cfg.lane_change_zone_bool_topic
         ).strip()
@@ -390,7 +374,6 @@ class ObstacleRoiFilter(Node):
             f"car_lane_hysteresis_m={self.cfg.car_lane_hysteresis_m:.3f}, "
             f"car_d_outlier_jump_m={self.cfg.car_d_outlier_jump_m:.3f}, "
             f"car_d_outlier_hold_sec={self.cfg.car_d_outlier_hold_sec:.2f}, "
-            f"use_path_state_progress={self.cfg.use_path_state_progress}, "
             f"use_control_lookahead_reference={self.use_control_lookahead_reference}, "
             f"control_lookahead_state_topic={self.control_lookahead_state_topic}, "
             f"control_lookahead_state_timeout_sec={self.cfg.control_lookahead_state_timeout_sec:.2f}, "
@@ -399,19 +382,11 @@ class ObstacleRoiFilter(Node):
             f"near_path_forward_m={self.cfg.near_path_forward_m:.2f}"
         )
 
-    def _path_state_cb(self, msg: PathTrackingState):
-        self.path_state = msg
-        self._last_path_state_ns = self.get_clock().now().nanoseconds
-
     def _lane_change_zone_bool_cb(self, msg: Bool):
-        # Zone SSOT: edge_tracker의 /in_lane_change_zone. obstacle_path_patcher와 동일
-        # 신호를 읽어서 두 노드의 zone 판단이 어긋나던 불안정성을 제거한다.
         self._lane_change_zone_bool = bool(msg.data)
         self._last_lane_change_zone_bool_ns = self.get_clock().now().nanoseconds
 
     def _path_lane_change_zone_status(self, now_ns: int) -> tuple[bool, bool]:
-        # Zone SSOT: /in_lane_change_zone (Bool) topic 단일 source.
-        # PathTrackingState.in_lane_change_zone fallback은 제거됨 — 두 callback 의 race 제거.
         # Bool topic이 stale 또는 미수신 시 valid=False 반환 (안전 측 디폴트).
         bool_timeout_sec = float(self.cfg.lane_change_zone_bool_timeout_sec)
         if self._last_lane_change_zone_bool_ns <= 0:
@@ -846,93 +821,6 @@ class ObstacleRoiFilter(Node):
             except (TypeError, ValueError, IndexError):
                 return None
         return tuple(sig)
-
-    def _resolve_progress_from_path_state(
-        self,
-        progress_path,
-        now_ns: int,
-        pose_projected_s=None,
-    ):
-        if not bool(self.cfg.use_path_state_progress):
-            return None
-        if self.path_state is None or self._last_path_state_ns <= 0:
-            return None
-        if (
-            self.cfg.path_state_timeout_sec > 0.0
-            and (now_ns - self._last_path_state_ns)
-            > int(self.cfg.path_state_timeout_sec * 1e9)
-        ):
-            return None
-        if progress_path is None:
-            return None
-
-        s_list = progress_path.get("s")
-        if not isinstance(s_list, list) or len(s_list) < 2:
-            return None
-
-        state_idx = None
-        try:
-            candidate_idx = int(self.path_state.path_index)
-            if 0 <= candidate_idx < len(s_list):
-                state_idx = int(candidate_idx)
-        except (TypeError, ValueError, AttributeError):
-            state_idx = None
-
-        max_dist = float(self.cfg.path_state_max_distance_to_path_m)
-        if max_dist > 0.0:
-            try:
-                distance_to_path = float(self.path_state.distance_to_path)
-            except (TypeError, ValueError, AttributeError):
-                return None
-            if (
-                distance_to_path > max_dist
-                and not (
-                    bool(self.cfg.path_state_force_path_index_progress)
-                    and state_idx is not None
-                )
-            ):
-                return None
-
-        s_min = float(s_list[0])
-        s_max = float(s_list[-1])
-        max_s_dev = max(0.0, float(self.cfg.path_state_max_s_deviation_m))
-
-        def _candidate_consistent(candidate_s: float) -> bool:
-            if (
-                pose_projected_s is None
-                or not math.isfinite(float(pose_projected_s))
-                or max_s_dev <= 0.0
-            ):
-                return True
-            return abs(float(candidate_s) - float(pose_projected_s)) <= max_s_dev
-
-        if bool(self.cfg.path_state_force_path_index_progress) and state_idx is not None:
-            seg_idx = max(0, min(int(state_idx), len(s_list) - 2))
-            s_clamped = min(max(float(s_list[int(state_idx)]), s_min), s_max)
-            if not _candidate_consistent(s_clamped):
-                return None
-            return float(s_clamped), int(seg_idx)
-
-        try:
-            s_on_path = float(self.path_state.s_on_path)
-        except (TypeError, ValueError, AttributeError):
-            s_on_path = None
-
-        if s_on_path is not None and math.isfinite(s_on_path):
-            s_clamped = min(max(s_on_path, s_min), s_max)
-            seg_idx = bisect.bisect_right(s_list, s_clamped) - 1
-            seg_idx = max(0, min(seg_idx, len(s_list) - 2))
-            if not _candidate_consistent(s_clamped):
-                return None
-            return float(s_clamped), int(seg_idx)
-
-        if state_idx is None:
-            return None
-        seg_idx = max(0, min(int(state_idx), len(s_list) - 2))
-        s_clamped = min(max(float(s_list[int(state_idx)]), s_min), s_max)
-        if not _candidate_consistent(s_clamped):
-            return None
-        return float(s_clamped), int(seg_idx)
 
     def _reset_progress_tracking(self) -> None:
         self._last_progress_car_seg = None
@@ -2311,23 +2199,7 @@ class ObstacleRoiFilter(Node):
                 )
                 control_progress_override = True
             else:
-                path_state_progress = self._resolve_progress_from_path_state(
-                    progress_path,
-                    now_ns,
-                    pose_projected_s=result.car_s,
-                )
-                if path_state_progress is not None:
-                    progress_car_s, progress_ego_seg = path_state_progress
-                    self._last_progress_car_seg = int(progress_ego_seg)
-                    progress_crosswalk_release_s = estimate_crosswalk_release_s_from_points(
-                        result.crosswalk_points,
-                        progress_path,
-                        pose_for_path,
-                        self.cfg,
-                        progress_car_s,
-                        self._last_progress_car_seg,
-                    )
-                elif progress_path is path:
+                if progress_path is path:
                     self._last_progress_car_seg = result.last_car_seg
                     progress_ego_seg = result.last_car_seg
                 else:
@@ -2546,12 +2418,12 @@ class ObstacleRoiFilter(Node):
         self.state.apply_lane_change_hold(now_ns, self.cfg)
         self.state.apply_crosswalk_progress(now_ns)
         self._apply_obstacle_trigger(now_ns)
-        in_lane_change_zone, path_state_valid = self._path_lane_change_zone_status(
+        in_lane_change_zone, zone_valid = self._path_lane_change_zone_status(
             now_ns
         )
         self.state.set_path_lane_change_zone(
             in_lane_change_zone=in_lane_change_zone,
-            valid=path_state_valid,
+            valid=zone_valid,
         )
         self._publish_locked_obstacle_markers(now.to_msg())
         self._publish_car_blocking_window_markers(now.to_msg(), now_ns)

@@ -1,13 +1,10 @@
-edge_tracker:
+global_planning_node:
   ros__parameters:
-    # Zone 판정은 원본 cached_path_ (CSV graph) 기준이 일관적이다.
-    # /control_path는 connector/patch 상황에서 크기가 변해 /track_path_node_ids와
-    # index-alignment가 깨지고, 그 결과 node_id=-1 → in_lane_change_zone=False로
-    # 떨어져 patch 활성 중에도 lane_change 유지 실패. /global_path로 바꾸면
-    # /track_path_node_ids와 항상 size 일치.
-    # 근거: 0421_research/edge_tracker_node_ids_mismatch_analysis.md
-    #       0421_research/connector_path_zone_detection_root_cause.md
-    track_path_topic: /global_path
+    # PathProgressTracker (edge_tracker 흡수). cached_path_ + cached_node_ids_
+    # 기준으로 nearest path index + lane_change_node_ranges 멤버십 계산.
+    zone_window_size: 80
+    zone_jump_max: 80
+    zone_reacquire_dist_threshold: 1.0
     lane_change_node_ranges:
       "151 163 165 176 305 316 319 330 349 365 370 389 444 462 463 482 483 501 502 520"
 

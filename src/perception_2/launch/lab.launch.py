@@ -1,29 +1,29 @@
 """
 perception_2 lab launch (real-car, BFMC track / lab-tuned yolo).
 
-Companion launch (반드시 먼저 실행):
-    ros2 launch seame_ros/launch/bfmc_global_follow.launch.py
-    → lane_pf_localizer, global_planning, global_control, bfmc_map_making, rviz2
+Companion launch (반드시 먼저 실행, lab_lane_change.yaml override 필수):
+    ros2 launch seame_ros/launch/bfmc_global_follow.launch.py \
+      lane_change_params_file:=$(ros2 pkg prefix planning_2)/share/planning_2/config/lab_lane_change.yaml
+    → lane_pf_localizer, global_planning(zone publisher), global_control, bfmc_map_making, rviz2
 
 이 launch에서 구동되는 node:
     obj_detect              — TensorRT YOLO detection       → /yolo/detections
     tracking_node           — CAR-only Kalman tracker       → /perception/tracked_objects
                               (use_tracked_objects=true 전환 시 주석 해제)
-    edge_tracker            — path tracking / lane zone     → /path_tracking_state,
-                                                              /in_lane_change_zone
     obstacle_roi_filter     — ROI decision                   → /planning/locked_obstacle_state,
                                                               /planning/longitudinal_cmd
     traffic_light_selector  — nearest traffic color         → /traffic_color_nearest
 
 Companion에서 consume되는 토픽 (대응 관계):
     /planning/locked_obstacle_state  → global_planning (in-process patch 생성)
-    /in_lane_change_zone             → global_planning (patch 활성 조건)
     /global_pose                     ← obstacle_roi_filter 구독 (pose 동기화)
-    /control_path                    ← obstacle_roi_filter, edge_tracker 구독
+    /control_path                    ← obstacle_roi_filter 구독
+    /in_lane_change_zone             ← obstacle_roi_filter 구독 (zone gate)
+                                       global_planning이 발행 (PathProgressTracker)
 
+edge_tracker.py 는 global_planning.cpp 의 PathProgressTracker 로 흡수됨.
 obstacle_path_patcher Python 노드는 global_planning.cpp로 이전됨 (in-process patch).
-patch 관련 파라미터는 bfmc_global_follow.launch.py의 global_planning Node에 주입됨.
-상세: Research & paln/0421_research/global_planning_inline_patch_plan.md
+patch + zone 관련 파라미터는 bfmc_global_follow.launch.py의 global_planning Node에 주입됨.
 
 sim.launch.py와의 차이:
   - yolo params: yolo_fusion.yaml → lab_yolo_fusion.yaml
@@ -70,10 +70,6 @@ def _create_obj_detect_node(context, yolo_params):
 def generate_launch_description():
 
     perception_share = get_package_share_directory("perception_2")
-    planning_share = get_package_share_directory("planning_2")
-    default_lane_change_params = os.path.join(
-        planning_share, "config", "lab_lane_change.yaml"
-    )
 
     default_yolo_params = os.path.join(
         perception_share, "params", "lab_yolo_fusion.yaml"
@@ -95,11 +91,6 @@ def generate_launch_description():
         default_value=default_roi_filter_params,
         description='Parameter file for obstacle_roi_filter.py',
     )
-    lane_change_params_arg = DeclareLaunchArgument(
-        'lane_change_params_file',
-        default_value=default_lane_change_params,
-        description='Parameter file for edge_tracker (sim_lane_change.yaml)',
-    )
     use_sim_time_arg = DeclareLaunchArgument(
         'use_sim_time',
         default_value='false',
@@ -113,7 +104,6 @@ def generate_launch_description():
     )
     yolo_params = LaunchConfiguration('yolo_params_file')
     roi_filter_params = LaunchConfiguration('roi_filter_params_file')
-    lane_change_params = LaunchConfiguration('lane_change_params_file')
     use_sim_time = LaunchConfiguration('use_sim_time')
 
     obj_detect = OpaqueFunction(
@@ -130,20 +120,6 @@ def generate_launch_description():
         name='tracking_node',
         parameters=[
             default_tracking_params,
-            {
-                'use_sim_time': use_sim_time,
-            },
-        ],
-        output='screen',
-        emulate_tty=True,
-    )
-
-    edge_tracker = Node(
-        package='planning_2',
-        executable='edge_tracker.py',
-        name='edge_tracker',
-        parameters=[
-            lane_change_params,
             {
                 'use_sim_time': use_sim_time,
             },
@@ -186,12 +162,10 @@ def generate_launch_description():
     return LaunchDescription([
         yolo_params_arg,
         roi_filter_params_arg,
-        lane_change_params_arg,
         use_sim_time_arg,
         engine_path_arg,
         obj_detect,
         # tracking_node,  # use_tracked_objects=true 전환 시 주석 해제
-        edge_tracker,
         traffic_light_selector,
         obstacle_roi_filter,
     ])

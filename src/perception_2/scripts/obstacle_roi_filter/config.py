@@ -39,9 +39,7 @@ class ObstacleRoiFilterConfig:
     # Legacy aliases (kept for backward compatibility)
     path_topic: str = ""
     fallback_path_topic: str = "/global_path"
-    path_tracking_state_topic: str = "/path_tracking_state"
-    # Zone 일원화: edge_tracker가 발행하는 /in_lane_change_zone (Bool)을 single source of
-    # truth로 사용. 빈 문자열이면 PathTrackingState.in_lane_change_zone 방식 유지.
+    # Zone SSOT: global_planning이 발행하는 /in_lane_change_zone (Bool) 단일 source.
     lane_change_zone_bool_topic: str = "/in_lane_change_zone"
     lane_change_zone_bool_timeout_sec: float = 0.5
     control_lookahead_state_topic: str = "/control/lookahead_state"
@@ -55,16 +53,11 @@ class ObstacleRoiFilterConfig:
     near_path_forward_m: float = 6.0
     near_path_resample_ds: float = 0.05
     near_path_min_span_m: float = 0.8
-    use_path_state_progress: bool = False
     use_control_lookahead_reference: bool = True
     control_lookahead_state_timeout_sec: float = 0.15
     control_lookahead_require_tracking_mode: bool = True
     control_target_corridor_enable: bool = False
     control_target_corridor_margin_m: float = 0.25
-    path_state_timeout_sec: float = 0.25
-    path_state_max_distance_to_path_m: float = 0.35
-    path_state_max_s_deviation_m: float = 2.0
-    path_state_force_path_index_progress: bool = False
     progress_regression_reset_m: float = 0.3
     detections_timeout_sec: float = 0.8
     publish_rate_hz: float = 20.0
@@ -269,7 +262,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         ),
         path_topic=str(gp("path_topic")),
         fallback_path_topic=str(gp("fallback_path_topic")),
-        path_tracking_state_topic=str(gp("path_tracking_state_topic")),
         lane_change_zone_bool_topic=str(gp("lane_change_zone_bool_topic")),
         lane_change_zone_bool_timeout_sec=float(
             gp("lane_change_zone_bool_timeout_sec")
@@ -285,7 +277,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         near_path_forward_m=float(gp("near_path_forward_m")),
         near_path_resample_ds=float(gp("near_path_resample_ds")),
         near_path_min_span_m=float(gp("near_path_min_span_m")),
-        use_path_state_progress=bool(gp("use_path_state_progress")),
         use_control_lookahead_reference=bool(gp("use_control_lookahead_reference")),
         control_lookahead_state_timeout_sec=float(
             gp("control_lookahead_state_timeout_sec")
@@ -296,14 +287,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         control_target_corridor_enable=bool(gp("control_target_corridor_enable")),
         control_target_corridor_margin_m=float(
             gp("control_target_corridor_margin_m")
-        ),
-        path_state_timeout_sec=float(gp("path_state_timeout_sec")),
-        path_state_max_distance_to_path_m=float(
-            gp("path_state_max_distance_to_path_m")
-        ),
-        path_state_max_s_deviation_m=float(gp("path_state_max_s_deviation_m")),
-        path_state_force_path_index_progress=bool(
-            gp("path_state_force_path_index_progress")
         ),
         progress_regression_reset_m=float(gp("progress_regression_reset_m")),
         detections_timeout_sec=float(gp("detections_timeout_sec")),
@@ -513,8 +496,6 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("locked_marker_box_height_m must be > 0")
     if cfg.locked_obstacle_history_max_markers < 0:
         raise ValueError("locked_obstacle_history_max_markers must be >= 0")
-    if cfg.path_state_timeout_sec < 0.0:
-        raise ValueError("path_state_timeout_sec must be >= 0")
     if cfg.control_lookahead_state_timeout_sec < 0.0:
         raise ValueError("control_lookahead_state_timeout_sec must be >= 0")
     if cfg.control_target_corridor_margin_m < 0.0:
@@ -527,10 +508,6 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("near_path_resample_ds must be > 0")
     if cfg.near_path_min_span_m < 0.0:
         raise ValueError("near_path_min_span_m must be >= 0")
-    if cfg.path_state_max_distance_to_path_m < 0.0:
-        raise ValueError("path_state_max_distance_to_path_m must be >= 0")
-    if cfg.path_state_max_s_deviation_m < 0.0:
-        raise ValueError("path_state_max_s_deviation_m must be >= 0")
     if cfg.progress_regression_reset_m < 0.0:
         raise ValueError("progress_regression_reset_m must be >= 0")
     if cfg.car_blocking_window_lifetime_sec < 0.0:

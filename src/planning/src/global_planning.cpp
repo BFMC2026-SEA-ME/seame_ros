@@ -7,7 +7,6 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/bool.hpp>
-#include <std_msgs/msg/int32_multi_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <seame_msgs/msg/obstacle_state.hpp>
 
@@ -310,6 +309,121 @@ static std::string resolve_repo_relative_path(
 }
 
 // ============================
+// PathProgressTracker (edge_tracker.py KEEP_LANE 1:1 이식)
+// ============================
+// cached_path_ + cached_node_ids_ + /global_pose 를 입력으로 받아 nearest path
+// index 와 lane_change_node_ranges 멤버십 (in_lane_change_zone) 을 계산한다.
+// CHANGING-mode 는 사용처가 없어 폐기 (사용시 git history 참조).
+class PathProgressTracker
+{
+public:
+  struct Config {
+    int    window_size{80};
+    int    jump_max{80};
+    double reacquire_dist_threshold{1.0};
+    std::vector<std::pair<int, int>> lane_change_node_ranges;
+  };
+
+  void set_config(const Config& cfg) { cfg_ = cfg; }
+
+  void set_path(const std::vector<geometry_msgs::msg::Point>& pts,
+                const std::vector<int>& node_ids)
+  {
+    points_ = pts;
+    node_ids_ = node_ids;
+    prev_index_.reset();
+  }
+
+  bool empty() const { return points_.empty(); }
+
+  // returns (in_lane_change_zone, valid)
+  std::pair<bool, bool> on_pose(double x, double y)
+  {
+    if (points_.empty()) return {false, false};
+
+    auto nearest = find_nearest_index(x, y);
+    int idx = nearest.first;
+    double dist2 = nearest.second;
+    if (idx < 0) return {false, false};
+
+    const double dist = std::sqrt(dist2);
+    if (cfg_.reacquire_dist_threshold > 0.0 && dist > cfg_.reacquire_dist_threshold) {
+      auto g = global_search(x, y);
+      if (g.first < 0) return {false, false};
+      idx = g.first;
+    }
+
+    if (prev_index_.has_value() && cfg_.jump_max > 0) {
+      const int prev = prev_index_.value();
+      if (std::abs(idx - prev) > cfg_.jump_max) {
+        idx = (idx > prev) ? (prev + cfg_.jump_max) : (prev - cfg_.jump_max);
+        idx = std::max(0, std::min(idx, static_cast<int>(points_.size()) - 1));
+      }
+    }
+
+    prev_index_ = idx;
+
+    int node_id = -1;
+    if (!node_ids_.empty() && node_ids_.size() == points_.size()) {
+      node_id = node_ids_[static_cast<size_t>(idx)];
+    }
+    const bool in_zone = (node_id >= 0) && node_in_any_range(node_id);
+    return {in_zone, true};
+  }
+
+private:
+  std::pair<int, double> find_nearest_index(double x, double y) const
+  {
+    if (!prev_index_.has_value()) return global_search(x, y);
+    const int n = static_cast<int>(points_.size());
+    if (n == 0) return {-1, 0.0};
+    const int w = std::max(1, cfg_.window_size);
+    const int start = std::max(0, prev_index_.value() - w);
+    const int end = std::min(n - 1, prev_index_.value() + w);
+    return window_search(x, y, start, end);
+  }
+
+  std::pair<int, double> global_search(double x, double y) const
+  {
+    int best_idx = -1;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < points_.size(); ++i) {
+      const double dx = points_[i].x - x;
+      const double dy = points_[i].y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) { best_d2 = d2; best_idx = static_cast<int>(i); }
+    }
+    return {best_idx, best_d2};
+  }
+
+  std::pair<int, double> window_search(double x, double y, int start, int end) const
+  {
+    int best_idx = -1;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (int i = start; i <= end; ++i) {
+      const double dx = points_[static_cast<size_t>(i)].x - x;
+      const double dy = points_[static_cast<size_t>(i)].y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) { best_d2 = d2; best_idx = i; }
+    }
+    return {best_idx, best_d2};
+  }
+
+  bool node_in_any_range(int node_id) const
+  {
+    for (const auto& r : cfg_.lane_change_node_ranges) {
+      if (r.first <= node_id && node_id <= r.second) return true;
+    }
+    return false;
+  }
+
+  Config cfg_;
+  std::vector<geometry_msgs::msg::Point> points_;
+  std::vector<int> node_ids_;
+  std::optional<int> prev_index_;
+};
+
+// ============================
 // GraphML Loader + Planner Node
 // ============================
 class GlobalPlanningNode : public rclcpp::Node
@@ -354,8 +468,8 @@ public:
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
-    node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
-      "track_path_node_ids", rclcpp::QoS(1).transient_local().reliable());
+    in_lane_change_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
+      "/in_lane_change_zone", rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
     if (publish_start_goal_markers_) {
@@ -400,10 +514,29 @@ public:
       rclcpp::QoS(rclcpp::KeepLast(20)).reliable(),
       std::bind(&GlobalPlanningNode::on_locked_obstacle, this, std::placeholders::_1));
 
-    in_lane_change_zone_sub_ = create_subscription<std_msgs::msg::Bool>(
-      "/in_lane_change_zone",
-      rclcpp::QoS(10),
-      std::bind(&GlobalPlanningNode::on_in_lane_change_zone, this, std::placeholders::_1));
+    // PathProgressTracker 파라미터 (edge_tracker 흡수)
+    {
+      PathProgressTracker::Config tcfg;
+      tcfg.window_size = declare_parameter<int>("zone_window_size", 80);
+      tcfg.jump_max = declare_parameter<int>("zone_jump_max", 80);
+      tcfg.reacquire_dist_threshold =
+        declare_parameter<double>("zone_reacquire_dist_threshold", 1.0);
+      const std::string ranges_str =
+        declare_parameter<std::string>("lane_change_node_ranges", "");
+      tcfg.lane_change_node_ranges = parse_node_ranges(ranges_str);
+      if (tcfg.lane_change_node_ranges.empty()) {
+        RCLCPP_WARN(get_logger(),
+          "lane_change_node_ranges is empty — in_lane_change_zone will always be false. "
+          "Set parameter via lane_change yaml.");
+      } else {
+        std::ostringstream oss;
+        for (const auto& r : tcfg.lane_change_node_ranges) {
+          oss << "[" << r.first << "," << r.second << "] ";
+        }
+        RCLCPP_INFO(get_logger(), "lane_change_node_ranges: %s", oss.str().c_str());
+      }
+      path_progress_tracker_.set_config(tcfg);
+    }
 
     // patch 파라미터 (기존 obstacle_path_patcher.yaml 이식)
     patch_target_offset_m_     = declare_parameter<double>("patch_target_offset_m",     0.34);
@@ -481,7 +614,7 @@ public:
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s, %s (frame=%s)",
                 GLOBAL_PATH_TOPIC.c_str(), CONTROL_PATH_TOPIC.c_str(), FRAME_ID.c_str());
-    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch), /in_lane_change_zone");
+    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch). Publish: /in_lane_change_zone (zone owner).");
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(
@@ -2631,17 +2764,6 @@ private:
     return h;
   }
 
-  void on_in_lane_change_zone(const std_msgs::msg::Bool::SharedPtr msg)
-  {
-    if (!msg) return;
-    in_lane_change_zone_ = msg->data;
-    // Zone 상태는 "새 patch 생성 여부"에만 영향. 이미 활성 중인 patch는
-    // patch_completed / lock_lost / min_hold로 자연 완료까지 유지.
-    // 이전에 zone_exited 즉시 clear를 넣었는데, BFMC 좁은 zone 구간에서
-    // 감지 직후 zone을 빠르게 통과하면 patch가 수 십 ms 만에 꺼지는
-    // 회귀를 만들어 제거. 기존 obstacle_path_patcher.py도 동일 정책.
-  }
-
   void on_locked_obstacle(const seame_msgs::msg::ObstacleState::SharedPtr msg)
   {
     if (!msg) return;
@@ -3049,6 +3171,31 @@ private:
                 planning_mode_str_.c_str());
   }
 
+  // "151 163 165 176 ..." (whitespace/comma 구분, pair 단위) → vector<pair<int,int>>
+  static std::vector<std::pair<int, int>> parse_node_ranges(const std::string& s)
+  {
+    std::vector<std::pair<int, int>> ranges;
+    std::vector<int> tokens;
+    std::string buf;
+    buf.reserve(s.size());
+    for (char c : s) {
+      if (c == ',' || c == '\n' || c == '\t' || c == '\r') buf.push_back(' ');
+      else buf.push_back(c);
+    }
+    std::istringstream iss(buf);
+    int v;
+    while (iss >> v) tokens.push_back(v);
+    if (tokens.size() % 2 != 0) {
+      tokens.pop_back();  // trailing odd token discarded
+    }
+    for (size_t i = 0; i + 1 < tokens.size(); i += 2) {
+      int a = tokens[i], b = tokens[i + 1];
+      if (a > b) std::swap(a, b);
+      ranges.emplace_back(a, b);
+    }
+    return ranges;
+  }
+
   void on_start_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
   {
     if (!msg) return;
@@ -3067,6 +3214,17 @@ private:
         prepare_default_mode_entry_resolution();
       }
       maybe_finish_default_entry_connector();
+    }
+
+    // Zone 계산 + 발행 (edge_tracker 흡수). on_timer 가 cached_path_ 변경 시
+    // path_progress_tracker_.set_path 를 호출해 둠.
+    if (!path_progress_tracker_.empty()) {
+      const auto res = path_progress_tracker_.on_pose(
+        msg->pose.position.x, msg->pose.position.y);
+      in_lane_change_zone_ = res.first;
+      std_msgs::msg::Bool zone_msg;
+      zone_msg.data = res.first;
+      in_lane_change_zone_pub_->publish(zone_msg);
     }
   }
 
@@ -3304,13 +3462,20 @@ private:
     //     stamp refresh + late subscriber 대응용 안전망.
     publish_control_path_now();
 
-    // ─── 3) node ids — cached_path_ 기준 (/global_path와 index 정합성) ───
-    //     /track_path_edge_ids publisher는 외부 consumer 부재로 제거.
-    //     cached_edge_ids_는 내부 path 빌드/선택 로직에서 계속 사용.
+    // ─── 3) PathProgressTracker 갱신 — cached_path_ + cached_node_ids_ 기준 ───
+    //     edge_tracker 흡수 후 외부 발행 제거. cached_path_ 변경 시에만 set_path
+    //     호출하여 prev_index 히스테리시스 유지.
     if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
-      std_msgs::msg::Int32MultiArray node_ids_msg;
-      node_ids_msg.data = cached_node_ids_;
-      node_ids_pub_->publish(node_ids_msg);
+      const uint64_t cached_uid = compute_path_uid(cached_path_);
+      if (cached_uid != path_progress_tracker_uid_) {
+        path_progress_tracker_uid_ = cached_uid;
+        std::vector<geometry_msgs::msg::Point> pts;
+        pts.reserve(cached_path_.poses.size());
+        for (const auto& ps : cached_path_.poses) {
+          pts.push_back(ps.pose.position);
+        }
+        path_progress_tracker_.set_path(pts, cached_node_ids_);
+      }
     }
   }
 
@@ -3409,10 +3574,15 @@ private:
   std::string patch_clear_reason_;
   std::optional<std::pair<size_t, size_t>> prev_patched_range_;
 
-  // locked_obstacle + zone 구독 (in-process patch용)
+  // locked_obstacle + zone (in-process patch용). zone 은 path_progress_tracker_
+  // 가 매 pose 마다 갱신.
   seame_msgs::msg::ObstacleState::SharedPtr latest_locked_obstacle_;
   rclcpp::Time last_locked_obstacle_stamp_{0, 0, RCL_ROS_TIME};
   bool in_lane_change_zone_{false};
+
+  // PathProgressTracker (edge_tracker 흡수)
+  PathProgressTracker path_progress_tracker_;
+  uint64_t path_progress_tracker_uid_{0};
 
   // selected_path_ uid (교체 감지)
   uint64_t selected_path_uid_{0};
@@ -3491,7 +3661,7 @@ private:
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
-  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr node_ids_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_lane_change_zone_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
@@ -3506,7 +3676,6 @@ private:
   // /planning/patch_path 구독은 제거됨. global_planning이 locked_obstacle을 직접 구독해
   // in-process로 patch를 생성하므로 외부 patcher 노드가 더 이상 필요 없음.
   rclcpp::Subscription<seame_msgs::msg::ObstacleState>::SharedPtr locked_obstacle_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr in_lane_change_zone_sub_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;

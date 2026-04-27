@@ -76,7 +76,7 @@ def generate_launch_description():
     lane_change_params_arg = DeclareLaunchArgument(
         'lane_change_params_file',
         default_value=default_lane_change_params,
-        description='Parameter file shared by edge_tracker.py and local_path_separated.py',
+        description='Parameter file for local_path_separated.py (lane_change_sections etc.)',
     )
     graph_file_arg = DeclareLaunchArgument(
         'graph_file',
@@ -118,19 +118,6 @@ def generate_launch_description():
         function=lambda context: _create_obj_detect_node(context, yolo_params)
     )
 
-
-    edge_tracker = Node(
-        package='planning_2',
-        executable='edge_tracker.py',
-        name='edge_tracker',
-        parameters=[
-            lane_change_params,
-            {
-                'graph_file': graph_file,
-                'use_sim_time': use_sim_time,
-            },
-        ],
-    )
 
     planning_node = Node(
         package='planning_2',
@@ -201,7 +188,6 @@ def generate_launch_description():
         planner_publish_lane_change_triggers_arg,
         engine_path_arg,
         obj_detect,
-        edge_tracker,
         planning_node,
         traffic_light_selector,
         obstacle_roi_filter,
