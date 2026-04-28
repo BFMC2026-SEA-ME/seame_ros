@@ -14,7 +14,7 @@ simple_parking_orchestrator:
     parking_mode_exit_topic: /parking/mode_exit
     succeeded_topic: /parking/succeeded
     command_topic: /parking/legacy_command
-    parking_target_speed: 15
+    parking_target_speed: 15.0
     parking_speed_publish_hz: 10.0
     # 주차 표지판 발견 후 멈춤 시간
     sign_stop_sec: 0.0
