@@ -26,9 +26,10 @@ class State(Enum):
     DRIVE_FORWARD = 4
     WAIT_FORWARD_STOP = 5
     PARK_IN = 6
-    PARK_OUT = 7
-    WAIT_PARK_OUT = 8
-    DONE = 9
+    PARK_IN_ALIGN = 7
+    PARK_OUT = 8
+    WAIT_PARK_OUT = 9
+    DONE = 10
 
 
 class SimpleParkingOrchestrator(Node):
@@ -64,6 +65,7 @@ class SimpleParkingOrchestrator(Node):
         self._hardcoded_timer = None
         self._once_timer = None
         self.park_in_goal_abs: Optional[Tuple[float, float]] = None
+        self.park_in_target_yaw: Optional[float] = None
         self.park_out_goal_abs: Optional[Tuple[float, float]] = None
         # PARK_IN/PARK_OUT 중 global_planning 2Hz 덮어쓰기 방지용 절대경로 캐시
         self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
@@ -134,6 +136,11 @@ class SimpleParkingOrchestrator(Node):
             "sign_stop_sec": 2.0,
             "checkpoint_reach_dist": 0.10,
             "parking_goal_stop_dist": 0.05,
+            "use_park_in_final_align": True,
+            "park_in_final_yaw_tol": 0.05,
+            "park_in_final_align_max_sec": 3.0,
+            "park_in_final_align_steer_deg": 18.0,
+            "park_in_final_align_speed": -6.0,
             "checkpoint_stop_sec": 3.0,
             # Stop duration after reaching forward target before hardcoded parking starts.
             "forward_stop_sec": 0.5,
@@ -239,6 +246,19 @@ class SimpleParkingOrchestrator(Node):
         self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
         self.parking_goal_stop_dist = float(
             self.get_parameter("parking_goal_stop_dist").value
+        )
+        self.use_park_in_final_align = bool(
+            self.get_parameter("use_park_in_final_align").value
+        )
+        self.park_in_final_yaw_tol = float(self.get_parameter("park_in_final_yaw_tol").value)
+        self.park_in_final_align_max_sec = float(
+            self.get_parameter("park_in_final_align_max_sec").value
+        )
+        self.park_in_final_align_steer_deg = float(
+            self.get_parameter("park_in_final_align_steer_deg").value
+        )
+        self.park_in_final_align_speed = float(
+            self.get_parameter("park_in_final_align_speed").value
         )
         self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
         self.forward_stop_sec = float(self.get_parameter("forward_stop_sec").value)
@@ -536,6 +556,7 @@ class SimpleParkingOrchestrator(Node):
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.park_in_goal_abs = None
+        self.park_in_target_yaw = None
         self.park_out_goal_abs = None
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
@@ -680,6 +701,18 @@ class SimpleParkingOrchestrator(Node):
             goal_x, goal_y = self.park_in_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
             if dist is not None and dist <= self.parking_goal_stop_dist:
+                yaw_err = self._park_in_yaw_error()
+                if (
+                    self.use_park_in_final_align
+                    and yaw_err is not None
+                    and abs(yaw_err) > abs(self.park_in_final_yaw_tol)
+                ):
+                    self.get_logger().info(
+                        f"Park-in position reached (dist={dist:.3f}) but yaw_err={yaw_err:.3f}; "
+                        "start final yaw alignment"
+                    )
+                    self._start_park_in_final_align()
+                    return
                 self.get_logger().info(
                     f"Park-in goal reached (dist={dist:.3f}) -> PARK_IN complete"
                 )
@@ -793,6 +826,8 @@ class SimpleParkingOrchestrator(Node):
         self.state = State.PARK_IN
         self._set_parking_maneuver_active(True)
 
+        yaw_pose = self.yaw_pose_for_checks() or pose
+        self.park_in_target_yaw = self._quat_to_yaw(yaw_pose.orientation)
         abs_points, abs_yaws = self._transform_relative_path(pose)
         self.park_in_goal_abs = abs_points[-1]
         self.park_out_goal_abs = abs_points[0]
@@ -816,6 +851,30 @@ class SimpleParkingOrchestrator(Node):
         self.longitudinal_cmd_pub.publish(msg)
         self.get_logger().info(
             f"Path-based parking started: reverse speed={-abs(self.parking_target_speed):.2f} m/s"
+        )
+
+    def _park_in_yaw_error(self) -> Optional[float]:
+        if self.park_in_target_yaw is None:
+            return None
+        pose = self.yaw_pose_for_checks()
+        if pose is None:
+            return None
+        yaw = self._quat_to_yaw(pose.orientation)
+        return self._normalize_angle(self.park_in_target_yaw - yaw)
+
+    def _start_park_in_final_align(self):
+        self.state = State.PARK_IN_ALIGN
+        self._active_maneuver_path = None
+        self._active_maneuver_yaws = None
+        self.control_pause_pub.publish(Bool(data=True))
+        self.publish_stop_speed()
+        self._run_until_yaw_dynamic(
+            self.park_in_target_yaw if self.park_in_target_yaw is not None else 0.0,
+            self._on_park_in_complete,
+            tol=self.park_in_final_yaw_tol,
+            max_sec=self.park_in_final_align_max_sec,
+            steer_limit_deg=self.park_in_final_align_steer_deg,
+            speed_mps=self.park_in_final_align_speed,
         )
 
     def _start_forward_drive(self) -> bool:
@@ -1031,6 +1090,45 @@ class SimpleParkingOrchestrator(Node):
 
         self._hardcoded_timer = self.create_timer(0.05, _cb)
 
+    def _run_until_yaw_dynamic(
+        self,
+        target_yaw: float,
+        on_complete: Optional[Callable[[], None]] = None,
+        tol: float = 0.05,
+        max_sec: float = 3.0,
+        steer_limit_deg: float = 18.0,
+        speed_mps: float = -6.0,
+    ):
+        self._cancel_hardcoded_timer()
+        start = self.get_clock().now()
+        yaw_tol = abs(tol)
+        max_duration = max(0.1, max_sec)
+        steer_abs = abs(steer_limit_deg)
+
+        def _cb():
+            elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
+            pose = self.yaw_pose_for_checks()
+            yaw_err = 0.0
+            reached = False
+            if pose is not None:
+                yaw = self._quat_to_yaw(pose.orientation)
+                yaw_err = self._normalize_angle(target_yaw - yaw)
+                reached = abs(yaw_err) <= yaw_tol
+
+            if reached or elapsed >= max_duration:
+                self._cancel_hardcoded_timer()
+                self._brake()
+                if on_complete:
+                    on_complete()
+                return
+
+            # Reverse alignment: yaw rate sign is opposite to steer sign.
+            steer = -math.copysign(steer_abs, yaw_err) if abs(yaw_err) > 1e-6 else 0.0
+            self._set_steer(steer)
+            self._set_speed(speed_mps)
+
+        self._hardcoded_timer = self.create_timer(0.05, _cb)
+
     def _publish_cmd(self, payload: dict):
         msg = String()
         msg.data = json.dumps(payload)
@@ -1082,6 +1180,11 @@ class SimpleParkingOrchestrator(Node):
         if self.current_map_pose is not None:
             return self.current_map_pose
         return self.current_odom_pose
+
+    def yaw_pose_for_checks(self) -> Optional[Pose]:
+        if self.current_odom_pose is not None:
+            return self.current_odom_pose
+        return self.current_map_pose
 
     def select_start_checkpoint_index(self) -> int:
         pose = self.pose_for_checks()
