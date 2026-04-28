@@ -69,7 +69,7 @@ LanePFLocalizer:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
   lane_point_min_forward_x: 0.15
   lane_point_max_forward_x: 1.80
-  lane_point_max_abs_lateral_y: 0.30
+  lane_point_max_abs_lateral_y: 0.25
 
   # occ_high / occ_mid:
   # map occupancy를 해석할 때 사용할 임계값.
