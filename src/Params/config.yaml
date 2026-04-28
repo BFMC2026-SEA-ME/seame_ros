@@ -381,7 +381,7 @@ speed_cmd_max_up_per_s: 4.0
 
 # 속도 명령 하강 rate limit [fw/s] — 클수록 빠르게 감속
 # 30Hz 기준: 30fw/s → 사이클당 1fw → 35→25 도달 10사이클(0.33초)
-speed_cmd_max_down_per_s: 30.0
+speed_cmd_max_down_per_s: 12.0
 
 
 # 차선 중심 오프셋 보정 [m] (base_link 기준)
