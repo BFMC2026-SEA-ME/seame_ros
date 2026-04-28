@@ -92,7 +92,8 @@ class SimpleParkingOrchestrator(Node):
         self.get_logger().info(
             f"simple_parking_orchestrator ready: checkpoints={len(self.checkpoints_xy)} "
             f"stop={self.checkpoint_stop_sec:.1f}s speed={self.parking_target_speed:.1f} "
-            f"reach={self.checkpoint_reach_dist:.2f} metric={self.distance_mode} "
+            f"reach={self.checkpoint_reach_dist:.2f} park_goal={self.parking_goal_stop_dist:.2f} "
+            f"metric={self.distance_mode} "
             f"path_points={len(self.parking_path_points)} forward_targets={len(self.forward_targets_xy)} "
             f"detection={self.detection_topic}"
         )
@@ -127,6 +128,7 @@ class SimpleParkingOrchestrator(Node):
             # entering parking mode/logic. 0.0 disables this pre-stop behavior.
             "sign_stop_sec": 2.0,
             "checkpoint_reach_dist": 0.10,
+            "parking_goal_stop_dist": 0.05,
             "checkpoint_stop_sec": 3.0,
             # Stop duration after reaching forward target before hardcoded parking starts.
             "forward_stop_sec": 0.5,
@@ -230,6 +232,9 @@ class SimpleParkingOrchestrator(Node):
         self.parking_speed_publish_hz = float(self.get_parameter("parking_speed_publish_hz").value)
         self.sign_stop_sec = float(self.get_parameter("sign_stop_sec").value)
         self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
+        self.parking_goal_stop_dist = float(
+            self.get_parameter("parking_goal_stop_dist").value
+        )
         self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
         self.forward_stop_sec = float(self.get_parameter("forward_stop_sec").value)
         self.distance_mode = str(self.get_parameter("distance_mode").value).strip().lower()
@@ -632,7 +637,7 @@ class SimpleParkingOrchestrator(Node):
                 return
             goal_x, goal_y = self.park_in_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
-            if dist is not None and dist <= self.checkpoint_reach_dist:
+            if dist is not None and dist <= self.parking_goal_stop_dist:
                 self.get_logger().info(
                     f"Park-in goal reached (dist={dist:.3f}) -> PARK_IN complete"
                 )
@@ -644,7 +649,7 @@ class SimpleParkingOrchestrator(Node):
                 return
             goal_x, goal_y = self.park_out_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
-            if dist is not None and dist <= self.checkpoint_reach_dist:
+            if dist is not None and dist <= self.parking_goal_stop_dist:
                 self.get_logger().info(
                     f"Park-out goal reached (dist={dist:.3f}) -> PARK_OUT complete"
                 )

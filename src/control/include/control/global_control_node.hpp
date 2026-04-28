@@ -276,6 +276,7 @@ private:
   bool steer_debug_          = false;
   bool stop_at_goal_         = true;
   double goal_stop_dist_     = 0.30; // [m]
+  double parking_goal_stop_dist_ = 0.05; // [m] parking maneuver goal stop only
   int goal_stop_index_window_{20};   // end 구간으로 진입했을 때만 정지 허용
   bool goal_reached_         = false;
   bool external_pause_{false};

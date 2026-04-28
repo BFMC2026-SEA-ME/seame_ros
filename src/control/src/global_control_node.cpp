@@ -1508,8 +1508,12 @@ void GlobalControlNode::on_timer()
     }
   }
 
+  const bool parking_maneuver_goal_stop =
+    parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
+  const bool regular_goal_stop_enabled = stop_at_goal_ && !parking_maneuver_goal_stop;
+
   // stop if near goal (last path point)
-  if (stop_at_goal_ && !path.poses.empty())
+  if ((regular_goal_stop_enabled || parking_maneuver_goal_stop) && !path.poses.empty())
   {
     bool allow_goal_stop = true;
     if (strict_path_order_ && path.poses.size() > 1) {
@@ -1521,7 +1525,10 @@ void GlobalControlNode::on_timer()
 
     const auto & goal = path.poses.back().pose.position;
     const double dist_to_goal = std::hypot(pose_x - goal.x, pose_y - goal.y);
-    if (allow_goal_stop && dist_to_goal <= goal_stop_dist_)
+    const double active_goal_stop_dist = parking_maneuver_goal_stop
+      ? std::max(0.0, parking_goal_stop_dist_)
+      : std::max(0.0, goal_stop_dist_);
+    if (allow_goal_stop && dist_to_goal <= active_goal_stop_dist)
     {
       goal_reached_ = true;
     }
@@ -2086,6 +2093,8 @@ void GlobalControlNode::LoadParam()
       stop_at_goal_       = node["stop_at_goal"].as<bool>();
     if (node["goal_stop_dist"])
       goal_stop_dist_     = node["goal_stop_dist"].as<double>();
+    if (node["parking_goal_stop_dist"])
+      parking_goal_stop_dist_ = node["parking_goal_stop_dist"].as<double>();
     if (node["goal_stop_index_window"])
       goal_stop_index_window_ = node["goal_stop_index_window"].as<int>();
     if (node["center_line_topic"])
