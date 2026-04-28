@@ -135,13 +135,10 @@ private:
     double map_yaw,
     TargetSelection & selection) const;
 
-  bool compute_speed_preview_heading_error(
-    const nav_msgs::msg::Path & path_map,
-    double preview_dist,
-    double & heading_error,
-    double & current_path_heading,
-    double & preview_path_heading,
-    double & preview_actual_dist) const;
+  // [RAPP P1-2] 경로 3점 Menger 곡률 계산 (nearest_idx 기준)
+  double compute_path_curvature(
+    const nav_msgs::msg::Path & path,
+    int anchor_idx) const;
 
   static double yaw_from_quat(const geometry_msgs::msg::Quaternion & q);
 
@@ -168,7 +165,6 @@ private:
   std::string config_file_ = "src/Params/config.yaml";
 
   // --- pure pursuit params ---
-  double lookahead_distance_ = 0.6;
   double min_lookahead_      = 0.3;
   double max_lookahead_      = 1.2;
 
@@ -219,11 +215,11 @@ private:
   double lane_speed_slow_start_y_ = 0.02; // start slowing down when lane error grows
   double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
   double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
-  bool adaptive_speed_enable_ = true;
-  double speed_preview_distance_ = 0.90;
-  double target_heading_slow_start_rad_ = 10.0 * M_PI / 180.0;
-  double target_heading_slow_full_rad_ = 30.0 * M_PI / 180.0;
-  double target_heading_min_scale_ = 0.55;
+
+  // [RAPP P1-3] Curvature-based speed regulation
+  double max_lateral_accel_      = 1.5;   // [m/s²] 최대 허용 횡가속도
+  double min_curvature_          = 0.001; // [1/m]  직선 구간 0 나눔 방지
+  double curvature_preview_dist_ = 1.5;  // [m]   전방 곡률 예측 거리
   double lane_large_error_y_ = 0.08;
   double steer_cmd_alpha_ = 0.40;
   double steer_cmd_max_rate_ = 1.20;

@@ -118,7 +118,7 @@ GlobalControlNode::GlobalControlNode()
       "GlobalControl node ready | path=%s pose=%s long_cmd=%s parking_long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
       path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(),
       parking_longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
-      lookahead_distance_, car_L, base_speed_);
+      min_lookahead_, car_L, base_speed_);
   }
 }
 
@@ -1215,43 +1215,56 @@ bool GlobalControlNode::compute_path_segment_heading(
   return false;
 }
 
-bool GlobalControlNode::compute_speed_preview_heading_error(
-  const nav_msgs::msg::Path & path_map,
-  double preview_dist,
-  double & heading_error,
-  double & current_path_heading,
-  double & preview_path_heading,
-  double & preview_actual_dist) const
+// [RAPP P1-2] 경로 Menger 곡률 계산
+// anchor_idx 기준으로 앞뒤에서 min_sep 이상 떨어진 두 점을 골라 곡률 κ [1/m] 반환.
+// 직선 구간 또는 점 부족 시 0.0 반환.
+double GlobalControlNode::compute_path_curvature(
+  const nav_msgs::msg::Path & path,
+  int anchor_idx) const
 {
-  const int N = static_cast<int>(path_map.poses.size());
-  if (N < 2) return false;
+  const int n = static_cast<int>(path.poses.size());
+  if (n < 3) return 0.0;
+  if (anchor_idx < 0 || anchor_idx >= n) return 0.0;
 
-  const int start_idx = std::clamp(last_nearest_idx_, 0, N - 1);
-  if (!compute_path_segment_heading(path_map, start_idx, current_path_heading)) {
-    return false;
+  constexpr double min_sep = 0.05; // [m] 수치 안정성을 위한 최소 점 간격
+
+  const auto & pa = path.poses[static_cast<std::size_t>(anchor_idx)].pose.position;
+
+  // anchor 기준 후방에서 min_sep 이상 떨어진 점 탐색
+  int b_idx = anchor_idx - 1;
+  while (b_idx >= 0) {
+    const auto & pb = path.poses[static_cast<std::size_t>(b_idx)].pose.position;
+    if (std::hypot(pb.x - pa.x, pb.y - pa.y) >= min_sep) break;
+    --b_idx;
   }
+  if (b_idx < 0) return 0.0;
 
-  const double clamped_preview_dist = std::max(0.0, preview_dist);
-  int preview_idx = start_idx;
-  double acc = 0.0;
-
-  for (int i = start_idx; i < N - 1; ++i) {
-    const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
-    const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
-    acc += std::hypot(b.x - a.x, b.y - a.y);
-    preview_idx = i + 1;
-    if (acc >= clamped_preview_dist) {
-      break;
-    }
+  // anchor 기준 전방에서 min_sep 이상 떨어진 점 탐색
+  int c_idx = anchor_idx + 1;
+  while (c_idx < n) {
+    const auto & pc = path.poses[static_cast<std::size_t>(c_idx)].pose.position;
+    if (std::hypot(pc.x - pa.x, pc.y - pa.y) >= min_sep) break;
+    ++c_idx;
   }
+  if (c_idx >= n) return 0.0;
 
-  preview_actual_dist = acc;
-  if (!compute_path_segment_heading(path_map, preview_idx, preview_path_heading)) {
-    return false;
-  }
+  const auto & pB = path.poses[static_cast<std::size_t>(b_idx)].pose.position; // 후방점
+  // pa == anchor
+  const auto & pC = path.poses[static_cast<std::size_t>(c_idx)].pose.position; // 전방점
 
-  heading_error = std::abs(normalize_angle(preview_path_heading - current_path_heading));
-  return std::isfinite(heading_error);
+  // Menger curvature: κ = 2|cross(b-a, c-a)| / (|b-a| * |c-a| * |b-c|)
+  const double bax = pB.x - pa.x, bay = pB.y - pa.y; // b - a
+  const double cax = pC.x - pa.x, cay = pC.y - pa.y; // c - a
+
+  const double cross = std::abs(bax * cay - bay * cax);
+  const double ab = std::hypot(bax, bay);
+  const double ac = std::hypot(cax, cay);
+  const double bc = std::hypot(pB.x - pC.x, pB.y - pC.y);
+
+  const double denom = ab * ac * bc;
+  if (denom < 1e-9) return 0.0;
+
+  return 2.0 * cross / denom;
 }
 
 void GlobalControlNode::publish_target_marker_map(const geometry_msgs::msg::Point & p_map, const std::string & frame_id)
@@ -1480,7 +1493,19 @@ void GlobalControlNode::on_timer()
     }
   }
 
-  double Ld_cmd = lookahead_distance_;
+  // [RAPP] Speed-proportional adaptive lookahead
+  // 속도를 min~max 범위로 정규화해서 lookahead를 선형 보간.
+  // firmware 단위에 의존하지 않고 min_speed/max_speed 기준으로만 계산.
+  // prev_speed_cmd_: 이전 주기 실제 출력 속도 (proxy for current speed)
+  double Ld_cmd;
+  {
+    const double speed_range = max_speed_ - min_speed_;
+    const double speed_ratio = (speed_range > 1e-3)
+      ? std::clamp((prev_speed_cmd_ - min_speed_) / speed_range, 0.0, 1.0)
+      : 0.0;
+    Ld_cmd = min_lookahead_ + speed_ratio * (max_lookahead_ - min_lookahead_);
+  }
+
   TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
         path, ctrl_x, ctrl_y, pose_yaw, Ld_cmd,
@@ -1877,31 +1902,32 @@ void GlobalControlNode::on_timer()
       (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
   }
   double speed_scale = 1.0;
-  std::string speed_debug_reason = "path_preview";
-  double speed_heading_error = std::abs(std::atan2(target_base.x, std::max(1e-3, target_base.y)));
-  double speed_preview_now_heading = pose_yaw;
-  double speed_preview_future_heading = pose_yaw;
-  double speed_preview_actual_dist = actual_ld;
-  if (adaptive_speed_enable_) {
-    if (!compute_speed_preview_heading_error(
-          path,
-          std::max(lookahead_distance_, speed_preview_distance_),
-          speed_heading_error,
-          speed_preview_now_heading,
-          speed_preview_future_heading,
-          speed_preview_actual_dist)) {
-      speed_debug_reason = "target_heading_fallback";
-    }
+  std::string speed_debug_reason = "curvature";
 
-    if (target_heading_slow_full_rad_ > target_heading_slow_start_rad_ &&
-        speed_heading_error > target_heading_slow_start_rad_) {
-      const double t = std::clamp(
-        (speed_heading_error - target_heading_slow_start_rad_) /
-        (target_heading_slow_full_rad_ - target_heading_slow_start_rad_),
-        0.0, 1.0);
-      speed_scale = 1.0 - t * (1.0 - target_heading_min_scale_);
+  // [RAPP P1-3] Curvature-based speed regulation (with forward preview)
+  // nearest_idx에서 curvature_preview_dist 앞까지 스캔해 최대 곡률을 구한 뒤
+  // v_regulated = sqrt(max_lateral_accel / max(κ_max, κ_min)) 으로 속도 상한 제한.
+  // 코너 진입 전부터 감속, 최대 곡률 지점에서 최저 속도, 탈출 후 가속.
+  double path_kappa = compute_path_curvature(path, last_nearest_idx_);
+  {
+    const int n = static_cast<int>(path.poses.size());
+    double acc = 0.0;
+    for (int i = last_nearest_idx_; i < n - 1; ++i) {
+      const auto & pa = path.poses[static_cast<std::size_t>(i)].pose.position;
+      const auto & pb = path.poses[static_cast<std::size_t>(i + 1)].pose.position;
+      acc += std::hypot(pb.x - pa.x, pb.y - pa.y);
+      if (acc > curvature_preview_dist_) break;
+      const double k = compute_path_curvature(path, i + 1);
+      if (k > path_kappa) path_kappa = k;
     }
   }
+  const double v_regulated = std::sqrt(
+    max_lateral_accel_ / std::max(path_kappa, min_curvature_));
+  if (requested_speed > v_regulated) {
+    requested_speed = v_regulated;
+    speed_debug_reason = "curvature_cap";
+  }
+
   if (lane_error_mag > lane_speed_slow_start_y_ &&
       lane_speed_slow_full_y_ > lane_speed_slow_start_y_) {
     const double t = std::clamp(
@@ -1948,27 +1974,27 @@ void GlobalControlNode::on_timer()
   if (control_debug_logs_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 500,
-      "pose_dbg age=%.3f stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d)",
+      "pose_dbg age=%.3f stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d) Ld=%.3f(v=%.1f)",
       pose_age,
       pose_stale ? 1 : 0,
       extra_adv_limit,
       extra_tgt_limit,
       last_nearest_idx_,
-      last_target_idx_);
+      last_target_idx_,
+      Ld_cmd,
+      prev_speed_cmd_);
   }
 
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "speed_dbg req=%.1f scale=%.2f target=%.1f cmd=%.1f err=%.1fdeg prev=%.2fm hdg=(%.1f->%.1f) reason=%s",
+      "speed_dbg req=%.2f scale=%.2f target=%.2f cmd=%.2f kappa=%.4f v_reg=%.2f reason=%s",
       requested_speed,
       speed_scale,
       target_v,
       v,
-      speed_heading_error * 180.0 / M_PI,
-      speed_preview_actual_dist,
-      speed_preview_now_heading * 180.0 / M_PI,
-      speed_preview_future_heading * 180.0 / M_PI,
+      path_kappa,
+      v_regulated,
       speed_debug_reason.c_str());
   }
 
@@ -1995,8 +2021,6 @@ void GlobalControlNode::LoadParam()
 
     if (node["control_debug_logs"])
       control_debug_logs_ = node["control_debug_logs"].as<bool>();
-    if (node["lookahead_distance"])
-      lookahead_distance_ = node["lookahead_distance"].as<double>();
     if (node["min_lookahead"])
       min_lookahead_      = node["min_lookahead"].as<double>();
     if (node["max_lookahead"])
@@ -2125,30 +2149,13 @@ void GlobalControlNode::LoadParam()
       lane_speed_slow_full_y_ = node["lane_speed_slow_full_y"].as<double>();
     if (node["lane_speed_min_scale"])
       lane_speed_min_scale_ = node["lane_speed_min_scale"].as<double>();
-    if (node["adaptive_speed_enable"])
-      adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
-    if (node["speed_preview_distance"])
-      speed_preview_distance_ = node["speed_preview_distance"].as<double>();
-    if (node["target_heading_slow_start_deg"])
-      target_heading_slow_start_rad_ =
-        node["target_heading_slow_start_deg"].as<double>() * M_PI / 180.0;
-    else if (node["path_curvature_slow_start"])
-      target_heading_slow_start_rad_ = node["path_curvature_slow_start"].as<double>();
-    else if (node["steer_slow_start_rad"])
-      target_heading_slow_start_rad_ = node["steer_slow_start_rad"].as<double>();
-    if (node["target_heading_slow_full_deg"])
-      target_heading_slow_full_rad_ =
-        node["target_heading_slow_full_deg"].as<double>() * M_PI / 180.0;
-    else if (node["path_curvature_slow_full"])
-      target_heading_slow_full_rad_ = node["path_curvature_slow_full"].as<double>();
-    else if (node["steer_slow_full_rad"])
-      target_heading_slow_full_rad_ = node["steer_slow_full_rad"].as<double>();
-    if (node["target_heading_min_scale"])
-      target_heading_min_scale_ = node["target_heading_min_scale"].as<double>();
-    else if (node["path_curvature_min_scale"])
-      target_heading_min_scale_ = node["path_curvature_min_scale"].as<double>();
-    else if (node["steer_slow_min_scale"])
-      target_heading_min_scale_ = node["steer_slow_min_scale"].as<double>();
+    // [RAPP P1-3] Curvature-based speed regulation
+    if (node["max_lateral_accel"])
+      max_lateral_accel_ = node["max_lateral_accel"].as<double>();
+    if (node["min_curvature"])
+      min_curvature_ = node["min_curvature"].as<double>();
+    if (node["curvature_preview_dist"])
+      curvature_preview_dist_ = node["curvature_preview_dist"].as<double>();
     if (node["lane_large_error_y"])
       lane_large_error_y_ = node["lane_large_error_y"].as<double>();
     if (node["steer_cmd_alpha"])
