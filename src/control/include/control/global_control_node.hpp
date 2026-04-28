@@ -257,7 +257,7 @@ private:
   bool   parking_reverse_enable_          = true;
   double reverse_lookahead_distance_      = 0.35;   // 후진은 짧게
   double reverse_control_point_x_offset_ = -0.15;  // 후진 방향으로 오프셋
-  double reverse_max_speed_              = 0.15;   // 후진 속도 제한
+  double reverse_max_speed_              = 15.0;   // reverse speed limit, same command units as base_speed
   bool   reverse_disable_lane_guard_     = true;
 
   // --- runtime reverse state ---

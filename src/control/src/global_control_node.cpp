@@ -1665,9 +1665,9 @@ void GlobalControlNode::on_timer()
 
   // 조향각 계산 (Ackermann 모델, pure pursuit)
   double raw_steer = std::atan(car_L * curvature);
-  // [REVERSE PATCH] 후진 중에는 조향 부호를 반전한다 (차 뒤가 목표 방향으로 가려면 핸들이 반대)
-  const double reverse_steer_sign = reverse_tracking_ ? -1.0 : 1.0;
-  const double pp_steer = raw_steer * g_steergain * steer_sign_ * reverse_steer_sign;
+  // In reverse_tracking_ the target is already expressed in the yaw+pi tracking frame.
+  // Do not flip the steering again here; doing so mirrors the path-following command.
+  const double pp_steer = raw_steer * g_steergain * steer_sign_;
   double steer_cmd = pp_steer;
   bool lane_debug_ok = false;
   double lane_debug_x = 0.0;
@@ -1939,7 +1939,7 @@ void GlobalControlNode::on_timer()
 
   double target_v = 0.0;
   if (reverse_tracking_) {
-    // [REVERSE PATCH] 후진: 크기를 reverse_max_speed_ 로 제한하고 부호는 음수 유지
+    // Reverse: limit magnitude in the same command units as base_speed/parking_target_speed.
     const double spd_abs = std::min(std::abs(requested_speed), reverse_max_speed_);
     target_v = -spd_abs;
   } else {
