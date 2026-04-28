@@ -38,6 +38,9 @@ class SimpleParkingOrchestrator(Node):
         self._load_params()
         self.parking_path_points = self._load_parking_path_points(self.parking_path_file)
         self.park_in_path_points = self._load_parking_path_points(self.park_in_path_file)
+        self.park_in_path_yaws = self._load_path_yaws(
+            self.park_in_path_file, len(self.park_in_path_points)
+        )
         self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
         self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
 
@@ -64,6 +67,7 @@ class SimpleParkingOrchestrator(Node):
         self.park_out_goal_abs: Optional[Tuple[float, float]] = None
         # PARK_IN/PARK_OUT 중 global_planning 2Hz 덮어쓰기 방지용 절대경로 캐시
         self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
+        self._active_maneuver_yaws: Optional[List[float]] = None
 
         self.create_subscription(Bool, self.sign_topic, self.on_sign, 10)
         self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
@@ -354,6 +358,33 @@ class SimpleParkingOrchestrator(Node):
             self.get_logger().warn(f"parking_path_file has no valid points: {path}")
         return points
 
+    def _load_path_yaws(self, path: str, expected_len: int) -> List[float]:
+        if not path or expected_len <= 0:
+            return []
+        p = FilePath(path)
+        if not p.exists():
+            return []
+        yaws: List[float] = []
+        try:
+            with p.open("r", newline="") as f:
+                reader = csv.DictReader(f)
+                if not reader.fieldnames or "yaw" not in reader.fieldnames:
+                    return []
+                for row in reader:
+                    try:
+                        yaws.append(float(row["yaw"]))
+                    except Exception:
+                        yaws.append(0.0)
+        except Exception as e:
+            self.get_logger().warn(f"Failed to read yaw column from '{path}': {e}")
+            return []
+        if len(yaws) != expected_len:
+            self.get_logger().warn(
+                f"yaw count mismatch in '{path}': yaws={len(yaws)} points={expected_len}. Ignoring yaws."
+            )
+            return []
+        return yaws
+
     def _build_checkpoints(self) -> Tuple[List[Tuple[float, float]], List[int]]:
         if self.parking_path_points and self.checkpoint_indices_raw:
             cp_xy: List[Tuple[float, float]] = []
@@ -507,6 +538,7 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
         self._active_maneuver_path = None
+        self._active_maneuver_yaws = None
         self.get_logger().info("Mission complete.")
 
     def on_speed_timer(self):
@@ -525,11 +557,15 @@ class SimpleParkingOrchestrator(Node):
             return
         # global_planning이 2Hz로 /global_path를 덮어쓰므로 10Hz로 재발행해서 override
         if self.state == State.PARK_IN and self._active_maneuver_path:
-            path_msg = self._build_path_msg(self._active_maneuver_path)
+            path_msg = self._build_path_msg(
+                self._active_maneuver_path, self._active_maneuver_yaws
+            )
             self._publish_maneuver_path(path_msg)
             self._publish_longitudinal(float(-abs(self.parking_target_speed)))
         elif self.state == State.PARK_OUT and self._active_maneuver_path:
-            path_msg = self._build_path_msg(self._active_maneuver_path)
+            path_msg = self._build_path_msg(
+                self._active_maneuver_path, self._active_maneuver_yaws
+            )
             self._publish_maneuver_path(path_msg)
             self._publish_longitudinal(float(abs(self.parking_target_speed)))
 
@@ -684,16 +720,22 @@ class SimpleParkingOrchestrator(Node):
             f"= ({tx:.4f}, {ty:.4f})"
         )
 
-    def _build_path_msg(self, points) -> Path:
+    def _build_path_msg(self, points, yaws=None) -> Path:
         path_msg = Path()
         path_msg.header.stamp = self.get_clock().now().to_msg()
         path_msg.header.frame_id = "map"
-        for (x, y) in points:
+        use_yaws = bool(yaws) and len(yaws) == len(points)
+        for idx, (x, y) in enumerate(points):
             ps = PoseStamped()
             ps.header = path_msg.header
             ps.pose.position.x = x
             ps.pose.position.y = y
-            ps.pose.orientation.w = 1.0
+            if use_yaws:
+                yaw = float(yaws[idx])
+                ps.pose.orientation.z = math.sin(0.5 * yaw)
+                ps.pose.orientation.w = math.cos(0.5 * yaw)
+            else:
+                ps.pose.orientation.w = 1.0
             path_msg.poses.append(ps)
         return path_msg
 
@@ -718,17 +760,22 @@ class SimpleParkingOrchestrator(Node):
         self._parking_maneuver_active = active
         self.parking_maneuver_active_pub.publish(Bool(data=active))
 
-    def _transform_relative_path(self, pose) -> List[Tuple[float, float]]:
+    def _transform_relative_path(self, pose) -> Tuple[List[Tuple[float, float]], List[float]]:
         """park_in_path_points(F 기준 상대좌표)를 절대 map 좌표로 변환."""
         px = float(pose.position.x)
         py = float(pose.position.y)
         yaw = self._quat_to_yaw(pose.orientation)
         cos_y, sin_y = math.cos(yaw), math.sin(yaw)
-        return [
+        points = [
             (px + xr * cos_y - yr * sin_y,
              py + xr * sin_y + yr * cos_y)
             for (xr, yr) in self.park_in_path_points
         ]
+        rel_yaws = self.park_in_path_yaws
+        if len(rel_yaws) != len(points):
+            return points, [yaw] * len(points)
+        yaws = [self._normalize_angle(yaw + rel_yaw) for rel_yaw in rel_yaws]
+        return points, yaws
 
     def _start_path_based_parking(self):
         if not self.park_in_path_points:
@@ -746,12 +793,13 @@ class SimpleParkingOrchestrator(Node):
         self.state = State.PARK_IN
         self._set_parking_maneuver_active(True)
 
-        abs_points = self._transform_relative_path(pose)
+        abs_points, abs_yaws = self._transform_relative_path(pose)
         self.park_in_goal_abs = abs_points[-1]
         self.park_out_goal_abs = abs_points[0]
         self._active_maneuver_path = abs_points  # 10Hz 재발행용 캐시
+        self._active_maneuver_yaws = abs_yaws
 
-        path_msg = self._build_path_msg(abs_points)
+        path_msg = self._build_path_msg(abs_points, abs_yaws)
         self._publish_maneuver_path(path_msg)
         self.get_logger().info(
             f"Published park-in path: {len(abs_points)} points "
@@ -878,8 +926,14 @@ class SimpleParkingOrchestrator(Node):
         # 현재 pose로 다시 변환하지 않고 PARK_IN 시작 시 캡처한 좌표 재사용
         if self._active_maneuver_path:
             reversed_points = list(reversed(self._active_maneuver_path))
+            reversed_yaws = (
+                list(reversed(self._active_maneuver_yaws))
+                if self._active_maneuver_yaws
+                else None
+            )
             self._active_maneuver_path = reversed_points  # 10Hz 재발행용 캐시 갱신
-            path_msg = self._build_path_msg(reversed_points)
+            self._active_maneuver_yaws = reversed_yaws
+            path_msg = self._build_path_msg(reversed_points, reversed_yaws)
             self._publish_maneuver_path(path_msg)
             self.get_logger().info(
                 f"Published park-out path: {len(reversed_points)} points "
