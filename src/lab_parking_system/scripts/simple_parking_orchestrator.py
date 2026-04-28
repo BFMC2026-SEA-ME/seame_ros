@@ -27,7 +27,8 @@ class State(Enum):
     WAIT_FORWARD_STOP = 5
     PARK_IN = 6
     PARK_OUT = 7
-    DONE = 8
+    WAIT_PARK_OUT = 8
+    DONE = 9
 
 
 class SimpleParkingOrchestrator(Node):
@@ -514,7 +515,12 @@ class SimpleParkingOrchestrator(Node):
         if self.state in (State.DRIVE, State.DRIVE_FORWARD):
             self.publish_cruise_speed()
             return
-        if self.state in (State.WAIT_SIGN_STOP, State.WAIT_STOP, State.WAIT_FORWARD_STOP):
+        if self.state in (
+            State.WAIT_SIGN_STOP,
+            State.WAIT_STOP,
+            State.WAIT_FORWARD_STOP,
+            State.WAIT_PARK_OUT,
+        ):
             self.publish_stop_speed()
             return
         # global_planning이 2Hz로 /global_path를 덮어쓰므로 10Hz로 재발행해서 override
@@ -848,6 +854,9 @@ class SimpleParkingOrchestrator(Node):
 
     def _on_park_in_complete(self):
         self._set_parking_maneuver_active(False)
+        self.state = State.WAIT_PARK_OUT
+        self.control_pause_pub.publish(Bool(data=False))
+        self.publish_stop_speed()
         self.get_logger().info(
             f"Park IN complete -> wait {self.park_in_to_park_out_wait_sec:.1f}s before park OUT"
         )
