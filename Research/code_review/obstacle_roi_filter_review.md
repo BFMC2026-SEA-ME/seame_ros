@@ -119,7 +119,7 @@ src/perception_2/scripts/obstacle_roi_filter/
 | `use_path_roi` | true | path-frenet ROI 검사 사용 (false 면 base_link rect 만) |
 | `near_path_enabled` | true | 차량 부근만 잘라낸 near_path 로 projection (성능 + 정확도) |
 | `near_path_backtrack_m` | 0.5 m | near_path 의 차량 뒤쪽 길이 |
-| `near_path_forward_m` | 6.0 m | near_path 의 차량 앞쪽 길이 |
+| `near_path_forward_m` | 4.0 m | near_path 의 차량 앞쪽 길이 |
 | `near_path_resample_ds` | 0.05 m | near_path 재샘플링 간격 |
 | `near_path_min_span_m` | 0.8 m | near_path 최소 길이 |
 | `use_control_lookahead_reference` | false | (옵션, 현재 미사용 — `/control/lookahead_state` publisher 없음) |
