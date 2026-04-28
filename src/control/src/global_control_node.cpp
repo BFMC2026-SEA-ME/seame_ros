@@ -118,7 +118,7 @@ GlobalControlNode::GlobalControlNode()
       "GlobalControl node ready | path=%s pose=%s long_cmd=%s parking_long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
       path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(),
       parking_longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
-      lookahead_distance_, car_L, base_speed_);
+      min_lookahead_, car_L, base_speed_);
   }
 }
 
@@ -1215,45 +1215,6 @@ bool GlobalControlNode::compute_path_segment_heading(
   return false;
 }
 
-bool GlobalControlNode::compute_speed_preview_heading_error(
-  const nav_msgs::msg::Path & path_map,
-  double preview_dist,
-  double & heading_error,
-  double & current_path_heading,
-  double & preview_path_heading,
-  double & preview_actual_dist) const
-{
-  const int N = static_cast<int>(path_map.poses.size());
-  if (N < 2) return false;
-
-  const int start_idx = std::clamp(last_nearest_idx_, 0, N - 1);
-  if (!compute_path_segment_heading(path_map, start_idx, current_path_heading)) {
-    return false;
-  }
-
-  const double clamped_preview_dist = std::max(0.0, preview_dist);
-  int preview_idx = start_idx;
-  double acc = 0.0;
-
-  for (int i = start_idx; i < N - 1; ++i) {
-    const auto & a = path_map.poses[static_cast<std::size_t>(i)].pose.position;
-    const auto & b = path_map.poses[static_cast<std::size_t>(i + 1)].pose.position;
-    acc += std::hypot(b.x - a.x, b.y - a.y);
-    preview_idx = i + 1;
-    if (acc >= clamped_preview_dist) {
-      break;
-    }
-  }
-
-  preview_actual_dist = acc;
-  if (!compute_path_segment_heading(path_map, preview_idx, preview_path_heading)) {
-    return false;
-  }
-
-  heading_error = std::abs(normalize_angle(preview_path_heading - current_path_heading));
-  return std::isfinite(heading_error);
-}
-
 // [RAPP P1-2] 경로 Menger 곡률 계산
 // anchor_idx 기준으로 앞뒤에서 min_sep 이상 떨어진 두 점을 골라 곡률 κ [1/m] 반환.
 // 직선 구간 또는 점 부족 시 0.0 반환.
@@ -2060,8 +2021,6 @@ void GlobalControlNode::LoadParam()
 
     if (node["control_debug_logs"])
       control_debug_logs_ = node["control_debug_logs"].as<bool>();
-    if (node["lookahead_distance"])
-      lookahead_distance_ = node["lookahead_distance"].as<double>();
     if (node["min_lookahead"])
       min_lookahead_      = node["min_lookahead"].as<double>();
     if (node["max_lookahead"])
@@ -2190,10 +2149,6 @@ void GlobalControlNode::LoadParam()
       lane_speed_slow_full_y_ = node["lane_speed_slow_full_y"].as<double>();
     if (node["lane_speed_min_scale"])
       lane_speed_min_scale_ = node["lane_speed_min_scale"].as<double>();
-    if (node["adaptive_speed_enable"])
-      adaptive_speed_enable_ = node["adaptive_speed_enable"].as<bool>();
-    if (node["speed_preview_distance"])
-      speed_preview_distance_ = node["speed_preview_distance"].as<double>();
     // [RAPP P1-3] Curvature-based speed regulation
     if (node["max_lateral_accel"])
       max_lateral_accel_ = node["max_lateral_accel"].as<double>();
@@ -2201,26 +2156,6 @@ void GlobalControlNode::LoadParam()
       min_curvature_ = node["min_curvature"].as<double>();
     if (node["curvature_preview_dist"])
       curvature_preview_dist_ = node["curvature_preview_dist"].as<double>();
-    if (node["target_heading_slow_start_deg"])
-      target_heading_slow_start_rad_ =
-        node["target_heading_slow_start_deg"].as<double>() * M_PI / 180.0;
-    else if (node["path_curvature_slow_start"])
-      target_heading_slow_start_rad_ = node["path_curvature_slow_start"].as<double>();
-    else if (node["steer_slow_start_rad"])
-      target_heading_slow_start_rad_ = node["steer_slow_start_rad"].as<double>();
-    if (node["target_heading_slow_full_deg"])
-      target_heading_slow_full_rad_ =
-        node["target_heading_slow_full_deg"].as<double>() * M_PI / 180.0;
-    else if (node["path_curvature_slow_full"])
-      target_heading_slow_full_rad_ = node["path_curvature_slow_full"].as<double>();
-    else if (node["steer_slow_full_rad"])
-      target_heading_slow_full_rad_ = node["steer_slow_full_rad"].as<double>();
-    if (node["target_heading_min_scale"])
-      target_heading_min_scale_ = node["target_heading_min_scale"].as<double>();
-    else if (node["path_curvature_min_scale"])
-      target_heading_min_scale_ = node["path_curvature_min_scale"].as<double>();
-    else if (node["steer_slow_min_scale"])
-      target_heading_min_scale_ = node["steer_slow_min_scale"].as<double>();
     if (node["lane_large_error_y"])
       lane_large_error_y_ = node["lane_large_error_y"].as<double>();
     if (node["steer_cmd_alpha"])

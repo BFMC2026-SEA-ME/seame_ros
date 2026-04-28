@@ -107,9 +107,6 @@ planning_turn_penalty: 0.0
 # - global path 기반 pure pursuit 조향
 # - centerline 기반 lane correction 보정
 
-# Pure Pursuit 기본 lookahead 거리 [m] (fallback용, 현재 Ld는 속도 비례로 계산됨)
-lookahead_distance: 0.45
-
 # [RAPP] Speed-proportional Adaptive Lookahead
 # 실제 사용 Ld = min_lookahead + (v - min_speed) / (max_speed - min_speed) * (max_lookahead - min_lookahead)
 #
@@ -326,12 +323,6 @@ lane_speed_slow_full_y: 0.10
 
 # lane 오차 기반 감속의 최소 속도 배율
 lane_speed_min_scale: 0.60
-
-# path 곡률에 따라 자동 감속/가속할지 여부 (레거시, P2에서 제거 예정)
-adaptive_speed_enable: true
-
-# 속도 판단용 path preview 거리 [m] (레거시, P2에서 제거 예정)
-speed_preview_distance: 0.85
 
 # [RAPP P1-3] 물리 기반 곡률 감속 파라미터
 # v_regulated = sqrt(max_lateral_accel / max(κ, min_curvature))
