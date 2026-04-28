@@ -660,7 +660,8 @@ class SimpleParkingOrchestrator(Node):
             dist = self._distance_to_point(fx, fy, use_euclidean=True)
             if dist is None:
                 return
-            if dist <= self.checkpoint_reach_dist:
+            reached, reach_reason = self._is_forward_target_reached(dist)
+            if reached:
                 self.state = State.WAIT_FORWARD_STOP
                 self.forward_stop_start_time = self.get_clock().now()
                 self.control_pause_pub.publish(Bool(data=False))
@@ -669,7 +670,8 @@ class SimpleParkingOrchestrator(Node):
                     f"Forward target reached idx={self.current_forward_target_idx + 1}/"
                     f"{len(self.forward_targets_xy)} "
                     f"(path_idx={self.current_forward_path_idx}, "
-                    f"target=({fx:.4f}, {fy:.4f}), dist={dist:.3f}) -> stop {self.forward_stop_sec:.1f}s"
+                    f"target=({fx:.4f}, {fy:.4f}), dist={dist:.3f}, reason={reach_reason}) "
+                    f"-> stop {self.forward_stop_sec:.1f}s"
                 )
             return
 
@@ -1270,6 +1272,19 @@ class SimpleParkingOrchestrator(Node):
                 best_d2 = d2
                 best_i = i
         return best_i
+
+    def _is_forward_target_reached(self, dist: float) -> Tuple[bool, str]:
+        if dist <= self.checkpoint_reach_dist:
+            return True, "distance"
+
+        if self.current_forward_path_idx >= 0:
+            pose = self.pose_for_checks()
+            if pose is not None:
+                nearest_idx = self._nearest_path_index(pose)
+                if nearest_idx >= self.current_forward_path_idx:
+                    return True, f"path_index:{nearest_idx}>={self.current_forward_path_idx}"
+
+        return False, "not_reached"
 
     def distance_to_checkpoint(self, idx: int) -> Optional[float]:
         if idx < 0 or idx >= len(self.checkpoints_xy):
