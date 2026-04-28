@@ -2,11 +2,20 @@
 title: obstacle_roi_filter 모듈 코드 리뷰 — 함수별/파라미터별 상세 분석
 target_dir: src/perception_2/scripts/obstacle_roi_filter/
 launch_file: src/perception_2/launch/sim.launch.py
-yaml: src/perception_2/params/obstacle_roi_filter_sim.yaml
+yaml_sim: src/perception_2/params/obstacle_roi_filter_sim.yaml
+yaml_lab: src/perception_2/params/obstacle_roi_filter.yaml
 date: 2026-04-27
+last_updated: 2026-04-28
 ---
 
 # obstacle_roi_filter 모듈 코드 리뷰
+
+## 변경 이력
+
+| 일자 | 변경 | 영향 섹션 |
+|------|------|----------|
+| 2026-04-27 | 최초 작성 | 전체 |
+| 2026-04-28 | `stop_candidate` 재배선: zone 밖 STOP이 `car_blocking_s_max_m`(1.2/1.3m) 대신 `car_stop_s_max_m` 게이트로 동작하도록 수정. lab yaml `car_stop_s_max_m: 0.55 → 0.6`. 상세는 [`Research/STOP_CANDIDATE_REWIRE_PLAN.md`](../STOP_CANDIDATE_REWIRE_PLAN.md). | §1.6.14, §1.6.15, §1.6.16, §1.8, §5.15, §5.17, §13.3, §14.3 |
 
 ## 0. 개요
 
@@ -483,7 +492,7 @@ config.py 에 default 로 정의됐지만 sim yaml 에 명시 안 된 것들 —
 | `car_box_length_m` | 0.40 | [L1125](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1125), patch length 추정에도 사용 | 차량 길이 (default, detection bbox 가 없을 때) |
 | `car_box_width_m` | 0.20 | [L1126](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1126), `_publish_locked_obstacle_state` 에서 width_est 로 사용 | 차량 폭 |
 | `car_box_height_m` | 0.18 | [L906](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L906), marker z 중심 | 차량 높이 |
-| `car_stop_s_max_m` | 0.80 | [L1161](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1161) | blocking 차가 이만큼 가까우면 stop_candidate=true (locked 정지 트리거) |
+| `car_stop_s_max_m` | code default 0.80, **lab yaml 0.6** (sim yaml 미설정 → default 사용) | [L1161](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1161), [state_tracker.py L437-456](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L437) | blocking 차가 이 거리 이내일 때만 `stop_candidate=true` → zone 밖에서 실제 STOP 트리거. **2026-04-28 이후 active gate** (이전엔 dead field로 `car_blocking_s_max_m`만으로 STOP했음) |
 | `car_width_overlap_margin_m` | 0.02 | [L908, L1219](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L908) | lane band overlap 판정 마진 (lane_half + 이만큼 까지 in_lane) |
 | `car_min_lane_overlap_m` | 0.10 | locked_obstacle_state 발행 시 [L1986](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1986) | 차 box 가 lane band 와 최소 이만큼 겹쳐야 in_lane 으로 보고 |
 | `car_d_lpf_alpha` | 0.35 | (Phase 1 tracker 모드) | d 값 LPF 계수 (현재 Point-ROI 모드에서 dead) |
@@ -506,12 +515,21 @@ config.py 에 default 로 정의됐지만 sim yaml 에 명시 안 된 것들 —
 | ⑦ | 직선 거리 | `car_max_range_m=1.7` | `continue` |
 | ⑧ | blocking window 안 | `car_blocking_s_max_m=1.3` | `continue` |
 | ⑨ | lane band overlap | `car_current_lane_half_width_m=0.14`, `car_lane_hysteresis_m=0.01`, `car_width_overlap_margin_m=0.02` | `blocking_candidate=False` (후보엔 들어가지만 best 아님) |
-| ⑩ | stop window | `car_stop_s_max_m=0.80` | `stop_candidate=False` (lock candidate 만, 즉시 정지 안 함) |
+| ⑩ | stop window | `car_stop_s_max_m` (lab=0.6, sim=0.80) | `stop_candidate=False` → zone 밖이라도 STOP 안 걸림 (CRUISE 유지). zone 안에서는 lane_change 분기가 우선이라 영향 없음 |
 | ⑪ | confirm frames (state) | `car_blocking_confirm_frames=1` | `blocking_confirmed=False` |
 
 ⑨까지 통과 → `VehicleObstacle` 객체로 `_latest_car_obstacles` 에 추가
 ⑨ + best key (가장 가까운 / d 작은 / score 높은) → `_latest_blocking_vehicle`
+⑩ 통과 → `stop_candidate=True` → `state.locked_stop_candidate=True` → zone 밖이면 STOP. ⑩ 미통과 시 (0.6m ~ 1.2m 사이) zone 밖에서 CRUISE 유지
 ⑪ 통과 + zone_trigger_ready → `state.lane_change_needed=True` → lock + lane_change
+
+**거동 매트릭스 (zone 밖, `blocking_vehicle_stop_outside_zone_enabled=true`)**:
+
+| 차량 거리 | ⑧ blocking window | ⑩ stop window | longitudinal | lateral |
+|---|---|---|---|---|
+| > 1.2m (lab) / 1.3m (sim) | fail | — | CRUISE | KEEP_LANE |
+| 0.6 ~ 1.2m (lab) / 0.8 ~ 1.3m (sim) | pass → locked_obstacle_active=True | **fail** | **CRUISE** (변화점) | KEEP_LANE |
+| ≤ 0.6m (lab) / ≤ 0.8m (sim) | pass | **pass** → locked_stop_candidate=True | **STOP** | KEEP_LANE |
 
 #### 1.6.16 튜닝 전략 요약
 
@@ -522,6 +540,8 @@ config.py 에 default 로 정의됐지만 sim yaml 에 명시 안 된 것들 —
 | **인접 차선 노이즈 차단** | `car_max_projection_distance_m` ↓ 0.4, `car_current_lane_half_width_m` ↓ 0.12 |
 | **코너에서 차량 놓치는 문제** | `car_max_range_m` ↑ 2.0, `car_projection_forward_m` ↑ 8.0 |
 | **lane_change 진동 (toggling)** | `car_lane_hysteresis_m` ↑ 0.03, `blocking_count_hold_sec` ↑ 0.6 |
+| **zone 밖 STOP 거리 조정** | `car_stop_s_max_m` (lab=0.6) 변경. 너무 멀리서 정지하면 ↓, 너무 가까이 가서 정지하면 ↑. blocking window(`car_blocking_s_max_m`)보다 작아야 함 (validator 강제) |
+| **0.6m 경계 STOP↔CRUISE 진동** | 1차: `obstacle_hold_sec` ↑로 흡수. 안 되면 `car_stop_s_max_m`을 enter/exit로 분리 (후속 patch 후보) |
 
 #### 1.6.17 단순화 — 중복 게이트 제거 검토 종합
 
@@ -545,13 +565,15 @@ yolo det → ① class id → ② score
          → ③ path projection 성공 (← car_projection_use_path_order)
          → ④ s 앞 (car_min_s_ahead_m)
          → ⑤ d 거리 (car_max_projection_distance_m)
-         → ⑥ blocking window 안 (car_blocking_s_max_m)
+         → ⑥ blocking window 안 (car_blocking_s_max_m)        ← lane_change 트리거 거리
          → ⑦ lane band overlap (car_current_lane_half_width_m)
-         → ⑧ stop window (car_stop_s_max_m)
+         → ⑧ stop window (car_stop_s_max_m)                    ← zone 밖 STOP 트리거 거리 (active gate)
          → ⑨ confirm frames (car_blocking_confirm_frames)
 ```
 
 11 단계 → **9 단계**. 모든 게이트가 **path-frenet 기반** 으로 일관 (base_link 직선 게이트 제거 — projection 후 단일 좌표계로 통일). 의미적으로 더 깔끔하고 곡선/코너에서의 false reject 위험도 제거.
+
+> ⑥과 ⑧이 **별도 책임**임에 주의: ⑥은 lane_change(blocking_confirmed) 트리거, ⑧은 zone 밖 STOP 트리거. 2026-04-28 이전엔 ⑧이 dead였고 zone 밖 STOP은 ⑥ 게이트만으로 결정돼 1.2m에서 정지했음.
 
 **검증 항목** (Step 1 진행 시):
 - [ ] sim 1회 주행 — lane_change 정상 trigger (회귀 0)
@@ -580,7 +602,7 @@ yolo det → ① class id → ② score
 
 | Parameter | Default | 의미 |
 |-----------|---------|------|
-| `blocking_vehicle_stop_outside_zone_enabled` | true | zone 밖에서 blocking 차량 감지 시 STOP |
+| `blocking_vehicle_stop_outside_zone_enabled` | true | zone 밖에서 blocking + `stop_candidate=True`(=`car_stop_s_max_m` 안쪽)일 때 STOP. 단순히 blocking window 안이라고 STOP하지 않음 (2026-04-28 이후 거동) |
 | `locked_obstacle_candidate_s_max` | 1.0 m | lock 후보의 s 거리 상한 |
 | `original_lane_clear_confirm_frames` | 3 | 원래 차선이 비었다고 확인할 frame 수 |
 | `original_lane_forward_check_s_min` / `_s_max` | 0.05 / 1.1 m | 원래 차선 비어있는지 확인할 forward 영역 |
@@ -1096,9 +1118,26 @@ crosswalk_active 의 release_s 가 차량 car_s 를 지났으면 deactivate.
 
 mission event code latch (`mission_event_hold_sec`).
 
-### 5.15 `_locked_obstacle_stop_active(cfg)` ([L437](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L437))
+### 5.15 `_locked_obstacle_stop_active(cfg)` ([L437-456](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L437))
 
-zone 밖에서 locked obstacle 이 너무 가까이 있으면 STOP. `blocking_vehicle_stop_outside_zone_enabled=true` AND not in_zone AND lock 활성 시.
+zone 밖에서 locked obstacle 이 **`car_stop_s_max_m` 안쪽일 때만** STOP. 게이트 순서:
+
+1. `blocking_vehicle_stop_outside_zone_enabled` 미활성 → False
+2. `_lane_change_trigger_ready()` 가 True (zone 안 + valid) → False (lane_change 분기에 양보)
+3. `locked_obstacle_active OR blocking_confirmed` 미충족 → False (감지 자체 없음)
+4. **`locked_stop_candidate` 가 False → False** (=blocking window 안에 있어도 stop window 밖이면 cruise)
+5. 모두 통과 → True (STOP)
+
+**2026-04-28 변경 전후 비교**:
+
+| 시점 | 마지막 return | 거동 |
+|------|--------------|------|
+| 변경 전 | `return locked_obstacle_active or blocking_confirmed` | blocking window(`car_blocking_s_max_m`) 안에 들어오자마자 STOP. 1.2m에서 정지 |
+| 변경 후 | `return bool(locked_stop_candidate)` (위 게이트 모두 통과 후) | stop window(`car_stop_s_max_m`) 안에 들어와야 STOP. 0.6m(lab)에서 정지 |
+
+`locked_stop_candidate`는 [obstacle_roi_filter.py L1381](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L1381)에서 매 detection frame마다 best vehicle의 `stop_candidate`(L1159, `s_center - ego_s ≤ car_stop_s_max_m`)로 갱신되며, detection miss 시 `obstacle_hold_sec` 동안 마지막 값 유지.
+
+**주의 — hysteresis 부재**: 0.6m 경계에서 차량이 진동하면 `stop_candidate`가 프레임마다 깜박여 STOP↔CRUISE 토글 가능. 1차 적용 후 실차에서 진동 관찰 시 enter/exit 분리 또는 hold 추가가 필요. 자세한 검증 계획은 [`Research/STOP_CANDIDATE_REWIRE_PLAN.md`](../STOP_CANDIDATE_REWIRE_PLAN.md) §5.1, §6.3 참조.
 
 ### 5.16 `current_stop_active(now_ns, cfg)` ([L456](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L456))
 
@@ -1110,7 +1149,7 @@ zone 밖에서 locked obstacle 이 너무 가까이 있으면 STOP. `blocking_ve
 1. `path_obstacle_active` → STOP / PEDESTRIAN
 2. `traffic_light_stop_active` → STOP / TRAFFIC_LIGHT
 3. `now < _stop_active_until_ns` → STOP / `_stop_hold_reason`
-4. `_locked_obstacle_stop_active` → STOP / NONE (zone 밖 차)
+4. `_locked_obstacle_stop_active` → STOP / NONE (**zone 밖 + stop window(`car_stop_s_max_m`) 안쪽 차**. 2026-04-28 이전엔 blocking window(1.2m)만 보고 STOP했음)
 5. `crosswalk_active` → CHANGE / CROSSWALK / `crosswalk_target_speed`
 6. `highway_mode` → CHANGE / HIGHWAY_PROFILE / `highway_target_speed`
 7. else → CRUISE / NONE / `cruise_target_speed`
@@ -1386,7 +1425,7 @@ parameters=[{
       })
 ```
 
-### 13.3 차 정지 → 추월 시퀀스
+### 13.3 차 정지 → 추월 시퀀스 (zone 안)
 
 ```
 t=0:   차량 100m 이상 떨어진 곳, 정상 cruise (state: lane_change_needed=False)
@@ -1412,6 +1451,31 @@ t=3s+: state._stop_active_until_ns 종료, build_longitudinal_decision = CRUISE
        → global_planning.update_active_patch_state 의 patch_completed → clear_active_patch
        → /control_path 가 다시 selected_path_ 발행 (size 동일이라 reseed 없음)
 ```
+
+### 13.3b 차 정지 시퀀스 (zone 밖, 2026-04-28 거동)
+
+```
+t=0:   ego cruise. zone 밖. 정면 차량 없음.
+t=1s:  /yolo/detections에 정지 차 등장. ego→car 거리 = 1.5m
+       → ⑥ blocking window(car_blocking_s_max_m=1.2 lab) fail → 모든 후속 게이트 미실행
+       → locked_obstacle_active=False → CRUISE 유지
+t=2s:  ego가 접근. ego→car 거리 = 1.0m
+       → ⑥ pass → blocking_candidate=True, locked_obstacle_active=True
+       → ⑩ stop window(car_stop_s_max_m=0.6 lab) **fail** (0.6 < 1.0)
+       → stop_candidate=False, locked_stop_candidate=False
+       → _locked_obstacle_stop_active() = False (게이트 4번에서 차단)
+       → build_longitudinal_decision = CRUISE (변화점, 이전엔 STOP)
+       → /planning/locked_obstacle_state 발행은 됨 (blocking_candidate=True, stop_candidate=False)
+       → global_planning는 zone 밖이라 patch 생성 안 함 (global_planning.cpp:2818 게이트)
+t=3s:  ego가 더 접근. ego→car 거리 = 0.5m
+       → ⑩ stop window pass → stop_candidate=True, locked_stop_candidate=True
+       → _locked_obstacle_stop_active() = True
+       → build_longitudinal_decision = STOP / NONE
+       → ego 정지
+t=N:   상황에 따라 (a) 차량 빠지면 hold 만료 후 CRUISE, (b) zone에 진입하면 §13.3 시퀀스로 lane_change
+```
+
+핵심: 1.5 → 1.0 → 0.5m로 접근하는 구간 중 **0.6 ~ 1.2m 사이는 cruise 유지**. 이전엔 1.2m 진입 즉시 STOP이었음. 너무 멀리서 정지하는 문제가 해결됐다.
 
 ### 13.4 횡단보도 + 보행자 시퀀스
 
@@ -1471,7 +1535,10 @@ ros2 topic echo /parking/sign --once    # latched
 
 ### 14.3 흔한 버그 시나리오
 
-1. **차 앞에 차량 있는데 정지 안 함** → state.lane_change_needed=true 라 STOP 명령 안 들어감. zone 안인 걸 확인하고, 옆 차선이 비었는지 확인 (lane_change 추월이 정상 동작). zone 밖이면 `blocking_vehicle_stop_outside_zone_enabled=true` 가 STOP 명령 만들어야 함.
+1. **차 앞에 차량 있는데 정지 안 함**
+   - zone **안**: state.lane_change_needed=true 라 STOP 안 걸림 (lane_change 추월이 정상 동작). 옆 차선이 비었는지 확인.
+   - zone **밖, 거리 0.6 ~ 1.2m**: 의도된 거동. `car_stop_s_max_m`(lab=0.6) 안에 들어와야 STOP. 더 일찍 정지하고 싶으면 yaml에서 `car_stop_s_max_m` ↑.
+   - zone **밖, 거리 ≤ 0.6m인데 안 정지**: ① `blocking_vehicle_stop_outside_zone_enabled=true` 인지 확인. ② `/planning/locked_obstacle_state` echo로 `stop_candidate` 필드 확인. ③ `front_blocking_count >= car_blocking_confirm_frames` 충족 여부.
 
 2. **patch 안 만들어짐** → `/in_lane_change_zone` echo 가 false 거나 stale → global_planning 의 `lane_change_node_ranges` yaml 확인. 또는 obstacle_roi_filter 가 lock 후보 선정 안 함 → `car_blocking_confirm_frames` (1) 충족 여부, `_lane_change_trigger_ready` 의 valid 여부.
 
@@ -1487,19 +1554,33 @@ ros2 topic echo /parking/sign --once    # latched
 
 8. **detection 끊김 → STOP 풀림** → `blocking_count_hold_sec`(0.4s) 안에 detection 재수신 시 count 보존. `obstacle_hold_sec`(4s) 도 함께.
 
+9. **0.6m 경계에서 STOP↔CRUISE 토글 (2026-04-28 patch 후 가능성 있는 회귀)** → ego→car 거리가 `car_stop_s_max_m` 경계를 왔다갔다 할 때 `stop_candidate`가 매 프레임 깜박일 수 있음. 진단: `/longitudinal_cmd` echo로 30초간 STOP/CRUISE 전환 횟수 카운트. 5회/분 초과 시 hysteresis 후속 patch 필요. 단기 회피: `car_stop_s_max_m` 약간 ↑ 해 경계를 차량이 정상 머무는 거리 밖으로 밀어냄.
+
 ### 14.4 의사결정 체크리스트 (lane_change_needed 가 true 여야 하는데 false 일 때)
 
 ```
 ✓ /yolo/detections 가 car class (id=12) 포함하는가?
 ✓ score >= car_min_score(0.6) 인가?
 ✓ base_link x > car_min_forward_x_m(0.05) AND s_obs > car_min_s_ahead_m(0.15) 인가?
-✓ s_obs <= car_blocking_s_max_m(1.3) 인가?
+✓ s_obs <= car_blocking_s_max_m(1.3 sim / 1.2 lab) 인가?
 ✓ d 거리 (path 에서 lateral) <= car_max_projection_distance_m(0.5) 인가?
 ✓ range <= car_max_range_m(1.7) 인가?
 ✓ lane band overlap 충분한가? (overlaps_lane_band)
 ✓ front_blocking_count >= car_blocking_confirm_frames(1) 인가?
 ✓ /in_lane_change_zone == true AND fresh 인가? (lane_change_zone_bool_timeout_sec=0.5)
 ✓ _car_blocking_suppress_until_ns 안에 있지 않은가? (이전 lane_change 후 8s)
+```
+
+### 14.5 의사결정 체크리스트 (zone 밖에서 STOP이 안 걸릴 때, 2026-04-28 추가)
+
+```
+✓ blocking_vehicle_stop_outside_zone_enabled == true 인가?
+✓ /in_lane_change_zone == false 인가?
+✓ /yolo/detections + car_min_score / projection / lane band 게이트 모두 통과 (§14.4 ①~⑦)?
+✓ s_obs - ego_s <= car_stop_s_max_m (lab=0.6, sim=0.80) 인가? (이게 새로 추가된 게이트)
+✓ /planning/locked_obstacle_state echo의 stop_candidate 필드가 true 인가?
+✓ front_blocking_count >= car_blocking_confirm_frames OR locked_obstacle_active == true 인가?
+✓ _lane_change_trigger_ready() 가 false 인가? (true면 lane_change에 양보해 STOP 풀림)
 ```
 
 ---
@@ -1514,5 +1595,13 @@ ros2 topic echo /parking/sign --once    # latched
 - **Lock state machine** (`_apply_obstacle_trigger`) 가 patch 활성/clear 트리거 — global_planning 의 in-process patch 와 coupled
 - **Pose buffer 동기화** (pose_sync_tolerance_sec) 로 detection 캡처 시각의 차량 위치 사용
 - **Hold/cooldown 다층** — blocking_count_hold, pedestrian_hold, stop_hold, stop_cooldown, crosswalk_max_hold, lane_change_max_hold, blocking_suppress_after_lane_change 등
+- **이중 거리 게이트 (2026-04-28 이후)** — `car_blocking_s_max_m`(=lane_change 트리거)와 `car_stop_s_max_m`(=zone 밖 STOP 트리거)이 의미적으로 분리. 이전엔 후자가 dead field였고 모두 전자가 결정했음. 이 변경으로 zone 밖에서 너무 멀리서 정지하는 문제가 해결.
 
 파라미터는 단일 yaml (`obstacle_roi_filter_sim.yaml` / `obstacle_roi_filter.yaml`) 에 모두 집약. sim/lab 차이는 yaml 자체 분리.
+
+## 16. 관련 문서
+
+- [`Research/STOP_CANDIDATE_REWIRE_PLAN.md`](../STOP_CANDIDATE_REWIRE_PLAN.md) — 2026-04-28 stop_candidate 재배선 계획 + 실차 검증 체크리스트
+- [`Research/code_review/global_planning_review.md`](global_planning_review.md) — `/planning/locked_obstacle_state` 소비자 측 리뷰
+- [`Research/code_review/parking_roi_in_obstacle_roi_filter_plan.md`](parking_roi_in_obstacle_roi_filter_plan.md) — parking ROI 통합 계획
+- 커밋 `bcb176d "add stop condition"` — 원래 stop_candidate window 분리를 도입한 커밋 (당시 소비자였던 `obstacle_path_patcher.py`는 이후 제거됨)
