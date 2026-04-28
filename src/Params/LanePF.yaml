@@ -49,11 +49,11 @@ LanePFLocalizer:
 
   # motion_*:
   # 기본 noise와 실제 이동량에 비례하는 adaptive motion noise.
-  motion_xy_noise_base: 0.001
-  motion_xy_noise_per_meter: 0.005
+  motion_xy_noise_base: 0.0025
+  motion_xy_noise_per_meter: 0.010
   motion_xy_noise_per_rad: 0.008
-  motion_yaw_noise_deg_base: 0.3
-  motion_yaw_noise_deg_per_meter: 0.5
+  motion_yaw_noise_deg_base: 0.6
+  motion_yaw_noise_deg_per_meter: 1.0
   motion_yaw_noise_deg_per_rad: 4.0
 
   # init_sigma_xy / init_sigma_yaw_deg:
