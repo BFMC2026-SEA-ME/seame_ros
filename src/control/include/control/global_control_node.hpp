@@ -180,6 +180,7 @@ private:
   double max_angular_z_      = 1.0; // now used as max steering angle (rad)
   double g_steergain         = 1.0;
   double steer_sign_         = 1.0; // +1 normal, -1 invert
+  double reverse_steer_sign_ = 1.0; // reverse parking only; keeps forward steering unchanged
 
   // lane centerline correction params
   bool lane_enable_          = true;

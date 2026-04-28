@@ -1667,7 +1667,8 @@ void GlobalControlNode::on_timer()
   double raw_steer = std::atan(car_L * curvature);
   // In reverse_tracking_ the target is already expressed in the yaw+pi tracking frame.
   // Do not flip the steering again here; doing so mirrors the path-following command.
-  const double pp_steer = raw_steer * g_steergain * steer_sign_;
+  const double active_steer_sign = reverse_tracking_ ? reverse_steer_sign_ : steer_sign_;
+  const double pp_steer = raw_steer * g_steergain * active_steer_sign;
   double steer_cmd = pp_steer;
   bool lane_debug_ok = false;
   double lane_debug_x = 0.0;
@@ -2062,6 +2063,8 @@ void GlobalControlNode::LoadParam()
 
     if (node["steer_sign"])
       steer_sign_         = node["steer_sign"].as<double>();
+    if (node["reverse_steer_sign"])
+      reverse_steer_sign_ = node["reverse_steer_sign"].as<double>();
 
     if (node["stop_at_goal"])
       stop_at_goal_       = node["stop_at_goal"].as<bool>();
@@ -2261,6 +2264,8 @@ void GlobalControlNode::LoadParam()
       reverse_max_speed_ = node["reverse_max_speed"].as<double>();
     if (node["reverse_disable_lane_guard"])
       reverse_disable_lane_guard_ = node["reverse_disable_lane_guard"].as<bool>();
+    if (node["reverse_steer_sign"])
+      reverse_steer_sign_ = node["reverse_steer_sign"].as<double>();
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
