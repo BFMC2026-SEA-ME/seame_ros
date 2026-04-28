@@ -118,6 +118,13 @@ def _build_runtime_nodes(
     params_dir = repo_root / "src" / "Params"
     patcher_yaml_path = str(params_dir / "obstacle_path_patcher.yaml")
 
+    # PathProgressTracker (edge_tracker 흡수) 파라미터 yaml.
+    # 빠지면 lane_change_node_ranges 가 빈 상태가 되어 in_lane_change_zone 이
+    # 항상 False 로 발행된다. 실차 default = lab_lane_change.yaml.
+    lane_change_yaml_path = LaunchConfiguration(
+        "lane_change_params_file"
+    ).perform(context)
+
     planning_node = Node(
         package="planning",
         executable="global_planning",
@@ -125,6 +132,7 @@ def _build_runtime_nodes(
         output="screen",
         parameters=[
             patcher_yaml_path,
+            lane_change_yaml_path,
             {
                 "use_sim_time": use_sim_time,
                 "config_file": config_path,
@@ -324,6 +332,19 @@ def generate_launch_description() -> LaunchDescription:
         description="Optional manual start y for default mode when use_gps=false",
     )
 
+    repo_root_outer = Path(__file__).resolve().parent.parent
+    default_lane_change_yaml = str(
+        repo_root_outer / "src" / "Params" / "lab_lane_change.yaml"
+    )
+    lane_change_params_file_arg = DeclareLaunchArgument(
+        "lane_change_params_file",
+        default_value=default_lane_change_yaml,
+        description=(
+            "lane_change yaml — global_planning(zone params) 가 사용. "
+            "default = lab_lane_change.yaml. sim 환경: sim_lane_change.yaml 로 override."
+        ),
+    )
+
     perception_share = get_package_share_directory("perception")
     repo_root = Path(__file__).resolve().parent.parent
     params_dir = repo_root / "src" / "Params"
@@ -385,5 +406,6 @@ def generate_launch_description() -> LaunchDescription:
         # ===========================
         planning_manual_start_x_arg,
         planning_manual_start_y_arg,
+        lane_change_params_file_arg,
         runtime_nodes,
     ])
