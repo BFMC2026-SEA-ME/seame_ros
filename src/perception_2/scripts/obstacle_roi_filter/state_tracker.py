@@ -451,7 +451,12 @@ class StateTracker:
         # still actively being detected in the current frame stream.
         confirm_frames = max(1, int(getattr(cfg, "car_blocking_confirm_frames", 3)))
         blocking_confirmed = st.front_blocking_count >= confirm_frames
-        return bool(st.locked_obstacle_active) or blocking_confirmed
+        # blocking 윈도우(car_blocking_s_max_m, 1.2m) 안이라고 즉시 STOP하지 않는다.
+        # car_stop_s_max_m(0.6m) 안쪽에 들어와 stop_candidate=True일 때만 STOP.
+        # 그 사이 거리는 cruise를 유지해 너무 멀리서 정지하는 문제를 막는다.
+        if not (bool(st.locked_obstacle_active) or blocking_confirmed):
+            return False
+        return bool(st.locked_stop_candidate)
 
     def current_stop_active(self, now_ns: int, cfg) -> bool:
         st = self.state
