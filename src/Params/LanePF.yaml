@@ -167,8 +167,8 @@ LanePFLocalizer:
   # use_odom_yaw_prior / odom_yaw_prior_*:
   # odom yaw를 보조 prior로 사용할지 여부와 강도.
   use_odom_yaw_prior: true
-  odom_yaw_prior_sigma_deg: 6.0
-  odom_yaw_prior_mix: 0.45
+  odom_yaw_prior_sigma_deg: 3.0
+  odom_yaw_prior_mix: 0.70
 
   # use_path_start_init_map_odom:
   # 시작 시 path 시작점을 기준으로 map->odom 초기 정렬을 할지 여부.
