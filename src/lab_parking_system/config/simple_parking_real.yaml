@@ -12,6 +12,7 @@ simple_parking_orchestrator:
     control_pause_topic: /parking/control_pause
     parking_mode_enter_topic: /parking/mode_enter
     parking_mode_exit_topic: /parking/mode_exit
+    parking_maneuver_active_topic: /parking/maneuver_active
     succeeded_topic: /parking/succeeded
     command_topic: /parking/legacy_command
     parking_target_speed: 15.0

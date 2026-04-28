@@ -51,6 +51,8 @@ GlobalControlNode::GlobalControlNode()
     declare_parameter("parking_mode_enter_topic", parking_mode_enter_topic_);
   parking_mode_exit_topic_ =
     declare_parameter("parking_mode_exit_topic", parking_mode_exit_topic_);
+  parking_maneuver_active_topic_ =
+    declare_parameter("parking_maneuver_active_topic", parking_maneuver_active_topic_);
   planning_mode_ = declare_parameter("planning_mode", planning_mode_);
   longitudinal_cmd_timeout_s_ =
     declare_parameter("longitudinal_cmd_timeout_s", longitudinal_cmd_timeout_s_);
@@ -98,6 +100,9 @@ GlobalControlNode::GlobalControlNode()
   parking_mode_exit_sub_ = create_subscription<std_msgs::msg::Bool>(
     parking_mode_exit_topic_, cmd_qos,
     std::bind(&GlobalControlNode::on_parking_mode_exit, this, std::placeholders::_1));
+  parking_maneuver_active_sub_ = create_subscription<std_msgs::msg::Bool>(
+    parking_maneuver_active_topic_, cmd_qos,
+    std::bind(&GlobalControlNode::on_parking_maneuver_active, this, std::placeholders::_1));
 
   cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
 
@@ -534,12 +539,20 @@ void GlobalControlNode::on_parking_mode_enter(const std_msgs::msg::Bool::SharedP
 {
   if (!msg || !msg->data) return;
   parking_mode_active_ = true;
+  parking_maneuver_active_ = false;
 }
 
 void GlobalControlNode::on_parking_mode_exit(const std_msgs::msg::Bool::SharedPtr msg)
 {
   if (!msg || !msg->data) return;
   parking_mode_active_ = false;
+  parking_maneuver_active_ = false;
+}
+
+void GlobalControlNode::on_parking_maneuver_active(const std_msgs::msg::Bool::SharedPtr msg)
+{
+  if (!msg) return;
+  parking_maneuver_active_ = bool(msg->data);
 }
 
 double GlobalControlNode::yaw_from_quat(const geometry_msgs::msg::Quaternion & q)
@@ -1442,6 +1455,8 @@ void GlobalControlNode::on_timer()
     parking_reason_override =
       (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
   }
+  const bool parking_maneuver_speed_override =
+    parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
 
   // [REVERSE PATCH] parking 모드 + 후진 속도일 때만 reverse_tracking 활성화.
   // reverse_tracking_ = true이면 tracking_yaw를 180도 뒤집어 기존 lookahead 로직을 재사용한다.
@@ -1905,7 +1920,7 @@ void GlobalControlNode::on_timer()
   double speed_preview_now_heading = pose_yaw;
   double speed_preview_future_heading = pose_yaw;
   double speed_preview_actual_dist = actual_ld;
-  if (adaptive_speed_enable_) {
+  if (adaptive_speed_enable_ && !parking_maneuver_speed_override) {
     if (!compute_speed_preview_heading_error(
           path,
           std::max(lookahead_distance_, speed_preview_distance_),
@@ -1926,7 +1941,8 @@ void GlobalControlNode::on_timer()
     }
   }
   // [REVERSE PATCH] 후진 중에는 차선 오차 기반 감속도 스킵
-  if (!reverse_tracking_ &&
+  if (!parking_maneuver_speed_override &&
+      !reverse_tracking_ &&
       lane_error_mag > lane_speed_slow_start_y_ &&
       lane_speed_slow_full_y_ > lane_speed_slow_start_y_) {
     const double t = std::clamp(
@@ -2091,6 +2107,8 @@ void GlobalControlNode::LoadParam()
       parking_mode_exit_topic_ = node["planning_parking_mode_exit_topic"].as<std::string>();
     else if (node["parking_mode_exit_topic"])
       parking_mode_exit_topic_ = node["parking_mode_exit_topic"].as<std::string>();
+    if (node["parking_maneuver_active_topic"])
+      parking_maneuver_active_topic_ = node["parking_maneuver_active_topic"].as<std::string>();
     if (node["lane_enable"])
       lane_enable_        = node["lane_enable"].as<bool>();
     if (node["lane_kp"])

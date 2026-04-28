@@ -55,6 +55,7 @@ class SimpleParkingOrchestrator(Node):
         self.mission_started = False
         self.mission_done = False
         self.parking_mode_active = False
+        self._parking_maneuver_active = False
 
         self._hardcoded_timer = None
         self._once_timer = None
@@ -75,6 +76,9 @@ class SimpleParkingOrchestrator(Node):
         self.control_pause_pub = self.create_publisher(Bool, self.control_pause_topic, 10)
         self.mode_enter_pub = self.create_publisher(Bool, self.parking_mode_enter_topic, 10)
         self.mode_exit_pub = self.create_publisher(Bool, self.parking_mode_exit_topic, 10)
+        self.parking_maneuver_active_pub = self.create_publisher(
+            Bool, self.parking_maneuver_active_topic, 10
+        )
         self.succeeded_pub = self.create_publisher(Bool, self.succeeded_topic, 10)
         self.auto_cmd_pub = self.create_publisher(String, self.command_topic, 10)
         self.global_path_pub = self.create_publisher(Path, "/global_path", 10)
@@ -114,6 +118,7 @@ class SimpleParkingOrchestrator(Node):
             "control_pause_topic": "/parking/control_pause",
             "parking_mode_enter_topic": "/parking/mode_enter",
             "parking_mode_exit_topic": "/parking/mode_exit",
+            "parking_maneuver_active_topic": "/parking/maneuver_active",
             "succeeded_topic": "/parking/succeeded",
             "command_topic": "/parking/legacy_command",
             "parking_target_speed": 12.0,
@@ -215,6 +220,9 @@ class SimpleParkingOrchestrator(Node):
         self.control_pause_topic = str(self.get_parameter("control_pause_topic").value)
         self.parking_mode_enter_topic = str(self.get_parameter("parking_mode_enter_topic").value)
         self.parking_mode_exit_topic = str(self.get_parameter("parking_mode_exit_topic").value)
+        self.parking_maneuver_active_topic = str(
+            self.get_parameter("parking_maneuver_active_topic").value
+        )
         self.succeeded_topic = str(self.get_parameter("succeeded_topic").value)
         self.command_topic = str(self.get_parameter("command_topic").value)
 
@@ -447,6 +455,7 @@ class SimpleParkingOrchestrator(Node):
         self.mission_started = True
         self.mission_done = False
         self.state = State.DRIVE
+        self._set_parking_maneuver_active(False)
         self.current_idx = self.select_start_checkpoint_index()
         self._clear_forward_target()
         self.stop_start_time = None
@@ -473,6 +482,7 @@ class SimpleParkingOrchestrator(Node):
 
     def finish_mission(self, publish_stop: bool = True):
         self._cancel_timers()
+        self._set_parking_maneuver_active(False)
         if publish_stop:
             self.publish_stop_speed()
         self.control_pause_pub.publish(Bool(data=False))
@@ -690,6 +700,13 @@ class SimpleParkingOrchestrator(Node):
         self.global_path_pub.publish(path_msg)
         self.control_path_pub.publish(path_msg)
 
+    def _set_parking_maneuver_active(self, active: bool):
+        active = bool(active)
+        if self._parking_maneuver_active == active:
+            return
+        self._parking_maneuver_active = active
+        self.parking_maneuver_active_pub.publish(Bool(data=active))
+
     def _transform_relative_path(self, pose) -> List[Tuple[float, float]]:
         """park_in_path_points(F 기준 상대좌표)를 절대 map 좌표로 변환."""
         px = float(pose.position.x)
@@ -716,6 +733,7 @@ class SimpleParkingOrchestrator(Node):
         self._clear_forward_target()
         self.forward_stop_start_time = None
         self.state = State.PARK_IN
+        self._set_parking_maneuver_active(True)
 
         abs_points = self._transform_relative_path(pose)
         self.park_in_goal_abs = abs_points[-1]
@@ -824,6 +842,7 @@ class SimpleParkingOrchestrator(Node):
         self.parking_mode_active = True
 
     def _on_park_in_complete(self):
+        self._set_parking_maneuver_active(False)
         self.get_logger().info(
             f"Park IN complete -> wait {self.park_in_to_park_out_wait_sec:.1f}s before park OUT"
         )
@@ -839,6 +858,7 @@ class SimpleParkingOrchestrator(Node):
             return
 
         self.state = State.PARK_OUT
+        self._set_parking_maneuver_active(True)
 
         # PARK_IN에서 캐시된 절대경로를 역순으로 발행 (슬롯 → F 방향 전진)
         # 현재 pose로 다시 변환하지 않고 PARK_IN 시작 시 캡처한 좌표 재사용

@@ -189,6 +189,7 @@ cmd_topic: "/ackermann_cmd"
 
 # 외부 모드(예: parking)에서 global_control를 잠시 멈추는 토픽
 control_pause_topic: "/parking/control_pause"
+parking_maneuver_active_topic: "/parking/maneuver_active"
 
 # lane centerline steering correction
 # center_line_points는 base_link 프레임 기준 사용한다.

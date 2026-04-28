@@ -61,6 +61,7 @@ private:
   void on_external_pause(const std_msgs::msg::Bool::SharedPtr msg);
   void on_parking_mode_enter(const std_msgs::msg::Bool::SharedPtr msg);
   void on_parking_mode_exit(const std_msgs::msg::Bool::SharedPtr msg);
+  void on_parking_maneuver_active(const std_msgs::msg::Bool::SharedPtr msg);
   void on_timer();
 
   // ===== Pure pursuit helpers =====
@@ -164,6 +165,7 @@ private:
   std::string pause_topic_ = "/parking/control_pause";
   std::string parking_mode_enter_topic_ = "/parking/mode_enter";
   std::string parking_mode_exit_topic_ = "/parking/mode_exit";
+  std::string parking_maneuver_active_topic_ = "/parking/maneuver_active";
   std::string planning_mode_ = "default";
   std::string config_file_ = "src/Params/config.yaml";
 
@@ -279,6 +281,7 @@ private:
   bool external_pause_{false};
   bool pause_stop_sent_{false};
   bool parking_mode_active_{false};
+  bool parking_maneuver_active_{false};
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
@@ -332,6 +335,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr pause_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_exit_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_maneuver_active_sub_;
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;
