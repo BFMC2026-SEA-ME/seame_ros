@@ -78,6 +78,7 @@ class SimpleParkingOrchestrator(Node):
         self.succeeded_pub = self.create_publisher(Bool, self.succeeded_topic, 10)
         self.auto_cmd_pub = self.create_publisher(String, self.command_topic, 10)
         self.global_path_pub = self.create_publisher(Path, "/global_path", 10)
+        self.control_path_pub = self.create_publisher(Path, "/control_path", 10)
 
         self.timer = self.create_timer(0.1, self.on_timer)
         self.speed_timer = self.create_timer(
@@ -504,11 +505,11 @@ class SimpleParkingOrchestrator(Node):
         # global_planning이 2Hz로 /global_path를 덮어쓰므로 10Hz로 재발행해서 override
         if self.state == State.PARK_IN and self._active_maneuver_path:
             path_msg = self._build_path_msg(self._active_maneuver_path)
-            self.global_path_pub.publish(path_msg)
+            self._publish_maneuver_path(path_msg)
             self._publish_longitudinal(float(-abs(self.parking_target_speed)))
         elif self.state == State.PARK_OUT and self._active_maneuver_path:
             path_msg = self._build_path_msg(self._active_maneuver_path)
-            self.global_path_pub.publish(path_msg)
+            self._publish_maneuver_path(path_msg)
             self._publish_longitudinal(float(abs(self.parking_target_speed)))
 
     def on_timer(self):
@@ -685,6 +686,10 @@ class SimpleParkingOrchestrator(Node):
             f"Published parking driving path: {len(path_msg.poses)} points"
         )
 
+    def _publish_maneuver_path(self, path_msg: Path):
+        self.global_path_pub.publish(path_msg)
+        self.control_path_pub.publish(path_msg)
+
     def _transform_relative_path(self, pose) -> List[Tuple[float, float]]:
         """park_in_path_points(F 기준 상대좌표)를 절대 map 좌표로 변환."""
         px = float(pose.position.x)
@@ -718,7 +723,7 @@ class SimpleParkingOrchestrator(Node):
         self._active_maneuver_path = abs_points  # 10Hz 재발행용 캐시
 
         path_msg = self._build_path_msg(abs_points)
-        self.global_path_pub.publish(path_msg)
+        self._publish_maneuver_path(path_msg)
         self.get_logger().info(
             f"Published park-in path: {len(abs_points)} points "
             f"(goal=({self.park_in_goal_abs[0]:.3f}, {self.park_in_goal_abs[1]:.3f}))"
@@ -841,7 +846,7 @@ class SimpleParkingOrchestrator(Node):
             reversed_points = list(reversed(self._active_maneuver_path))
             self._active_maneuver_path = reversed_points  # 10Hz 재발행용 캐시 갱신
             path_msg = self._build_path_msg(reversed_points)
-            self.global_path_pub.publish(path_msg)
+            self._publish_maneuver_path(path_msg)
             self.get_logger().info(
                 f"Published park-out path: {len(reversed_points)} points "
                 f"(goal=({self.park_out_goal_abs[0]:.3f}, {self.park_out_goal_abs[1]:.3f}))"
