@@ -1468,8 +1468,12 @@ void GlobalControlNode::on_timer()
   const double tracking_yaw    = reverse_tracking_
     ? normalize_angle(pose_yaw + M_PI)
     : pose_yaw;
+  const bool parking_reverse_maneuver =
+    reverse_tracking_ && parking_mode_active_ && parking_maneuver_active_;
   const double tracking_ld     = reverse_tracking_
-    ? reverse_lookahead_distance_
+    ? (parking_reverse_maneuver
+        ? parking_maneuver_reverse_lookahead_distance_
+        : reverse_lookahead_distance_)
     : lookahead_distance_;
   const double tracking_offset = reverse_tracking_
     ? reverse_control_point_x_offset_
@@ -2285,6 +2289,9 @@ void GlobalControlNode::LoadParam()
       parking_reverse_enable_ = node["parking_reverse_enable"].as<bool>();
     if (node["reverse_lookahead_distance"])
       reverse_lookahead_distance_ = node["reverse_lookahead_distance"].as<double>();
+    if (node["parking_maneuver_reverse_lookahead_distance"])
+      parking_maneuver_reverse_lookahead_distance_ =
+        node["parking_maneuver_reverse_lookahead_distance"].as<double>();
     if (node["reverse_control_point_x_offset"])
       reverse_control_point_x_offset_ = node["reverse_control_point_x_offset"].as<double>();
     if (node["reverse_max_speed"])
