@@ -11,6 +11,7 @@ import rclpy
 from geometry_msgs.msg import Pose, PoseStamped
 from nav_msgs.msg import Odometry, Path
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from seame_msgs.msg import LongitudinalCommand
 from std_msgs.msg import Bool, String
 
@@ -101,8 +102,13 @@ class SimpleParkingOrchestrator(Node):
         )
         self.succeeded_pub = self.create_publisher(Bool, self.succeeded_topic, 10)
         self.auto_cmd_pub = self.create_publisher(String, self.command_topic, 10)
-        self.global_path_pub = self.create_publisher(Path, "/global_path", 10)
-        self.control_path_pub = self.create_publisher(Path, "/control_path", 10)
+        path_qos = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self.global_path_pub = self.create_publisher(Path, "/global_path", path_qos)
+        self.control_path_pub = self.create_publisher(Path, "/control_path", path_qos)
 
         self.timer = self.create_timer(0.1, self.on_timer)
         self.speed_timer = self.create_timer(
