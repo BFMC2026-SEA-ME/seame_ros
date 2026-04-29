@@ -212,9 +212,7 @@ private:
   bool lane_use_curve_cap_ = false; // keep PP dominant by default; curve cap is opt-in
   double lane_curve_cap_margin_rad_ = 0.05; // allow small margin over centerline-implied steer
   double lane_curve_cap_inside_y_ = 0.015; // enable curve-based cap once inside-cutting is noticeable
-  double lane_speed_slow_start_y_ = 0.02; // start slowing down when lane error grows
-  double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
-  double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
+
 
   // [RAPP P1-3] Curvature-based speed regulation
   double max_lateral_accel_      = 1.5;   // [m/s²] 최대 허용 횡가속도

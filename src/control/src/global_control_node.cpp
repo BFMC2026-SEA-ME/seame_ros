@@ -1422,36 +1422,6 @@ void GlobalControlNode::on_timer()
   const double ctrl_x = pose_x + std::cos(pose_yaw) * control_point_x_offset_;
   const double ctrl_y = pose_y + std::sin(pose_yaw) * control_point_x_offset_;
 
-  bool lane_state_valid = false;
-  double lane_state_y = 0.0;
-  double lane_state_heading = 0.0;
-  int lane_state_points = 0;
-  rclcpp::Time lane_state_stamp;
-  if (lane_enable_) {
-    std::lock_guard<std::mutex> lock(lane_mtx_);
-    lane_state_valid = has_lane_center_;
-    lane_state_y = lane_center_y_;
-    lane_state_heading = lane_center_heading_;
-    lane_state_points = lane_center_points_;
-    lane_state_stamp = lane_center_stamp_;
-  }
-
-  double lane_error_mag = 0.0;
-  if (lane_state_valid && lane_state_stamp.nanoseconds() > 0) {
-    const double lane_age = (now - lane_state_stamp).seconds();
-    const bool lane_fresh =
-      std::isfinite(lane_age) &&
-      lane_age >= 0.0 &&
-      lane_age <= lane_timeout_s_;
-    const bool lane_support =
-      lane_state_points >= std::max(6, lane_min_points_ + 2);
-    const bool lane_heading_ok =
-      std::abs(lane_state_heading) <= (25.0 * M_PI / 180.0);
-    if (lane_fresh && lane_support && lane_heading_ok) {
-      lane_error_mag = std::abs(lane_state_y + lane_y_bias_);
-    }
-  }
-
   // stop if near goal (last path point)
   if (stop_at_goal_ && !path.poses.empty())
   {
@@ -1928,19 +1898,20 @@ void GlobalControlNode::on_timer()
     speed_debug_reason = "curvature_cap";
   }
 
-  if (lane_error_mag > lane_speed_slow_start_y_ &&
-      lane_speed_slow_full_y_ > lane_speed_slow_start_y_) {
-    const double t = std::clamp(
-      (lane_error_mag - lane_speed_slow_start_y_) /
-      (lane_speed_slow_full_y_ - lane_speed_slow_start_y_),
-      0.0, 1.0);
-    const double lane_speed_scale = 1.0 - t * (1.0 - lane_speed_min_scale_);
-    speed_scale = std::min(speed_scale, lane_speed_scale);
-    speed_debug_reason += "+lane";
-  }
-
   double target_v = 0.0;
-  const double speed_floor = parking_reason_override ? 0.0 : min_speed_;
+  // COMMAND_CHANGE + REASON_HIGHWAY_PROFILE 수신 중에는 min_speed를 target_speed로 일시 상향.
+  // highway cmd가 끊기면 (timeout / 다른 cmd) 자동으로 min_speed_로 복귀.
+  double effective_min_speed = min_speed_;
+  if (use_longitudinal_cmd &&
+      selected_long_cmd->command == seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE &&
+      selected_long_cmd->reason  == seame_msgs::msg::LongitudinalCommand::REASON_HIGHWAY_PROFILE)
+  {
+    const double hw_min = static_cast<double>(selected_long_cmd->target_speed);
+    if (std::isfinite(hw_min) && hw_min > effective_min_speed) {
+      effective_min_speed = hw_min;
+    }
+  }
+  const double speed_floor = parking_reason_override ? 0.0 : effective_min_speed;
   if (requested_speed > 0.0) {
     const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
     target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
@@ -2143,12 +2114,6 @@ void GlobalControlNode::LoadParam()
       lane_curve_cap_margin_rad_ = node["lane_curve_cap_margin_rad"].as<double>();
     if (node["lane_curve_cap_inside_y"])
       lane_curve_cap_inside_y_ = node["lane_curve_cap_inside_y"].as<double>();
-    if (node["lane_speed_slow_start_y"])
-      lane_speed_slow_start_y_ = node["lane_speed_slow_start_y"].as<double>();
-    if (node["lane_speed_slow_full_y"])
-      lane_speed_slow_full_y_ = node["lane_speed_slow_full_y"].as<double>();
-    if (node["lane_speed_min_scale"])
-      lane_speed_min_scale_ = node["lane_speed_min_scale"].as<double>();
     // [RAPP P1-3] Curvature-based speed regulation
     if (node["max_lateral_accel"])
       max_lateral_accel_ = node["max_lateral_accel"].as<double>();
