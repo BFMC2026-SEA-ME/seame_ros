@@ -32,7 +32,7 @@ simple_parking_orchestrator:
     park_in_relative_path_samples: 51
     # Relative target from each F pose: [x_forward_m, y_left_m, yaw_rad].
     # right target uses negative y because the F pose points toward -x on the map.
-    park_in_right_relative_target: [-0.894041, -0.378957, -0.000000]
+    park_in_right_relative_target: [-0.998000, -0.350000, -0.000000]
     park_in_left_relative_target: [-0.799583, 0.380000, -0.000000]
     autostart: false
     allow_restart: false
