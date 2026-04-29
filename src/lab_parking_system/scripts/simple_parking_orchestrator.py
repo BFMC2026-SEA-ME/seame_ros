@@ -8,6 +8,7 @@ from pathlib import Path as FilePath
 from typing import Callable, List, Optional, Tuple
 
 import rclpy
+from rclpy.exceptions import ParameterUninitializedException
 from geometry_msgs.msg import Pose, PoseStamped
 from nav_msgs.msg import Odometry, Path
 from rclpy.node import Node
@@ -286,10 +287,10 @@ class SimpleParkingOrchestrator(Node):
         self.allow_restart = bool(self.get_parameter("allow_restart").value)
 
         self.park_in_steps = self._parse_step_triples(
-            list(self.get_parameter("park_in_steps").value), "park_in_steps"
+            self._parameter_list_value("park_in_steps"), "park_in_steps"
         )
         self.park_in_post_steps = self._parse_step_triples(
-            list(self.get_parameter("park_in_post_steps").value), "park_in_post_steps"
+            self._parameter_list_value("park_in_post_steps"), "park_in_post_steps"
         )
         self.use_park_in_post_steps = bool(
             self.get_parameter("use_park_in_post_steps").value
@@ -298,10 +299,10 @@ class SimpleParkingOrchestrator(Node):
             self.get_parameter("park_in_to_park_out_wait_sec").value
         )
         self.park_out_pre_steps = self._parse_step_triples(
-            list(self.get_parameter("park_out_pre_steps").value), "park_out_pre_steps"
+            self._parameter_list_value("park_out_pre_steps"), "park_out_pre_steps"
         )
         self.park_out_steps = self._parse_step_triples(
-            list(self.get_parameter("park_out_steps").value), "park_out_steps"
+            self._parameter_list_value("park_out_steps"), "park_out_steps"
         )
         self.use_park_out_final_align = bool(
             self.get_parameter("use_park_out_final_align").value
@@ -350,6 +351,18 @@ class SimpleParkingOrchestrator(Node):
         for i in range(0, len(raw), stride):
             out.append((float(raw[i]), float(raw[i + 1])))
         return out
+
+    def _parameter_list_value(self, name: str) -> List[object]:
+        try:
+            value = self.get_parameter(name).value
+        except ParameterUninitializedException:
+            return []
+        if value is None:
+            return []
+        try:
+            return list(value)
+        except TypeError:
+            return [value]
 
     def _parse_step_triples(self, raw: List[float], name: str) -> List[Tuple[float, float, float]]:
         vals: List[float] = []
