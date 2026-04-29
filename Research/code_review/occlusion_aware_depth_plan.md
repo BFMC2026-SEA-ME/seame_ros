@@ -157,7 +157,7 @@ for (i in sorted_idx) {
 | 등록 시점 | **valid + base_filter 통과 이후** | invalid/필터된 detection이 정상 객체를 가리는 것 방지 |
 | 정렬 | rough_z 오름차순 | 가까운 박스가 먼저 owner 등록 |
 | 정렬 tie-break | detection index 안정 정렬 | 동률 시 frame 간 일관성 |
-| margin | `mask_depth_margin_m` (기본 0.3m) | 비슷한 거리 객체가 서로 지우지 않도록 |
+| margin | `mask_depth_margin_m` (기본 0.0, AD 1/10 검증값) | 0이면 엄격 분리. 비슷한 거리 객체에서 한쪽 detection 소실 risk는 감수 |
 | rough depth | 중앙 ROI 하위 percentile (기본 30%) | 부분 가림 시 background bias 회피, "가까운 표면"에 bias |
 | 자기 자신 가리기 | 없음 | Pass 2에서 자기 등록은 estimate 종료 후라 sampling 시 buffer엔 자기 z 없음 |
 | 기능 플래그 | `enable_occlusion_mask` (기본 false) | 기존 동작 보존 |
@@ -335,7 +335,7 @@ float YoloDepthProcessor::estimate_rough_depth(
 bool enable_occlusion_mask{false};
 double rough_depth_roi_ratio{0.5};        // rough depth 측정용 중앙 ROI 비율
 double rough_depth_lower_percentile{0.30}; // rough depth percentile (가까운 표면 bias)
-double mask_depth_margin_m{0.30};         // owner_z + margin < my_rough_z 일 때만 skip
+double mask_depth_margin_m{0.0};          // owner_z + margin < my_rough_z 일 때만 skip (AD 1/10 검증값 = 0)
 ```
 
 ### 5.4 `yolo_fusion_config.cpp`
@@ -543,7 +543,7 @@ ss << ",\"repr_mode\":\"" << depth_res.repr_mode_used << "\"";
 enable_occlusion_mask: false
 rough_depth_roi_ratio: 0.5
 rough_depth_lower_percentile: 0.30
-mask_depth_margin_m: 0.30
+mask_depth_margin_m: 0.0
 ```
 
 ## 6. 새 파라미터 정리
@@ -553,7 +553,7 @@ mask_depth_margin_m: 0.30
 | `enable_occlusion_mask` | bool | `false` | 2-pass + z-buffer 활성화 | 검증 후 실차에서 `true` |
 | `rough_depth_roi_ratio` | double | `0.5` | rough depth 측정용 중앙 ROI 비율 | `0.4`~`0.6` |
 | `rough_depth_lower_percentile` | double | `0.30` | rough depth percentile (가까운 표면 bias) | `0.20`~`0.40` |
-| `mask_depth_margin_m` | double | `0.30` | owner_z + margin < my_rough_z 일 때만 skip | `0.20`~`0.50` |
+| `mask_depth_margin_m` | double | `0.0` | owner_z + margin < my_rough_z 일 때만 skip. AD 1/10 스케일에서 검증된 값 | `0.0`~`0.10` |
 
 ## 7. 엣지 케이스와 대응
 

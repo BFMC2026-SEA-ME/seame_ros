@@ -149,6 +149,15 @@ YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node)
   cfg.cam_y = node.declare_parameter<double>("cam_y", cfg.cam_y);
   cfg.cam_z = node.declare_parameter<double>("cam_z", cfg.cam_z);
 
+  cfg.enable_occlusion_mask = node.declare_parameter<bool>(
+    "enable_occlusion_mask", cfg.enable_occlusion_mask);
+  cfg.rough_depth_roi_ratio = node.declare_parameter<double>(
+    "rough_depth_roi_ratio", cfg.rough_depth_roi_ratio);
+  cfg.rough_depth_lower_percentile = node.declare_parameter<double>(
+    "rough_depth_lower_percentile", cfg.rough_depth_lower_percentile);
+  cfg.mask_depth_margin_m = node.declare_parameter<double>(
+    "mask_depth_margin_m", cfg.mask_depth_margin_m);
+
   cfg.class_min_samples = parse_min_samples_by_class(min_samples_raw);
   cfg.depth_repr_mode = normalize_depth_repr_mode(cfg.depth_repr_mode);
   cfg.base_x_eps_m = std::max(0.0, cfg.base_x_eps_m);
@@ -161,5 +170,8 @@ YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node)
     cfg.repr_min_v_ratio = 0.0;
     cfg.repr_max_v_ratio = 1.0;
   }
+  cfg.rough_depth_roi_ratio = std::clamp(cfg.rough_depth_roi_ratio, 0.1, 1.0);
+  cfg.rough_depth_lower_percentile = std::clamp(cfg.rough_depth_lower_percentile, 0.05, 0.95);
+  cfg.mask_depth_margin_m = std::max(0.0, cfg.mask_depth_margin_m);
   return cfg;
 }

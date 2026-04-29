@@ -15,7 +15,7 @@
     detections_map_topic: /yolo/detections_map
     detections_map_xy_topic: /yolo/detections_map_xy
     publish_detections_msg: true
-    publish_detections_json: false
+    publish_detections_json: true
     publish_detections_map: false
     publish_detections_map_xy: false
     sync_tolerance_sec: 0.05
@@ -49,7 +49,7 @@
     max_base_x_m: 3.0
     min_base_y_m: -1.0
     max_base_y_m: 1.0
-    min_base_z_m: -0.06
+    min_base_z_m: -0.08
     max_base_z_m: 1.0
 
     cam_height: 0.27
@@ -57,3 +57,8 @@
     cam_x: -0.042
     cam_y: -0.02
     cam_z: 0.195
+
+    enable_occlusion_mask: false
+    rough_depth_roi_ratio: 0.5
+    rough_depth_lower_percentile: 0.30
+    mask_depth_margin_m: 0.0
