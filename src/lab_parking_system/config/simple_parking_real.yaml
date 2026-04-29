@@ -3,7 +3,7 @@ simple_parking_orchestrator:
     parking_path_file: parking_system/config/parking_path_391_536.csv
     park_in_path_file: parking_system/config/park_in_right_relative.csv
     checkpoint_indices: [43, 70, 97]
-    forward_indices: [85, 112, 139] 
+    forward_indices: [87, 114, 141] 
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
@@ -24,15 +24,15 @@ simple_parking_orchestrator:
     use_park_in_final_align: true
     park_in_final_yaw_tol: 0.05
     park_in_final_align_max_sec: 10.0
-    park_in_final_align_steer_deg: 25.0
-    park_in_final_align_speed: 6.0
+    park_in_final_align_steer_deg: -25.0
+    park_in_final_align_speed: -6.0
     checkpoint_stop_sec: 3.0
     forward_stop_sec: 1.0
     distance_mode: x_only
     park_in_relative_path_samples: 51
     # Relative target from each F pose: [x_forward_m, y_left_m, yaw_rad].
     # right target uses negative y because the F pose points toward -x on the map.
-    park_in_right_relative_target: [-0.799583, -0.380000, -0.000000]
+    park_in_right_relative_target: [-0.749583, -0.300000, -0.000000]
     park_in_left_relative_target: [-0.799583, 0.380000, -0.000000]
     autostart: false
     allow_restart: false
