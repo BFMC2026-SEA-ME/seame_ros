@@ -24,8 +24,8 @@ simple_parking_orchestrator:
     use_park_in_final_align: true
     park_in_final_yaw_tol: 0.05
     park_in_final_align_max_sec: 10.0
-    park_in_final_align_steer_deg: -25.0
-    park_in_final_align_speed: -6.0
+    park_in_final_align_steer_deg: 25.0
+    park_in_final_align_speed: 6.0
     checkpoint_stop_sec: 3.0
     forward_stop_sec: 1.0
     distance_mode: x_only
