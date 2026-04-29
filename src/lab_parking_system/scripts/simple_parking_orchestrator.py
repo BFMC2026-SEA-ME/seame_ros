@@ -169,6 +169,7 @@ class SimpleParkingOrchestrator(Node):
                 10.0,
                 0.5,
             ],
+            "use_park_in_post_steps": True,
             "park_in_to_park_out_wait_sec": 3.0,
             "park_out_pre_steps": [
                 0.0,
@@ -283,6 +284,9 @@ class SimpleParkingOrchestrator(Node):
         )
         self.park_in_post_steps = self._parse_step_triples(
             list(self.get_parameter("park_in_post_steps").value), "park_in_post_steps"
+        )
+        self.use_park_in_post_steps = bool(
+            self.get_parameter("use_park_in_post_steps").value
         )
         self.park_in_to_park_out_wait_sec = float(
             self.get_parameter("park_in_to_park_out_wait_sec").value
@@ -721,9 +725,23 @@ class SimpleParkingOrchestrator(Node):
             goal_x, goal_y = self.park_in_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
             if dist is not None and dist <= self.parking_goal_stop_dist:
-                self.get_logger().info(
-                    f"Park-in goal reached (dist={dist:.3f}) -> PARK_IN complete"
-                )
+                yaw_err = self._park_in_yaw_error()
+                if self.use_park_in_final_align and yaw_err is not None:
+                    if abs(yaw_err) > self.park_in_final_yaw_tol:
+                        self.get_logger().info(
+                            f"Park-in goal reached (dist={dist:.3f}, yaw_err={yaw_err:.3f}) "
+                            "-> final yaw align"
+                        )
+                        self._start_park_in_final_align()
+                        return
+                    self.get_logger().info(
+                        f"Park-in goal reached (dist={dist:.3f}, yaw_err={yaw_err:.3f}) "
+                        "-> PARK_IN complete"
+                    )
+                else:
+                    self.get_logger().info(
+                        f"Park-in goal reached (dist={dist:.3f}) -> PARK_IN complete"
+                    )
                 self._on_park_in_complete()
             return
 
@@ -969,7 +987,7 @@ class SimpleParkingOrchestrator(Node):
 
     def _on_park_in_complete(self):
         self._set_parking_maneuver_active(False)
-        if self.park_in_post_steps:
+        if self.use_park_in_post_steps and self.park_in_post_steps:
             self.state = State.PARK_IN_POST_MOVE
             self.control_pause_pub.publish(Bool(data=True))
             self.get_logger().info(
@@ -1136,6 +1154,7 @@ class SimpleParkingOrchestrator(Node):
         yaw_tol = abs(tol)
         max_duration = max(0.1, max_sec)
         steer_abs = abs(steer_limit_deg)
+        fixed_steer = steer_limit_deg if abs(steer_limit_deg) > 1e-6 else 0.0
 
         def _cb():
             elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
@@ -1154,8 +1173,9 @@ class SimpleParkingOrchestrator(Node):
                     on_complete()
                 return
 
-            # Reverse alignment: yaw rate sign is opposite to steer sign.
-            steer = -math.copysign(steer_abs, yaw_err) if abs(yaw_err) > 1e-6 else 0.0
+            # A signed steer_limit_deg acts as the requested final-align direction.
+            # Reverse alignment is intentionally one-directional for the lab right path.
+            steer = fixed_steer if abs(yaw_err) > 1e-6 else 0.0
             self._set_steer(steer)
             self._set_speed(speed_mps)
 
