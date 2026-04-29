@@ -44,6 +44,17 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_path_yaws = self._load_path_yaws(
             self.park_in_path_file, len(self.park_in_path_points)
         )
+        self.park_in_right_slot_paths = [
+            self._load_parking_path_points(path)
+            for path in self.park_in_right_slot_path_files
+        ]
+        self.park_in_right_slot_yaws = [
+            self._load_path_yaws(path, len(points))
+            for path, points in zip(
+                self.park_in_right_slot_path_files,
+                self.park_in_right_slot_paths,
+            )
+        ]
         self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
         self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
 
@@ -104,6 +115,7 @@ class SimpleParkingOrchestrator(Node):
             f"reach={self.checkpoint_reach_dist:.2f} park_goal={self.parking_goal_stop_dist:.2f} "
             f"metric={self.distance_mode} "
             f"path_points={len(self.parking_path_points)} forward_targets={len(self.forward_targets_xy)} "
+            f"slot_paths={sum(1 for p in self.park_in_right_slot_paths if p)} "
             f"detection={self.detection_topic}"
         )
         if self.autostart:
@@ -114,6 +126,7 @@ class SimpleParkingOrchestrator(Node):
             "config_file": "",
             "parking_path_file": "",
             "park_in_path_file": "",
+            "park_in_right_slot_path_files": ["", "", ""],
             # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
             # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
             "checkpoint_indices": [-1],
@@ -220,6 +233,11 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_path_file = self._resolve_repo_relative_path(
             self.config_file, str(self.get_parameter("park_in_path_file").value).strip()
         )
+        self.park_in_right_slot_path_files = [
+            self._resolve_repo_relative_path(self.config_file, str(v).strip())
+            for v in list(self.get_parameter("park_in_right_slot_path_files").value)
+            if str(v).strip()
+        ]
 
         self.checkpoint_indices_raw = []
         for v in list(self.get_parameter("checkpoint_indices").value):
@@ -688,7 +706,7 @@ class SimpleParkingOrchestrator(Node):
             elapsed = (self.get_clock().now() - self.forward_stop_start_time).nanoseconds / 1e9
             if elapsed < self.forward_stop_sec:
                 return
-            self.get_logger().info("Forward stop complete -> start hardcoded parking")
+            self.get_logger().info("Forward stop complete -> start path-based parking")
             self._start_path_based_parking()
             return
 
@@ -836,25 +854,53 @@ class SimpleParkingOrchestrator(Node):
         yaws = [self._normalize_angle(yaw + rel_yaw) for rel_yaw in rel_yaws]
         return points, yaws
 
-    def _start_path_based_parking(self):
-        if not self.park_in_path_points:
-            self.get_logger().warn("No park_in_path_points. Finishing mission.")
-            self.finish_mission(publish_stop=True)
-            return
+    def _select_park_in_global_path(
+        self,
+    ) -> Optional[Tuple[int, List[Tuple[float, float]], List[float]]]:
+        slot_idx = self.current_forward_target_idx
+        if slot_idx < 0 or slot_idx >= len(self.park_in_right_slot_paths):
+            return None
+        points = self.park_in_right_slot_paths[slot_idx]
+        if not points:
+            return None
+        yaws = self.park_in_right_slot_yaws[slot_idx]
+        if len(yaws) != len(points):
+            yaws = []
+        return slot_idx, points, yaws
 
+    def _start_path_based_parking(self):
         pose = self.pose_for_checks()
-        if pose is None:
-            self.get_logger().warn("No pose available for park-in path transform.")
-            return
+        selected_global = self._select_park_in_global_path()
+        if selected_global is not None:
+            slot_idx, abs_points, abs_yaws = selected_global
+            source = f"slot{slot_idx + 1}_global"
+        else:
+            if not self.park_in_path_points:
+                self.get_logger().warn(
+                    "No slot global path or fallback park_in_path_points. Finishing mission."
+                )
+                self.finish_mission(publish_stop=True)
+                return
+            if pose is None:
+                self.get_logger().warn("No pose available for park-in path transform.")
+                return
+            abs_points, abs_yaws = self._transform_relative_path(pose)
+            source = "relative_fallback"
 
         self._clear_forward_target()
         self.forward_stop_start_time = None
         self.state = State.PARK_IN
         self._set_parking_maneuver_active(True)
 
-        yaw_pose = self.yaw_pose_for_checks() or pose
-        self.park_in_target_yaw = self._quat_to_yaw(yaw_pose.orientation)
-        abs_points, abs_yaws = self._transform_relative_path(pose)
+        if abs_yaws:
+            self.park_in_target_yaw = float(abs_yaws[-1])
+        else:
+            yaw_pose = self.yaw_pose_for_checks() or pose
+            self.park_in_target_yaw = (
+                self._quat_to_yaw(yaw_pose.orientation)
+                if yaw_pose is not None
+                else None
+            )
         self.park_in_goal_abs = abs_points[-1]
         self.park_out_goal_abs = abs_points[0]
         self._active_maneuver_path = abs_points  # 10Hz 재발행용 캐시
@@ -863,7 +909,7 @@ class SimpleParkingOrchestrator(Node):
         path_msg = self._build_path_msg(abs_points, abs_yaws)
         self._publish_maneuver_path(path_msg)
         self.get_logger().info(
-            f"Published park-in path: {len(abs_points)} points "
+            f"Published park-in path ({source}): {len(abs_points)} points "
             f"(goal=({self.park_in_goal_abs[0]:.3f}, {self.park_in_goal_abs[1]:.3f}))"
         )
 
