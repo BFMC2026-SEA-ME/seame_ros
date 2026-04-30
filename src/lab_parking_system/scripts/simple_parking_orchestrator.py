@@ -46,6 +46,10 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_path_yaws = self._load_path_yaws(
             self.park_in_path_file, len(self.park_in_path_points)
         )
+        self.park_out_path_points = self._load_parking_path_points(self.park_out_path_file)
+        self.park_out_path_yaws = self._load_path_yaws(
+            self.park_out_path_file, len(self.park_out_path_points)
+        )
         self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
         self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
 
@@ -121,6 +125,7 @@ class SimpleParkingOrchestrator(Node):
             "config_file": "",
             "parking_path_file": "",
             "park_in_path_file": "",
+            "park_out_path_file": "",
             # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
             # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
             "checkpoint_indices": [-1],
@@ -226,6 +231,9 @@ class SimpleParkingOrchestrator(Node):
         )
         self.park_in_path_file = self._resolve_repo_relative_path(
             self.config_file, str(self.get_parameter("park_in_path_file").value).strip()
+        )
+        self.park_out_path_file = self._resolve_repo_relative_path(
+            self.config_file, str(self.get_parameter("park_out_path_file").value).strip()
         )
 
         self.checkpoint_indices_raw = []
@@ -838,8 +846,12 @@ class SimpleParkingOrchestrator(Node):
         self._parking_maneuver_active = active
         self.parking_maneuver_active_pub.publish(Bool(data=active))
 
-    def _transform_relative_path(self, pose) -> Tuple[List[Tuple[float, float]], List[float]]:
-        """park_in_path_points(F 기준 상대좌표)를 절대 map 좌표로 변환."""
+    def _transform_relative_points(
+        self,
+        pose: Pose,
+        rel_points: List[Tuple[float, float]],
+        rel_yaws: List[float],
+    ) -> Tuple[List[Tuple[float, float]], List[float]]:
         px = float(pose.position.x)
         py = float(pose.position.y)
         yaw = self._quat_to_yaw(pose.orientation)
@@ -847,13 +859,18 @@ class SimpleParkingOrchestrator(Node):
         points = [
             (px + xr * cos_y - yr * sin_y,
              py + xr * sin_y + yr * cos_y)
-            for (xr, yr) in self.park_in_path_points
+            for (xr, yr) in rel_points
         ]
-        rel_yaws = self.park_in_path_yaws
         if len(rel_yaws) != len(points):
             return points, [yaw] * len(points)
         yaws = [self._normalize_angle(yaw + rel_yaw) for rel_yaw in rel_yaws]
         return points, yaws
+
+    def _transform_relative_path(self, pose: Pose) -> Tuple[List[Tuple[float, float]], List[float]]:
+        """park_in_path_points(F 기준 상대좌표)를 절대 map 좌표로 변환."""
+        return self._transform_relative_points(
+            pose, self.park_in_path_points, self.park_in_path_yaws
+        )
 
     def _start_path_based_parking(self):
         if not self.park_in_path_points:
@@ -1041,37 +1058,56 @@ class SimpleParkingOrchestrator(Node):
         self._start_park_out_path()
 
     def _start_park_out_path(self):
-        if self.park_out_goal_abs is None:
-            self.get_logger().warn("No park-out goal. park_in may not have run yet.")
-            return
-
         self.state = State.PARK_OUT
         self._set_parking_maneuver_active(True)
 
-        # PARK_IN에서 캐시된 절대경로를 역순으로 발행 (슬롯 → F 방향 전진)
-        # 현재 pose로 다시 변환하지 않고 PARK_IN 시작 시 캡처한 좌표 재사용
-        if not self._active_maneuver_path:
+        if self.park_out_path_points:
+            pose = self.pose_for_checks()
+            if pose is None:
+                self.get_logger().warn("No pose available for park-out path transform.")
+                self.publish_stop_speed()
+                self.control_pause_pub.publish(Bool(data=False))
+                return
+
+            abs_points, abs_yaws = self._transform_relative_points(
+                pose, self.park_out_path_points, self.park_out_path_yaws
+            )
+            self.park_out_goal_abs = abs_points[-1]
+            self._active_maneuver_path = abs_points
+            self._active_maneuver_yaws = abs_yaws
+            path_msg = self._build_path_msg(abs_points, abs_yaws)
+            self._publish_maneuver_path(path_msg)
+            self.get_logger().info(
+                f"Published park-out relative path from current pose: {len(abs_points)} points "
+                f"(goal=({self.park_out_goal_abs[0]:.3f}, {self.park_out_goal_abs[1]:.3f}))"
+            )
+        elif self._active_maneuver_path:
+            if self.park_out_goal_abs is None:
+                self.get_logger().warn("No park-out goal. park_in may not have run yet.")
+                return
+
+            # PARK_IN에서 캐시된 절대경로를 역순으로 발행 (슬롯 -> F 방향 전진)
+            reversed_points = list(reversed(self._active_maneuver_path))
+            reversed_yaws = (
+                list(reversed(self._active_maneuver_yaws))
+                if self._active_maneuver_yaws
+                else None
+            )
+            self._active_maneuver_path = reversed_points  # 10Hz 재발행용 캐시 갱신
+            self._active_maneuver_yaws = reversed_yaws
+            path_msg = self._build_path_msg(reversed_points, reversed_yaws)
+            self._publish_maneuver_path(path_msg)
+            self.get_logger().info(
+                f"Published park-out reversed park-in path: {len(reversed_points)} points "
+                f"(goal=({self.park_out_goal_abs[0]:.3f}, {self.park_out_goal_abs[1]:.3f}))"
+            )
+        else:
             self.get_logger().warn(
-                "No cached park-in path for park-out. Stop instead of sending speed without /control_path."
+                "No park-out path and no cached park-in path. Stop instead of sending speed without /control_path."
             )
             self.publish_stop_speed()
             self.control_pause_pub.publish(Bool(data=False))
             return
-
-        reversed_points = list(reversed(self._active_maneuver_path))
-        reversed_yaws = (
-            list(reversed(self._active_maneuver_yaws))
-            if self._active_maneuver_yaws
-            else None
-        )
-        self._active_maneuver_path = reversed_points  # 10Hz 재발행용 캐시 갱신
-        self._active_maneuver_yaws = reversed_yaws
-        path_msg = self._build_path_msg(reversed_points, reversed_yaws)
-        self._publish_maneuver_path(path_msg)
-        self.get_logger().info(
-            f"Published park-out path: {len(reversed_points)} points "
-            f"(goal=({self.park_out_goal_abs[0]:.3f}, {self.park_out_goal_abs[1]:.3f}))"
-        )
 
         self.control_pause_pub.publish(Bool(data=False))
         msg = LongitudinalCommand()
