@@ -16,6 +16,7 @@ last_updated: 2026-04-28
 |------|------|----------|
 | 2026-04-27 | 최초 작성 | 전체 |
 | 2026-04-28 | `stop_candidate` 재배선: zone 밖 STOP이 `car_blocking_s_max_m`(1.2/1.3m) 대신 `car_stop_s_max_m` 게이트로 동작하도록 수정. lab yaml `car_stop_s_max_m: 0.55 → 0.6`. 상세는 [`Research/STOP_CANDIDATE_REWIRE_PLAN.md`](../STOP_CANDIDATE_REWIRE_PLAN.md). | §1.6.14, §1.6.15, §1.6.16, §1.8, §5.15, §5.17, §13.3, §14.3 |
+| 2026-04-30 | **Highway zone fallback 추가** — global_planning 의 `/in_highway_zone` (Bool) 구독 추가. `FilterState`에 `path_in_highway_zone`, `path_highway_zone_valid`, `_highway_zone_was_active` 3 필드 + `set_path_highway_zone()` setter 신설. `apply_hits()` highway 분기를 표지판 hit OR zone rising/falling edge 기반으로 변경 (idempotent guard 포함). yaml `highway_zone_bool_topic`, `highway_zone_bool_timeout_sec` 신규. 상세 계획: [`highway_zone_plan.md`](highway_zone_plan.md). | §0.3, §0.4, §1.1, §1.2, §2.2, §3.2, §3.3, §5.6, §5.10 |
 
 ## 0. 개요
 
@@ -57,22 +58,22 @@ src/perception_2/scripts/obstacle_roi_filter/
 ### 0.3 토픽 그래프
 
 ```
-[Subscribers]                              [Publishers]
-/yolo/detections (Detection3DArray) ────┐
-/control_path (Path) ──────────────────┐│
-/global_pose (PoseStamped) ───────────┐││
-/in_lane_change_zone (Bool) ─────────┐│││
-/traffic_color_nearest (Int32) ─────┐││││
-/perception/tracked_objects (옵션) ──│││││
-                                     ▼▼▼▼▼
+[Subscribers]                                [Publishers]
+/yolo/detections (Detection3DArray) ─────┐
+/control_path (Path) ───────────────────┐│
+/global_pose (PoseStamped) ────────────┐││
+/in_lane_change_zone (Bool) ──────────┐│││
+/in_highway_zone (Bool, 2026-04-30) ─┐││││
+/traffic_color_nearest (Int32) ─────┐│││││
+/perception/tracked_objects (옵션) ──││││││
+                                    ▼▼▼▼▼▼
                             obstacle_roi_filter Node
-                                     │││││
-        ┌────────────────────────────┼┼┼┼┼─────────────────────────────────────┐
-        ▼                            │││││                                     │
-/longitudinal_cmd ──┐                │││││             /locked_obstacle_markers
-                    ▼                │││││             /car_blocking_window_markers
-/planning/locked_obstacle_state ←─── │││││ ←────► /obstacle_roi_debug, /obstacle_roi/event_xy
-                                     ▼▼▼▼▼          /parking/sign (oneshot, latched)
+                                    ▼▼▼▼▼▼
+        ┌──────────────────────────────────────────────────────────────────────┐
+        ▼                                                                      │
+/longitudinal_cmd                                /locked_obstacle_markers
+/planning/locked_obstacle_state                  /car_blocking_window_markers
+/parking/sign (oneshot, latched)                 /obstacle_roi_debug, /obstacle_roi/event_xy
 ```
 
 ### 0.4 외부 의존
@@ -81,6 +82,7 @@ src/perception_2/scripts/obstacle_roi_filter/
 - **`/control_path`** — global_planning_node 발행 (patch 반영된 path)
 - **`/global_pose`** — lane_pf_localizer 발행 (~30 Hz)
 - **`/in_lane_change_zone`** — global_planning_node 발행 (PathProgressTracker, ~30 Hz)
+- **`/in_highway_zone`** (2026-04-30 추가) — global_planning_node 발행 (PathProgressTracker, ~30 Hz). 표지판 감지 fallback 으로 highway_mode 자동 ON/OFF
 - **`seame_msgs`** — `LongitudinalCommand`, `ObstacleState`, `TrackedObjectArray` 등
 
 ---
@@ -109,6 +111,7 @@ src/perception_2/scripts/obstacle_roi_filter/
 | `pf_pose_topic` | `/global_pose` | 차량 pose 입력 |
 | `traffic_color_topic` | `/traffic_color_nearest` | 신호등 색깔 |
 | `lane_change_zone_bool_topic` | `/in_lane_change_zone` | **Zone SSOT** (global_planning 발행) |
+| `highway_zone_bool_topic` (2026-04-30 추가) | `/in_highway_zone` | **Highway zone SSOT** (global_planning 발행). 빈 문자열이면 구독 disable → 표지판 단독 동작 |
 | `tracked_objects_topic` | `/perception/tracked_objects` | tracking_node 발행 (use_tracked_objects=true 시) |
 | `control_lookahead_state_topic` | `/control/lookahead_state` | (현재 발행자 없음) |
 | `path_topic` | `""` | (legacy alias) |
@@ -118,6 +121,7 @@ src/perception_2/scripts/obstacle_roi_filter/
 | Parameter | Default | 의미 |
 |-----------|---------|------|
 | `lane_change_zone_bool_timeout_sec` | 0.5 s | Bool 미수신/stale 시 valid=False |
+| `highway_zone_bool_timeout_sec` (2026-04-30 추가) | 0.5 s | Highway Bool 미수신/stale 시 valid=False → zone fallback 비활성 (표지판 단독). global_pose 끊김 등 비정상 상황 보호 |
 | `pose_sync_tolerance_sec` | 0.15 s | detection stamp 와 가장 가까운 pose 허용 시차 |
 | `pose_buffer_sec` | 2.0 s | pose buffer 깊이 |
 
@@ -617,6 +621,14 @@ yolo det → ① class id → ② score
 | `crosswalk_target_speed` | 20.0 cm/s | 횡단보도 통과 속도 |
 | `highway_target_speed` | 45.0 cm/s | highway 모드 속도 |
 
+**2026-04-30 — Highway zone fallback 추가**: highway_mode 전환은 이제 두 source 의 OR.
+- 표지판 hit (`highway_enter_class_ids`/`highway_exit_class_ids`) — 즉시 반응 (기존)
+- `/in_highway_zone` Bool topic 의 rising/falling edge — path 기반 fallback (신규).
+  - global_planning 의 `PathProgressTracker` 가 차량의 nearest path index 가 yaml `highway_node_ranges` 안일 때 true.
+  - 표지판 enter 를 못 잡아도 zone 진입 시 자동 ON, exit 를 못 잡아도 zone 이탈 시 자동 OFF.
+  - `highway_node_ranges: ""` 또는 Bool topic stale 일 때는 zone fallback 비활성 → 표지판 단독 동작 (기존과 동일).
+- 자세한 분기 로직: §5.10 step 13.
+
 ### 1.10 Parking sign
 
 | Parameter | Default | 의미 |
@@ -683,6 +695,7 @@ dataclass. obstacle_roi_filter 의 의사결정 상태머신을 한 곳에 집�
 - **locked obstacle 류**: locked_obstacle_active, locked_track_id, locked_s_obs, locked_d_obs, locked_x/y/z, locked_yaw, locked_seen_count, locked_confirmed, locked_passed, locked_obstacle_stale, original_lane_*
 - **detection 결과**: lane_change_detected, pedestrian_on_path, stop_sign_detected, traffic_light_detected, traffic_light_color, crosswalk_detected, parking_detected, highway_*_detected
 - **Zone**: path_in_lane_change_zone, path_state_zone_valid (Bool subscription 결과)
+- **Highway zone** (2026-04-30 추가): path_in_highway_zone, path_highway_zone_valid (Bool subscription 결과), `_highway_zone_was_active` (rising/falling edge 감지용 직전 frame 상태). 셋 다 `reset_on_no_path` 에서 False 로 reset
 - **Progress**: car_s, _has_car_s
 - **Timing**: _lane_change_true_start_ns, _mission_event_*_ns, _stop_active_until_ns, _stop_ignore_until_ns, _stop_hold_reason, _crosswalk_release_s, _crosswalk_active_until_ns, _blocking_confirmed_last_ns
 
@@ -751,6 +764,7 @@ ROS Time → nanoseconds 변환.
    - `_locked_obstacle_history` — viz 누적 마커
    - `_static_blocking_reference_loaded`, `_ignore_blocking_reference_topic` — static path mode
    - `_lane_change_zone_bool`, `_last_lane_change_zone_bool_ns` — Zone SSOT (`/in_lane_change_zone`)
+   - `_highway_zone_bool`, `_last_highway_zone_bool_ns` (2026-04-30 추가) — Highway zone SSOT (`/in_highway_zone`)
    - `_lookahead_state`, `_last_lookahead_state_ns` — (옵션, 현재 dead)
    - `pf_pose`, `_pose_buffer` (deque) — pose buffer (detection stamp sync 용)
    - `_event_last_pub_ns` — quantized event cooldown 캐시
@@ -759,6 +773,7 @@ ROS Time → nanoseconds 변환.
 7. **Subscriber** 생성:
    - blocking reference path (`Path`, transient_local QoS) - 옵션
    - `/in_lane_change_zone` (Bool, depth=10) — Zone SSOT
+   - `/in_highway_zone` (Bool, depth=10) — Highway zone SSOT (2026-04-30 추가). topic 이름이 빈 문자열이면 구독 생략
    - `/control/lookahead_state` (옵션, 현재 publisher 없음)
    - `/global_pose` (PoseStamped)
    - `/traffic_color_nearest` (Int32)
@@ -789,6 +804,16 @@ Bool topic 의 freshness 체크:
 - 정상 → (`_lane_change_zone_bool`, True)
 
 `set_path_lane_change_zone()` 으로 state 갱신은 timer + detection callback 둘 다.
+
+#### `_highway_zone_bool_cb(msg: Bool)` (2026-04-30 추가)
+
+`/in_highway_zone` 수신. `_highway_zone_bool` + 시각 저장. lane_change zone 콜백과 동일 패턴.
+
+#### `_path_highway_zone_status(now_ns) → (in_highway_zone, valid)` (2026-04-30 추가)
+
+Highway Bool topic 의 freshness 체크. 미수신/stale → (False, False). lane_change zone status 와 동일 로직, 별도 timeout 파라미터 (`highway_zone_bool_timeout_sec`) 사용.
+
+`set_path_highway_zone()` 으로 state 갱신은 detection callback 시점 + evaluate timer 둘 다 — lane_change zone 과 같은 패턴 (timer 의 stale 값 race 방지).
 
 ### 3.4 Control lookahead reference (옵션, 현재 dead)
 
@@ -1068,6 +1093,10 @@ state.traffic_light_color 업데이트.
 
 zone Bool 결과 + freshness 를 state 에 반영.
 
+#### `set_path_highway_zone(in_highway_zone, valid)` (2026-04-30 추가)
+
+highway zone Bool 결과 + freshness 를 state 에 반영. `path_in_highway_zone`, `path_highway_zone_valid` 두 필드만 갱신 (rising/falling edge 감지용 `_highway_zone_was_active` 는 `apply_hits` 끝에서만 갱신해 한 frame 안의 race 를 막는다).
+
 ### 5.7 `clear_locked_obstacle()` ([L152](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L152))
 
 locked_* 필드 모두 0/False reset.
@@ -1100,7 +1129,31 @@ vehicle obstacle 의 정보 (track_id, s_obs, d_obs, x, y, length, width, yaw, e
 10. path_obstacle 시 `pedestrian_hold_sec` 동안 STOP 보장
 11. crosswalk_active 셋업 + crosswalk_release_s 갱신 (직진 max)
 12. lane_change_true_start_ns 추적 (latch)
-13. highway_enter/exit 시 mission event 발행
+13. **Highway mode 전환** (2026-04-30 변경): 표지판 hit OR zone rising/falling edge:
+    ```python
+    zone_active = st.path_highway_zone_valid and st.path_in_highway_zone
+    zone_rising  = zone_active and not st._highway_zone_was_active
+    zone_falling = (not zone_active) and st._highway_zone_was_active
+
+    # ON: 표지판 OR zone 진입 edge (idempotent)
+    if hits.highway_enter_hit or zone_rising:
+        if not st.highway_mode:
+            st.highway_mode = True
+            self._set_mission_event(3, now_ns, cfg)
+    # OFF: 표지판 OR zone 이탈 edge
+    if hits.highway_exit_hit or zone_falling:
+        if st.highway_mode:
+            st.highway_mode = False
+            self._set_mission_event(4, now_ns, cfg)
+    st._highway_zone_was_active = zone_active   # 마지막에 갱신 (edge 정의)
+    ```
+
+    핵심:
+    - **OR 결합**: 4 가지 케이스 모두 커버 (enter 표지판/exit 표지판/둘 다 미감지/zone 미설정).
+    - **Edge 기반**: zone 안에 머무는 동안 매 tick 재진입 안 함. mission_event 중복 방지.
+    - **Idempotent guard** (`if not st.highway_mode`): 표지판과 zone 이 같은 frame 에 동시 발화해도 mission_event 가 한 번만 publish.
+    - **Valid 가드**: `path_highway_zone_valid=False` (Bool stale/미설정) → `zone_active=False` → 표지판 단독 동작 (기존 동작과 100% 동일). `highway_node_ranges: ""` 인 경우 `/in_highway_zone` 이 항상 false 라 fallback 비활성.
+    - **Backward compat**: yaml 의 `highway_node_ranges` 와 `highway_zone_bool_topic` 둘 중 하나만 비어 있어도 자연스럽게 fallback off.
 
 ### 5.11 `apply_detection_timeout(now_ns, last_det_ns, cfg)` ([L367](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L367))
 

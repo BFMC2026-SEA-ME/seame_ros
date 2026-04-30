@@ -3,10 +3,18 @@ title: global_planning.cpp 코드 리뷰 — 함수별/파라미터별 상세 �
 target_file: src/planning/src/global_planning.cpp
 launch_file: launch/bfmc_global_follow.launch.py
 date: 2026-04-27
+last_updated: 2026-04-30
 status: bfmc_global_follow.launch.py 기준
 ---
 
 # global_planning.cpp 코드 리뷰
+
+## 변경 이력
+
+| 일자 | 변경 | 영향 섹션 |
+|------|------|----------|
+| 2026-04-27 | 최초 작성 | 전체 |
+| 2026-04-30 | **Highway zone fallback 추가** — `PathProgressTracker` 가 `lane_change_node_ranges` + `highway_node_ranges` 두 zone 동시 추적. `on_pose` 반환을 `pair<bool,bool>` → `ZoneResult{in_lane_change_zone, in_highway_zone, valid}` 로 변경. `node_in_any_range` 를 ranges 인자 받는 static 일반화. `/in_highway_zone` (Bool) publisher 추가. yaml `highway_node_ranges` 신규 파라미터 (sim: `"444 462 483 501 464 482 502 520"`, lab: `"48 60"`). 빈 문자열일 때는 항상 false라 기존 동작 100% 유지. 상세 계획: [`highway_zone_plan.md`](highway_zone_plan.md). | §0, §0.2, §1.2, §2.2, §3.4, §3.9, §4.2, §4.10, §5.1 |
 
 ## 0. 개요
 
@@ -17,7 +25,7 @@ status: bfmc_global_follow.launch.py 기준
 3. **Default mode connector** — 차량 manual/GPS 시작 위치를 cached_path_ 시작점에 연결하는 입경로 (entry connector) 자동 생성
 4. **Path 발행** — `/global_path` (CSV 원본, 불변), `/control_path` (제어용, patch 반영)
 5. **In-process patch** — 차량 앞 장애물 (`/planning/locked_obstacle_state`) 받아 selected_path_ 위에 lateral shift window 생성/관리
-6. **PathProgressTracker (zone)** — 매 pose 마다 cached_path_ 안 nearest index 계산해 `/in_lane_change_zone` (Bool) 발행 (edge_tracker 흡수)
+6. **PathProgressTracker (zone)** — 매 pose 마다 cached_path_ 안 nearest index 계산해 `/in_lane_change_zone` 와 `/in_highway_zone` (Bool) 두 zone 동시 발행 (edge_tracker 흡수). 두 번째 zone 은 표지판 감지 실패 시에도 path 진행으로 highway_mode 자동 ON/OFF 시키는 fallback (2026-04-30 추가)
 7. **모드 전환** — Default / ClickNode / Local / Parking 모드 + lane_change / parking 이벤트 토픽
 
 ### 0.1 launch 파일 (bfmc_global_follow.launch.py) 에서 주입되는 파라미터 source
@@ -28,7 +36,7 @@ global_planning_node 는 3 개 파라미터 source 를 받음:
 |--------|------|------|
 | **`config_bfmc.yaml`** | `src/Params/config_bfmc.yaml` (top-level keys) | global_planning + global_control 공용 설정. yaml `load_config()` 가 `config_file` 파라미터로 받은 경로에서 직접 파싱 |
 | **`obstacle_path_patcher.yaml`** | `src/Params/obstacle_path_patcher.yaml` (`/**:` ros__parameters) | in-process patch 파라미터 (이전 patcher 노드 yaml 이식) |
-| **`sim_lane_change.yaml` / `lab_lane_change.yaml`** | `src/Params/{sim,lab}_lane_change.yaml` (`global_planning_node:` ros__parameters) | PathProgressTracker zone 파라미터 + lane_change_node_ranges. launch arg `lane_change_params_file` 로 sim↔lab 전환 |
+| **`sim_lane_change.yaml` / `lab_lane_change.yaml`** | `src/Params/{sim,lab}_lane_change.yaml` (`global_planning_node:` ros__parameters) | PathProgressTracker zone 파라미터 + `lane_change_node_ranges` + `highway_node_ranges`. launch arg `lane_change_params_file` 로 sim↔lab 전환. yaml 명칭은 lane_change 시절 그대로 유지 (highway zone 도 같은 트래커 + 같은 파일에 모음) |
 
 ### 0.2 토픽 그래프
 
@@ -37,7 +45,8 @@ global_planning_node 는 3 개 파라미터 source 를 받음:
 /global_pose ──┐                          ├── /global_path (cached_path_, 불변)
 /odometry/filtered                         ├── /control_path (selected_path_ or patch)
 /gps (use_gps=true 시)                    ├── /in_lane_change_zone (Bool, ~30Hz)
-/global_planning/goal_node_id              ├── /global_planning/start_goal (latched String)
+/global_planning/goal_node_id              ├── /in_highway_zone     (Bool, ~30Hz)
+                                           ├── /global_planning/start_goal (latched String)
 /local_path (planning_mode=local)          └── /global_planning/start_goal_markers (옵션)
 /lane_change_started, /lane_return_completed
 /parking/mode_enter, /parking/mode_exit
@@ -81,7 +90,8 @@ global_planning_node 는 3 개 파라미터 source 를 받음:
 | `zone_window_size` | 80 | windowed nearest search 반경 (prev_index ± window) |
 | `zone_jump_max` | 80 | 인접 frame 간 인덱스 점프 최대값 (clamp) |
 | `zone_reacquire_dist_threshold` | 1.0 m | nearest 거리가 이보다 크면 global search 로 재탐색 |
-| `lane_change_node_ranges` | `""` | "151 163 165 176 ..." 형식의 pair 시퀀스. cached_node_ids[idx] 가 어느 [start,end] 안에 있으면 zone=true |
+| `lane_change_node_ranges` | `""` | "151 163 165 176 ..." 형식의 pair 시퀀스. cached_node_ids[idx] 가 어느 [start,end] 안에 있으면 in_lane_change_zone=true. 빈 문자열이면 zone 항상 false (warn 로그) |
+| `highway_node_ranges` (2026-04-30 추가) | `""` | 동일 포맷의 highway 구간 pair 시퀀스. cached_node_ids[idx] 멤버십 → in_highway_zone=true. 빈 문자열이면 zone 항상 false (info 로그). 현재 sim 기본값: `"444 462 483 501 464 482 502 520"`, lab 기본값: `"48 60"` |
 
 ### 1.3 Patch 파라미터 — **`obstacle_path_patcher.yaml`** 의 `/**:` 블록
 
@@ -166,16 +176,24 @@ class PathProgressTracker {
     int    jump_max{80};
     double reacquire_dist_threshold{1.0};
     std::vector<std::pair<int, int>> lane_change_node_ranges;
+    std::vector<std::pair<int, int>> highway_node_ranges;     // 2026-04-30 추가
+  };
+  struct ZoneResult {                                          // 2026-04-30 추가
+    bool in_lane_change_zone{false};
+    bool in_highway_zone{false};
+    bool valid{false};
   };
   void set_config(const Config& cfg);
   void set_path(const std::vector<Point>& pts, const std::vector<int>& node_ids);
   bool empty() const;
-  std::pair<bool, bool> on_pose(double x, double y);  // (in_zone, valid)
+  ZoneResult on_pose(double x, double y);                      // 반환 타입 변경
 private:
   std::pair<int, double> find_nearest_index(double x, double y) const;
   std::pair<int, double> global_search(double x, double y) const;
   std::pair<int, double> window_search(double x, double y, int start, int end) const;
-  bool node_in_any_range(int node_id) const;
+  static bool node_in_any_range(                               // ranges 인자 받는 일반화
+    int node_id,
+    const std::vector<std::pair<int, int>>& ranges);
   Config cfg_;
   std::vector<Point> points_;
   std::vector<int> node_ids_;
@@ -187,7 +205,10 @@ private:
 1. `find_nearest_index`: prev_index 가 있으면 ±window_size 윈도우 검색, 없으면 global_search
 2. nearest 거리가 `reacquire_dist_threshold` 초과 시 global_search 로 재탐색
 3. `prev_index` 와 차이가 `jump_max` 초과 시 clamp
-4. `cached_node_ids_[idx]` 의 node_id 가 `lane_change_node_ranges` 안에 있으면 in_zone=true
+4. `cached_node_ids_[idx]` 의 node_id 를 두 ranges 에 각각 멤버십 체크:
+   - `lane_change_node_ranges` 안 → `in_lane_change_zone=true`
+   - `highway_node_ranges` 안 → `in_highway_zone=true`
+5. `ZoneResult{in_lc, in_hw, valid=true}` 반환. on_pose 호출부 (on_start_pose) 가 두 zone 각각 별도 Bool topic 으로 발행
 
 ### 2.3 GlobalPlanningNode (메인 클래스, [L429-3540](src/planning/src/global_planning.cpp#L429))
 
@@ -225,6 +246,7 @@ private:
 - `latest_locked_obstacle_` — 가장 최근 받은 ObstacleState
 - `last_locked_obstacle_stamp_` — 수신 시각
 - `in_lane_change_zone_` — PathProgressTracker 가 매 pose 마다 갱신. `patch_stop_outside_zone_enabled_` 게이트로 patch 활성 조건
+- `in_highway_zone_` (2026-04-30 추가) — PathProgressTracker 가 매 pose 마다 갱신. node 가 `highway_node_ranges` 안일 때 true. `/in_highway_zone` Bool 토픽으로 외부 노드 (obstacle_roi_filter) 가 사용해 highway_mode 자동 ON/OFF (표지판 fallback)
 
 ### 3.5 PathProgressTracker
 - `path_progress_tracker_` — 위 클래스 인스턴스
@@ -250,7 +272,7 @@ private:
 - `has_external_start_pose_` — `/global_pose` 가 한 번이라도 왔는지 (없으면 odom→map 변환으로 fallback)
 
 ### 3.9 ROS handles
-- `path_pub_`, `control_path_pub_`, `in_lane_change_zone_pub_`, `start_goal_pub_`, `start_goal_marker_pub_`
+- `path_pub_`, `control_path_pub_`, `in_lane_change_zone_pub_`, `in_highway_zone_pub_` (2026-04-30 추가), `start_goal_pub_`, `start_goal_marker_pub_`
 - `start_pose_sub_`, `gps_pose_sub_`, `goal_sub_`, `local_path_sub_`, `lane_change_started_sub_`, `lane_return_completed_sub_`, `parking_mode_enter_sub_`, `parking_mode_exit_sub_`, `odom_sub_`, `locked_obstacle_sub_`
 - `static_tf_broadcaster_`
 - `timer_` (2 Hz `on_timer`), `retry_timer_` (1 Hz, 그래프 로드 재시도), `replan_timer_` (옵션, 주기적 replan)
@@ -285,12 +307,13 @@ private:
    - `/global_path` (transient_local + reliable, KeepLast(1))
    - `/control_path` (동일)
    - `/in_lane_change_zone` (KeepLast(10))
+   - `/in_highway_zone` (KeepLast(10)) — 2026-04-30 추가
    - `/global_planning/start_goal` (transient_local + reliable, latched String)
    - `/global_planning/start_goal_markers` (옵션)
 6. **Subscriber** 생성:
    - start_pose, gps (옵션), goal, local_path, lane_change_started, lane_return_completed, parking_mode_*, odom
    - `/planning/locked_obstacle_state` (KeepLast(20), reliable) — in-process patch 입력
-7. **PathProgressTracker config** 로드: `zone_window_size`, `zone_jump_max`, `zone_reacquire_dist_threshold`, `lane_change_node_ranges`
+7. **PathProgressTracker config** 로드: `zone_window_size`, `zone_jump_max`, `zone_reacquire_dist_threshold`, `lane_change_node_ranges`, `highway_node_ranges` (2026-04-30 추가). `parse_node_ranges()` 헬퍼는 두 파라미터에 동일하게 사용. 빈 문자열일 때 lane_change 는 WARN, highway 는 INFO 로그 (highway 는 zone fallback 미설정이 정상 케이스이기 때문)
 8. **Patch 파라미터** 로드 (위 §1.3 표 그대로)
 9. **Timer** 생성:
    - `timer_` — 2 Hz `on_timer` (PUBLISH_RATE_HZ=2.0)
@@ -576,15 +599,24 @@ parking 종료. 이전 모드로 복귀.
 3. Default mode 시 connector resolution 진행:
    - `default_connector_resolved_=false` → `prepare_default_mode_entry_resolution()`
    - `maybe_finish_default_entry_connector()`
-4. **Zone 계산 + 발행** (PathProgressTracker 흡수):
+4. **Zone 계산 + 발행** (PathProgressTracker 흡수, 2026-04-30 highway zone 동시 발행):
    ```cpp
    if (!path_progress_tracker_.empty()) {
-     auto res = path_progress_tracker_.on_pose(x, y);
-     in_lane_change_zone_ = res.first;
-     std_msgs::msg::Bool zone_msg; zone_msg.data = res.first;
+     const auto res = path_progress_tracker_.on_pose(
+       msg->pose.position.x, msg->pose.position.y);
+     in_lane_change_zone_ = res.in_lane_change_zone;
+     in_highway_zone_     = res.in_highway_zone;
+
+     std_msgs::msg::Bool zone_msg;
+     zone_msg.data = res.in_lane_change_zone;
      in_lane_change_zone_pub_->publish(zone_msg);
+
+     std_msgs::msg::Bool hw_msg;
+     hw_msg.data = res.in_highway_zone;
+     in_highway_zone_pub_->publish(hw_msg);
    }
    ```
+   두 zone 은 같은 nearest path index 결과를 공유 — 검색은 한 번만 발생하고 멤버십 체크만 두 번. node_id ∈ ranges 검사이므로 cost 무시 가능.
 
 #### `on_gps_pose(msg)` ([L3255](src/planning/src/global_planning.cpp#L3255))
 
@@ -663,8 +695,8 @@ main publish loop. 2 Hz.
    └─ path_progress_tracker_.set_path(cached_path_, cached_node_ids_)
 6. /global_pose 첫 수신:
    ├─ on_start_pose: latest_start_pose_ = msg
-   └─ path_progress_tracker_.on_pose() → /in_lane_change_zone publish
-7. 차량 이동 → /global_pose ~30Hz → zone publish ~30Hz
+   └─ path_progress_tracker_.on_pose() → /in_lane_change_zone + /in_highway_zone publish
+7. 차량 이동 → /global_pose ~30Hz → 두 zone publish ~30Hz
 8. 차량이 path_start 부근 도달:
    ├─ maybe_finish_default_entry_connector() 게이트 통과
    ├─ default_connector_active_=false (selected_path_ 그대로 유지)
