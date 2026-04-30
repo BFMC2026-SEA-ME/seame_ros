@@ -9,7 +9,6 @@ from launch_ros.actions import Node
 def generate_launch_description() -> LaunchDescription:
     pkg_share = Path(__file__).resolve().parent.parent
     simple_config = str(pkg_share / "config" / "simple_parking_real.yaml")
-    topics_config = str(pkg_share / "config" / "topics_real.yaml")
 
     orchestrator = Node(
         package="parking_system",
@@ -23,14 +22,14 @@ def generate_launch_description() -> LaunchDescription:
         executable="vehicle_detector.py",
         name="vehicle_detector",
         output="screen",
-        parameters=[topics_config],
+        parameters=[simple_config],
     )
     adapter = Node(
         package="parking_system",
         executable="legacy_command_to_ackermann.py",
         name="legacy_command_to_ackermann",
         output="screen",
-        parameters=[topics_config, simple_config],
+        parameters=[simple_config],
     )
 
     return LaunchDescription(
