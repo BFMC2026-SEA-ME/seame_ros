@@ -182,12 +182,14 @@ class SimpleParkingOrchestrator(Node):
                 0.5,
             ],
             "use_park_in_post_steps": True,
+            "park_in_post_wait_sec": 0.0,
             "park_in_to_park_out_wait_sec": 3.0,
             "park_out_pre_steps": [
                 0.0,
                 -10.0,
                 1.0,
             ],
+            "park_out_path_wait_sec": 0.0,
             "park_out_steps": [
                 0.0,
                 0.00,
@@ -303,11 +305,17 @@ class SimpleParkingOrchestrator(Node):
         self.use_park_in_post_steps = bool(
             self.get_parameter("use_park_in_post_steps").value
         )
+        self.park_in_post_wait_sec = float(
+            self.get_parameter("park_in_post_wait_sec").value
+        )
         self.park_in_to_park_out_wait_sec = float(
             self.get_parameter("park_in_to_park_out_wait_sec").value
         )
         self.park_out_pre_steps = self._parse_step_triples(
             self._parameter_list_value("park_out_pre_steps"), "park_out_pre_steps"
+        )
+        self.park_out_path_wait_sec = float(
+            self.get_parameter("park_out_path_wait_sec").value
         )
         self.park_out_steps = self._parse_step_triples(
             self._parameter_list_value("park_out_steps"), "park_out_steps"
@@ -1024,6 +1032,24 @@ class SimpleParkingOrchestrator(Node):
         if self.use_park_in_post_steps and self.park_in_post_steps:
             self.state = State.PARK_IN_POST_MOVE
             self.control_pause_pub.publish(Bool(data=True))
+            if self.park_in_post_wait_sec > 0.0:
+                self.get_logger().info(
+                    f"Park IN complete -> zero-control wait {self.park_in_post_wait_sec:.1f}s before post park-in move"
+                )
+                self._run_sequence(
+                    [(0.0, 0.0, self.park_in_post_wait_sec)],
+                    self._start_park_in_post_steps,
+                )
+                return
+            self._start_park_in_post_steps()
+            return
+
+        self._begin_wait_park_out()
+
+    def _start_park_in_post_steps(self):
+        self.state = State.PARK_IN_POST_MOVE
+        self.control_pause_pub.publish(Bool(data=True))
+        if self.park_in_post_steps:
             self.get_logger().info(
                 f"Park IN complete -> run post park-in hardcoded move: {self.park_in_post_steps}"
             )
@@ -1052,7 +1078,22 @@ class SimpleParkingOrchestrator(Node):
             self.get_logger().info(
                 f"Run pre park-out hardcoded move before path park-out: {self.park_out_pre_steps}"
             )
-            self._run_sequence(self.park_out_pre_steps, self._start_park_out_path)
+            self._run_sequence(self.park_out_pre_steps, self._begin_park_out_path)
+            return
+
+        self._begin_park_out_path()
+
+    def _begin_park_out_path(self):
+        if self.park_out_path_wait_sec > 0.0:
+            self.state = State.PARK_OUT_PRE_MOVE
+            self.control_pause_pub.publish(Bool(data=True))
+            self.get_logger().info(
+                f"Zero-control wait {self.park_out_path_wait_sec:.1f}s before path park-out"
+            )
+            self._run_sequence(
+                [(0.0, 0.0, self.park_out_path_wait_sec)],
+                self._start_park_out_path,
+            )
             return
 
         self._start_park_out_path()
