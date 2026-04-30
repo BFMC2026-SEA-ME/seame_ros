@@ -322,6 +322,13 @@ public:
     int    jump_max{80};
     double reacquire_dist_threshold{1.0};
     std::vector<std::pair<int, int>> lane_change_node_ranges;
+    std::vector<std::pair<int, int>> highway_node_ranges;
+  };
+
+  struct ZoneResult {
+    bool in_lane_change_zone{false};
+    bool in_highway_zone{false};
+    bool valid{false};
   };
 
   void set_config(const Config& cfg) { cfg_ = cfg; }
@@ -336,20 +343,20 @@ public:
 
   bool empty() const { return points_.empty(); }
 
-  // returns (in_lane_change_zone, valid)
-  std::pair<bool, bool> on_pose(double x, double y)
+  // returns ZoneResult{in_lane_change_zone, in_highway_zone, valid}
+  ZoneResult on_pose(double x, double y)
   {
-    if (points_.empty()) return {false, false};
+    if (points_.empty()) return {false, false, false};
 
     auto nearest = find_nearest_index(x, y);
     int idx = nearest.first;
     double dist2 = nearest.second;
-    if (idx < 0) return {false, false};
+    if (idx < 0) return {false, false, false};
 
     const double dist = std::sqrt(dist2);
     if (cfg_.reacquire_dist_threshold > 0.0 && dist > cfg_.reacquire_dist_threshold) {
       auto g = global_search(x, y);
-      if (g.first < 0) return {false, false};
+      if (g.first < 0) return {false, false, false};
       idx = g.first;
     }
 
@@ -367,8 +374,11 @@ public:
     if (!node_ids_.empty() && node_ids_.size() == points_.size()) {
       node_id = node_ids_[static_cast<size_t>(idx)];
     }
-    const bool in_zone = (node_id >= 0) && node_in_any_range(node_id);
-    return {in_zone, true};
+    const bool in_lc = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.lane_change_node_ranges);
+    const bool in_hw = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.highway_node_ranges);
+    return {in_lc, in_hw, true};
   }
 
 private:
@@ -409,9 +419,11 @@ private:
     return {best_idx, best_d2};
   }
 
-  bool node_in_any_range(int node_id) const
+  static bool node_in_any_range(
+    int node_id,
+    const std::vector<std::pair<int, int>>& ranges)
   {
-    for (const auto& r : cfg_.lane_change_node_ranges) {
+    for (const auto& r : ranges) {
       if (r.first <= node_id && node_id <= r.second) return true;
     }
     return false;
@@ -470,6 +482,8 @@ public:
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     in_lane_change_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
       "/in_lane_change_zone", rclcpp::QoS(10));
+    in_highway_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
+      "/in_highway_zone", rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
     if (publish_start_goal_markers_) {
@@ -534,6 +548,20 @@ public:
           oss << "[" << r.first << "," << r.second << "] ";
         }
         RCLCPP_INFO(get_logger(), "lane_change_node_ranges: %s", oss.str().c_str());
+      }
+      const std::string hw_ranges_str =
+        declare_parameter<std::string>("highway_node_ranges", "");
+      tcfg.highway_node_ranges = parse_node_ranges(hw_ranges_str);
+      if (tcfg.highway_node_ranges.empty()) {
+        RCLCPP_INFO(get_logger(),
+          "highway_node_ranges is empty — in_highway_zone will always be false. "
+          "highway_mode은 표지판 감지에만 의존합니다.");
+      } else {
+        std::ostringstream oss;
+        for (const auto& r : tcfg.highway_node_ranges) {
+          oss << "[" << r.first << "," << r.second << "] ";
+        }
+        RCLCPP_INFO(get_logger(), "highway_node_ranges: %s", oss.str().c_str());
       }
       path_progress_tracker_.set_config(tcfg);
     }
@@ -3245,10 +3273,14 @@ private:
     if (!path_progress_tracker_.empty()) {
       const auto res = path_progress_tracker_.on_pose(
         msg->pose.position.x, msg->pose.position.y);
-      in_lane_change_zone_ = res.first;
+      in_lane_change_zone_ = res.in_lane_change_zone;
+      in_highway_zone_ = res.in_highway_zone;
       std_msgs::msg::Bool zone_msg;
-      zone_msg.data = res.first;
+      zone_msg.data = res.in_lane_change_zone;
       in_lane_change_zone_pub_->publish(zone_msg);
+      std_msgs::msg::Bool hw_msg;
+      hw_msg.data = res.in_highway_zone;
+      in_highway_zone_pub_->publish(hw_msg);
     }
   }
 
@@ -3609,6 +3641,7 @@ private:
   seame_msgs::msg::ObstacleState::SharedPtr latest_locked_obstacle_;
   rclcpp::Time last_locked_obstacle_stamp_{0, 0, RCL_ROS_TIME};
   bool in_lane_change_zone_{false};
+  bool in_highway_zone_{false};
 
   // PathProgressTracker (edge_tracker 흡수)
   PathProgressTracker path_progress_tracker_;
@@ -3692,6 +3725,7 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_lane_change_zone_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_highway_zone_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;

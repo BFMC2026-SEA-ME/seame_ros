@@ -176,6 +176,9 @@ class ObstacleRoiFilter(Node):
         # Zone SSOT: /in_lane_change_zone (Bool) topic 단일 source.
         self._lane_change_zone_bool = None
         self._last_lane_change_zone_bool_ns = 0
+        # Highway zone SSOT: /in_highway_zone (Bool). 표지판 감지 fallback용.
+        self._highway_zone_bool = None
+        self._last_highway_zone_bool_ns = 0
         self._lookahead_state = None
         self._last_lookahead_state_ns = 0
         self.pf_pose = None
@@ -245,6 +248,19 @@ class ObstacleRoiFilter(Node):
             )
             self.get_logger().info(
                 f"Zone SSOT enabled: subscribing to {lane_change_zone_bool_topic}"
+            )
+        highway_zone_bool_topic = str(
+            self.cfg.highway_zone_bool_topic
+        ).strip()
+        if highway_zone_bool_topic:
+            self.create_subscription(
+                Bool,
+                highway_zone_bool_topic,
+                self._highway_zone_bool_cb,
+                10,
+            )
+            self.get_logger().info(
+                f"Highway zone SSOT enabled: subscribing to {highway_zone_bool_topic}"
             )
         if self.use_control_lookahead_reference:
             lookahead_topic = str(self.control_lookahead_state_topic).strip()
@@ -395,6 +411,19 @@ class ObstacleRoiFilter(Node):
         if bool_timeout_sec > 0.0 and age_ns > int(bool_timeout_sec * 1e9):
             return False, False
         return bool(self._lane_change_zone_bool), True
+
+    def _highway_zone_bool_cb(self, msg: Bool):
+        self._highway_zone_bool = bool(msg.data)
+        self._last_highway_zone_bool_ns = self.get_clock().now().nanoseconds
+
+    def _path_highway_zone_status(self, now_ns: int) -> tuple[bool, bool]:
+        bool_timeout_sec = float(self.cfg.highway_zone_bool_timeout_sec)
+        if self._last_highway_zone_bool_ns <= 0:
+            return False, False
+        age_ns = now_ns - self._last_highway_zone_bool_ns
+        if bool_timeout_sec > 0.0 and age_ns > int(bool_timeout_sec * 1e9):
+            return False, False
+        return bool(self._highway_zone_bool), True
 
     def _control_lookahead_state_cb(self, msg):
         self._lookahead_state = msg
@@ -2104,6 +2133,10 @@ class ObstacleRoiFilter(Node):
         # zone 값을 읽어 lane_change_needed가 False로 잘못 계산되는 것을 방지.
         in_zone, zone_valid = self._path_lane_change_zone_status(now_ns)
         self.state.set_path_lane_change_zone(in_lane_change_zone=in_zone, valid=zone_valid)
+        in_hw_zone, hw_zone_valid = self._path_highway_zone_status(now_ns)
+        self.state.set_path_highway_zone(
+            in_highway_zone=in_hw_zone, valid=hw_zone_valid
+        )
         detections = msg.detections or []
         pose_for_sync = self._resolve_pose_for_stamp(msg.header.stamp)
         # detection stamp와 동기화된 pose를 우선 사용 — 기존 코드는 항상 최신 pf_pose를
@@ -2424,6 +2457,10 @@ class ObstacleRoiFilter(Node):
         self.state.set_path_lane_change_zone(
             in_lane_change_zone=in_lane_change_zone,
             valid=zone_valid,
+        )
+        in_hw_zone, hw_zone_valid = self._path_highway_zone_status(now_ns)
+        self.state.set_path_highway_zone(
+            in_highway_zone=in_hw_zone, valid=hw_zone_valid
         )
         self._publish_locked_obstacle_markers(now.to_msg())
         self._publish_car_blocking_window_markers(now.to_msg(), now_ns)

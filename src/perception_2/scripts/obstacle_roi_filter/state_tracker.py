@@ -88,6 +88,9 @@ class FilterState:
     highway_exit_detected: bool = False
     path_in_lane_change_zone: bool = False
     path_state_zone_valid: bool = False
+    path_in_highway_zone: bool = False
+    path_highway_zone_valid: bool = False
+    _highway_zone_was_active: bool = False
 
     car_s: float = 0.0
     _has_car_s: bool = False
@@ -134,6 +137,9 @@ class StateTracker:
         st.traffic_light_stop_active = False
         st.path_in_lane_change_zone = False
         st.path_state_zone_valid = False
+        st.path_in_highway_zone = False
+        st.path_highway_zone_valid = False
+        st._highway_zone_was_active = False
         st._lane_change_true_start_ns = 0
         st._blocking_confirmed_last_ns = 0
         self.clear_locked_obstacle()
@@ -148,6 +154,13 @@ class StateTracker:
         st = self.state
         st.path_in_lane_change_zone = bool(in_lane_change_zone)
         st.path_state_zone_valid = bool(valid)
+
+    def set_path_highway_zone(
+        self, *, in_highway_zone: bool, valid: bool
+    ) -> None:
+        st = self.state
+        st.path_in_highway_zone = bool(in_highway_zone)
+        st.path_highway_zone_valid = bool(valid)
 
     def clear_locked_obstacle(self) -> None:
         st = self.state
@@ -357,12 +370,25 @@ class StateTracker:
         else:
             st._lane_change_true_start_ns = 0
 
-        if hits.highway_enter_hit:
-            st.highway_mode = True
-            self._set_mission_event(3, now_ns, cfg)
-        if hits.highway_exit_hit:
-            st.highway_mode = False
-            self._set_mission_event(4, now_ns, cfg)
+        # Highway zone fallback: 표지판 감지 OR path 기반 zone edge.
+        # zone_active = highway_node_ranges 내부 + Bool topic valid.
+        # zone이 비어있거나 stale이면 zone_active=False → 표지판 단독 동작 (기존과 동일).
+        zone_active = bool(
+            st.path_highway_zone_valid and st.path_in_highway_zone
+        )
+        zone_rising = zone_active and not st._highway_zone_was_active
+        zone_falling = (not zone_active) and st._highway_zone_was_active
+
+        if hits.highway_enter_hit or zone_rising:
+            if not st.highway_mode:
+                st.highway_mode = True
+                self._set_mission_event(3, now_ns, cfg)
+        if hits.highway_exit_hit or zone_falling:
+            if st.highway_mode:
+                st.highway_mode = False
+                self._set_mission_event(4, now_ns, cfg)
+
+        st._highway_zone_was_active = zone_active
 
     def apply_detection_timeout(self, now_ns: int, last_det_ns: int, cfg) -> None:
         st = self.state

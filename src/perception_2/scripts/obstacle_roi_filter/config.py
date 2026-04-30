@@ -42,6 +42,10 @@ class ObstacleRoiFilterConfig:
     # Zone SSOT: global_planning이 발행하는 /in_lane_change_zone (Bool) 단일 source.
     lane_change_zone_bool_topic: str = "/in_lane_change_zone"
     lane_change_zone_bool_timeout_sec: float = 0.5
+    # Highway zone SSOT: /in_highway_zone (Bool). 빈 문자열이면 zone fallback OFF
+    # (표지판 감지 단독 동작).
+    highway_zone_bool_topic: str = "/in_highway_zone"
+    highway_zone_bool_timeout_sec: float = 0.5
     control_lookahead_state_topic: str = "/control/lookahead_state"
     pf_pose_topic: str = "/global_pose"
     traffic_color_topic: str = "/traffic_color_nearest"
@@ -265,6 +269,10 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         lane_change_zone_bool_topic=str(gp("lane_change_zone_bool_topic")),
         lane_change_zone_bool_timeout_sec=float(
             gp("lane_change_zone_bool_timeout_sec")
+        ),
+        highway_zone_bool_topic=str(gp("highway_zone_bool_topic")),
+        highway_zone_bool_timeout_sec=float(
+            gp("highway_zone_bool_timeout_sec")
         ),
         control_lookahead_state_topic=str(gp("control_lookahead_state_topic")),
         pf_pose_topic=str(gp("pf_pose_topic")),
