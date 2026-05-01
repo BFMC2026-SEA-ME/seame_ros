@@ -437,7 +437,7 @@ parking_maneuver_reverse_lookahead_distance: 0.05
 
 # Forward lookahead used only while /parking/maneuver_active is true.
 # This affects path-based park-out, not normal global driving.
-parking_maneuver_forward_lookahead_distance: 0.05
+parking_maneuver_forward_lookahead_distance: 0.09
 
 # reverse parking steering sign.
 # keep steer_sign for forward/default driving and use this only during reverse_tracking.
