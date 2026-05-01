@@ -59,20 +59,24 @@ simple_parking_orchestrator:
     #    25.0,  10.0, 1.2]
     park_in_to_park_out_wait_sec: 3.0
     park_out_pre_steps: []
-    park_out_path_wait_sec: 1.0
+    park_out_path_wait_sec: 0.0
     park_out_steps:
-      [0.0,  -10.0, 1.5,
-       0.0,   0.0,  0.8,
-       -25.0, 10.0, 3.0,
-       0.0,   0.0,  0.8,
-       0.0,   10.0, 1.0,
-       0.0,   0.0,  0.8,
-       +25.0, 10.0, 1.5,
-       0.0,   0.0,  0.8]
+      []
+    # park_out_steps:
+    #   [0.0,  -10.0, 1.5,
+    #    0.0,   0.0,  0.8,
+    #    -25.0, 10.0, 3.0,
+    #    0.0,   0.0,  0.8,
+    #    0.0,   10.0, 1.0,
+    #    0.0,   0.0,  0.8,
+    #    +25.0, 10.0, 1.5,
+    #    0.0,   0.0,  0.8]
     park_out_steps2:
-      [-25.0, 10.0, 1.5,
-       0.0,   10.0, 2.0,
-       +25.0, 10.0, 1.5]
+      []
+    # park_out_steps2:
+    #   [-25.0, 10.0, 2.0,
+    #    0.0,   10.0, 2.0,
+    #    +25.0, 10.0, 1.5]
     use_park_out_final_align: false
     park_out_final_target_yaw: -3.139
     park_out_final_steer_deg: 25.0
