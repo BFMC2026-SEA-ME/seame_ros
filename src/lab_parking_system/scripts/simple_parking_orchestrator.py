@@ -204,6 +204,7 @@ class SimpleParkingOrchestrator(Node):
                 0.10,
                 2.0,
             ],
+            "park_out_steps2": [],
             # If True, run an additional yaw-alignment phase after park_out_steps.
             # If False, finish parking immediately after park_out_steps.
             "use_park_out_final_align": True,
@@ -319,6 +320,9 @@ class SimpleParkingOrchestrator(Node):
         )
         self.park_out_steps = self._parse_step_triples(
             self._parameter_list_value("park_out_steps"), "park_out_steps"
+        )
+        self.park_out_steps2 = self._parse_step_triples(
+            self._parameter_list_value("park_out_steps2"), "park_out_steps2"
         )
         self.use_park_out_final_align = bool(
             self.get_parameter("use_park_out_final_align").value
@@ -1104,14 +1108,15 @@ class SimpleParkingOrchestrator(Node):
 
     def _start_park_out_path(self):
         self.state = State.PARK_OUT
-        if self.park_out_steps:
+        hardcoded_park_out_steps = self.park_out_steps2 or self.park_out_steps
+        if hardcoded_park_out_steps:
             self._set_parking_maneuver_active(False)
             self._active_maneuver_path = None
             self._active_maneuver_yaws = None
             self.park_out_goal_abs = None
             self.control_pause_pub.publish(Bool(data=True))
             self.get_logger().info(
-                f"Run hardcoded park-out steps instead of path park-out: {self.park_out_steps}"
+                f"Run hardcoded park-out steps instead of path park-out: {hardcoded_park_out_steps}"
             )
 
             def _after_steps():
@@ -1132,7 +1137,7 @@ class SimpleParkingOrchestrator(Node):
                     max_sec=self.park_out_final_yaw_max_sec,
                 )
 
-            self._run_sequence(self.park_out_steps, _after_steps)
+            self._run_sequence(hardcoded_park_out_steps, _after_steps)
             return
 
         self._set_parking_maneuver_active(True)
