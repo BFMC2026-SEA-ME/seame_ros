@@ -3,6 +3,18 @@ simple_parking_orchestrator:
     parking_path_file: parking_system/config/parking_path_391_536.csv
     park_in_path_file: parking_system/config/park_in_right_relative4.csv
     park_out_path_file: parking_system/config/park_out_right_relative4.csv
+    park_in_path_mode: shifted_default_path
+    park_in_source_path_file: map/lab/precomputed_path_4.csv
+    # CSV line numbers including the header line.
+    # For each slot, end->ramp_done ramps y offset from 0.01 to 0.4,
+    # and ramp_done->start keeps +0.4.
+    park_in_shift_forward_indices: [87, 114, 141]
+    park_in_shift_source_start_rows: [438, 465, 492]
+    park_in_shift_ramp_done_rows: [450, 477, 504]
+    park_in_shift_source_end_rows: [470, 497, 524]
+    park_in_shift_y_offset_start: 0.01
+    park_in_shift_y_offset_final: 0.4
+    park_in_shift_bridge_samples: 16
     checkpoint_indices: [43, 70, 97]
     forward_indices: [87, 114, 141] 
     sign_topic: /parking/sign
