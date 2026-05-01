@@ -42,19 +42,6 @@ planning_start_pose_topic: "/global_pose"
 # 목표 노드 id를 문자열로 받는 토픽
 planning_goal_topic: "/global_planning/goal_node_id"
 
-# local 모드에서 차선 변경용 local path를 받을 토픽
-planning_local_path_topic: "/local_path"
-
-# local 모드에서 차선 변경 시작 이벤트를 받을 토픽
-planning_lane_change_started_topic: "/lane_change_started"
-
-# local 모드에서 차선 복귀 완료 이벤트를 받을 토픽
-planning_lane_return_completed_topic: "/lane_return_completed"
-
-# true면 lane-change 토픽에 따라 global/local path를 전환한다.
-# false면 이 토픽들을 받아도 경로 스위칭은 하지 않는다.
-planning_enable_lane_change_switch: true
-
 # 주기적 replanning 주파수 [Hz]
 # 0.0이면 목표 변경/이벤트가 있을 때만 다시 경로를 계산한다.
 planning_replan_rate_hz: 0.0

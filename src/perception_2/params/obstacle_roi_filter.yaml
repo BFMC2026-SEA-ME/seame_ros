@@ -132,7 +132,7 @@ obstacle_roi_filter:
     # Point-ROI Trigger: 감지 miss 시 locked_obstacle 상태를 유지할 시간(초).
     # 이 시간 동안은 ID 끊김 없이 Patch/Stop을 유지한다.
     obstacle_hold_sec: 1.0
-    # lane_change_started 이후 이 시간 동안 car_blocking_window 기반 blocking 판정을 억제
+    # lane_change 발생 직후 이 시간 동안 car_blocking_window 기반 blocking 판정을 억제
     blocking_suppress_after_lane_change_sec: 8.0
     blocking_vehicle_stop_outside_zone_enabled: true
     locked_obstacle_candidate_s_max: 1.0
@@ -157,7 +157,7 @@ obstacle_roi_filter:
 
     # roi event publish
     detection_event_cooldown_sec: 6.0
-    detection_event_pos_quant_m: 0.12
+    detection_event_pos_quant_m: 0.18
     detection_event_neighbor_cells: 1
 
     # pose sync for detection stamp
