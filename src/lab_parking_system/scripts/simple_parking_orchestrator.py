@@ -120,6 +120,11 @@ class SimpleParkingOrchestrator(Node):
             f"path_points={len(self.parking_path_points)} forward_targets={len(self.forward_targets_xy)} "
             f"detection={self.detection_topic}"
         )
+        self.get_logger().info(
+            f"Park-in path mode={self.park_in_path_mode}, "
+            f"source='{self.park_in_source_path_file}', "
+            f"source_points={len(self.park_in_source_path_points)}"
+        )
         if self.autostart:
             self.start_mission()
 
@@ -415,13 +420,14 @@ class SimpleParkingOrchestrator(Node):
         p = FilePath(raw_path)
         if p.is_absolute() or p.exists():
             return str(p)
+
+        candidates = []
         if config_file_path:
             c = FilePath(config_file_path)
             if c.exists():
                 # Source layout: <repo>/src/lab_parking_system/config/*.yaml, but
                 # package-relative paths may still use the ROS package name.
                 package_root = c.parent.parent
-                candidates = []
                 parts = p.parts
                 if len(parts) > 1 and parts[0] == "parking_system":
                     candidates.append((package_root / FilePath(*parts[1:])).resolve())
@@ -435,10 +441,28 @@ class SimpleParkingOrchestrator(Node):
                 )
                 if len(parts) > 1 and parts[0] == "src":
                     candidates.append((source_root / FilePath(*parts[1:])).resolve())
-                for candidate in candidates:
-                    if candidate.exists():
-                        return str(candidate)
-                return str(candidates[0] if candidates else p)
+
+        script_path = FilePath(__file__).resolve()
+        package_root = script_path.parent.parent
+        source_root = package_root.parent
+        workspace_root = source_root.parent
+        parts = p.parts
+        if len(parts) > 1 and parts[0] in ("parking_system", "lab_parking_system"):
+            candidates.append((package_root / FilePath(*parts[1:])).resolve())
+        candidates.extend(
+            [
+                (source_root / p).resolve(),
+                (workspace_root / p).resolve(),
+            ]
+        )
+        if len(parts) > 1 and parts[0] == "src":
+            candidates.append((source_root / FilePath(*parts[1:])).resolve())
+
+        for candidate in candidates:
+            if candidate.exists():
+                return str(candidate)
+        if candidates:
+            return str(candidates[0])
         return str(p)
 
     @staticmethod
