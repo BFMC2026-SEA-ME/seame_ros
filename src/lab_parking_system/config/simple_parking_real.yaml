@@ -50,7 +50,7 @@ simple_parking_orchestrator:
        0.0,   0.0,  0.8]
     use_park_in_post_steps: true
     park_in_post_wait_sec: 1.0
-    park_in_post_steps: [25.0, 10.0, 2.0]
+    park_in_post_steps: [25.0, 10.0, 1.5]
     # park_in_steps:
     #   [25.0, -10.0, 3.5,
     #    0.0,  -10.0, 1.5,
