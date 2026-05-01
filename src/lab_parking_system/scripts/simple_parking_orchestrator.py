@@ -759,12 +759,14 @@ class SimpleParkingOrchestrator(Node):
                 return
             goal_x, goal_y = self.park_in_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
-            if dist is not None and dist <= self.parking_goal_stop_dist:
+            passed_goal = self._passed_active_path_goal()
+            if dist is not None and (dist <= self.parking_goal_stop_dist or passed_goal):
                 yaw_err = self._park_in_yaw_error()
+                reach_reason = "passed goal" if passed_goal and dist > self.parking_goal_stop_dist else "goal reached"
                 if self.use_park_in_final_align and yaw_err is not None:
                     if abs(yaw_err) > self.park_in_final_yaw_tol:
                         self.get_logger().info(
-                            f"Park-in goal reached (dist={dist:.3f}, yaw_err={yaw_err:.3f}) "
+                            f"Park-in {reach_reason} (dist={dist:.3f}, yaw_err={yaw_err:.3f}) "
                             "-> final yaw align"
                         )
                         self._start_park_in_final_align()
@@ -775,7 +777,7 @@ class SimpleParkingOrchestrator(Node):
                     )
                 else:
                     self.get_logger().info(
-                        f"Park-in goal reached (dist={dist:.3f}) -> PARK_IN complete"
+                        f"Park-in {reach_reason} (dist={dist:.3f}) -> PARK_IN complete"
                     )
                 self._on_park_in_complete()
             return
@@ -785,9 +787,11 @@ class SimpleParkingOrchestrator(Node):
                 return
             goal_x, goal_y = self.park_out_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
-            if dist is not None and dist <= self.parking_goal_stop_dist:
+            passed_goal = self._passed_active_path_goal()
+            if dist is not None and (dist <= self.parking_goal_stop_dist or passed_goal):
+                reach_reason = "passed goal" if passed_goal and dist > self.parking_goal_stop_dist else "goal reached"
                 self.get_logger().info(
-                    f"Park-out goal reached (dist={dist:.3f}) -> PARK_OUT complete"
+                    f"Park-out {reach_reason} (dist={dist:.3f}) -> PARK_OUT complete"
                 )
                 self._complete_park_out()
             return
@@ -1424,6 +1428,31 @@ class SimpleParkingOrchestrator(Node):
         if not use_euclidean:
             return abs(tx - px)
         return math.hypot(tx - px, ty - py)
+
+    def _passed_active_path_goal(self) -> bool:
+        path = self._active_maneuver_path
+        if not path or len(path) < 2:
+            return False
+        pose = self.pose_for_checks()
+        if pose is None:
+            return False
+
+        prev_x, prev_y = path[-2]
+        goal_x, goal_y = path[-1]
+        seg_x = goal_x - prev_x
+        seg_y = goal_y - prev_y
+        seg_len = math.hypot(seg_x, seg_y)
+        if seg_len < 1e-6:
+            return False
+
+        px = float(pose.position.x)
+        py = float(pose.position.y)
+        rel_x = px - goal_x
+        rel_y = py - goal_y
+        along = (rel_x * seg_x + rel_y * seg_y) / seg_len
+        lateral = abs(rel_x * seg_y - rel_y * seg_x) / seg_len
+        lateral_tol = max(0.12, 2.0 * abs(self.parking_goal_stop_dist))
+        return along >= 0.0 and lateral <= lateral_tol
 
     def publish_cruise_speed(self):
         msg = LongitudinalCommand()

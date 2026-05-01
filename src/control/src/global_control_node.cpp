@@ -1538,15 +1538,30 @@ void GlobalControlNode::on_timer()
       allow_goal_stop = (remain <= std::max(0, goal_stop_index_window_));
     }
 
-    const auto & goal = path.poses.back().pose.position;
-    const double dist_to_goal = std::hypot(pose_x - goal.x, pose_y - goal.y);
-    const double active_goal_stop_dist = parking_maneuver_goal_stop
-      ? std::max(0.0, parking_goal_stop_dist_)
-      : std::max(0.0, goal_stop_dist_);
-    if (allow_goal_stop && dist_to_goal <= active_goal_stop_dist)
-    {
-      goal_reached_ = true;
-    }
+	    const auto & goal = path.poses.back().pose.position;
+	    const double dist_to_goal = std::hypot(pose_x - goal.x, pose_y - goal.y);
+	    const double active_goal_stop_dist = parking_maneuver_goal_stop
+	      ? std::max(0.0, parking_goal_stop_dist_)
+	      : std::max(0.0, goal_stop_dist_);
+	    bool passed_goal = false;
+	    if (parking_maneuver_goal_stop && path.poses.size() >= 2) {
+	      const auto & prev_goal = path.poses[path.poses.size() - 2].pose.position;
+	      const double seg_x = goal.x - prev_goal.x;
+	      const double seg_y = goal.y - prev_goal.y;
+	      const double seg_len = std::hypot(seg_x, seg_y);
+	      if (seg_len > 1e-6) {
+	        const double rel_x = pose_x - goal.x;
+	        const double rel_y = pose_y - goal.y;
+	        const double along = (rel_x * seg_x + rel_y * seg_y) / seg_len;
+	        const double lateral = std::abs(rel_x * seg_y - rel_y * seg_x) / seg_len;
+	        const double lateral_tol = std::max(0.12, 2.0 * active_goal_stop_dist);
+	        passed_goal = (along >= 0.0 && lateral <= lateral_tol);
+	      }
+	    }
+	    if ((allow_goal_stop && dist_to_goal <= active_goal_stop_dist) || passed_goal)
+	    {
+	      goal_reached_ = true;
+	    }
 
     if (goal_reached_)
     {
