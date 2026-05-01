@@ -173,7 +173,7 @@ stop_at_goal: true
 goal_stop_dist: 0.10
 
 # parking maneuver_active 중에는 일반 goal_stop_dist 대신 이 값을 사용
-parking_goal_stop_dist: 0.05
+parking_goal_stop_dist: 0.08
 
 # 경로 끝 인근으로 들어왔을 때만 정지를 허용하는 인덱스 윈도우
 # 값 ↑ : 더 이른 시점부터 stop_at_goal 조건을 허용
@@ -433,7 +433,7 @@ reverse_max_speed: 15.0
 
 # Reverse lookahead used only while /parking/maneuver_active is true.
 # Keep reverse_lookahead_distance for normal reverse tracking.
-parking_maneuver_reverse_lookahead_distance: 0.08
+parking_maneuver_reverse_lookahead_distance: 0.05
 
 # reverse parking steering sign.
 # keep steer_sign for forward/default driving and use this only during reverse_tracking.

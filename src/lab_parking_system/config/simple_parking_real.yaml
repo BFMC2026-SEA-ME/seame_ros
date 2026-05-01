@@ -21,7 +21,7 @@ simple_parking_orchestrator:
     # 주차 표지판 발견 후 멈춤 시간
     sign_stop_sec: 0.0
     checkpoint_reach_dist: 0.05
-    parking_goal_stop_dist: 0.05
+    parking_goal_stop_dist: 0.08
     use_park_in_final_align: false
     park_in_final_yaw_tol: 0.05
     park_in_final_align_max_sec: 10.0
