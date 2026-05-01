@@ -79,21 +79,23 @@ private:
     double & best_heading_error,
     bool & rejected_by_heading) const;
 
-  bool compute_lookahead_target_base_windowed(
-    const nav_msgs::msg::Path & path_map,
-    double map_x, double map_y, double map_yaw,
-    double lookahead_dist,
-    int extra_adv_limit,
-    int extra_tgt_limit,
-    TargetSelection & selection);
+	  bool compute_lookahead_target_base_windowed(
+	    const nav_msgs::msg::Path & path_map,
+	    double map_x, double map_y, double map_yaw,
+	    double lookahead_dist,
+	    double min_lookahead_for_call,
+	    int extra_adv_limit,
+	    int extra_tgt_limit,
+	    TargetSelection & selection);
 
-  bool compute_lookahead_target_base(
-    const nav_msgs::msg::Path & path_map,
-    double map_x, double map_y, double map_yaw,
-    double lookahead_dist,
-    Point2D & target_base,
-    geometry_msgs::msg::Point & target_map_out,
-    double & actual_ld) const;
+	  bool compute_lookahead_target_base(
+	    const nav_msgs::msg::Path & path_map,
+	    double map_x, double map_y, double map_yaw,
+	    double lookahead_dist,
+	    double min_lookahead_for_call,
+	    Point2D & target_base,
+	    geometry_msgs::msg::Point & target_map_out,
+	    double & actual_ld) const;
 
   bool compute_path_segment_heading(
     const nav_msgs::msg::Path & path_map,

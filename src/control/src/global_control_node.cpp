@@ -785,6 +785,7 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
   const nav_msgs::msg::Path & path_map,
   double map_x, double map_y, double map_yaw,
   double lookahead_dist,
+  double min_lookahead_for_call,
   int extra_adv_limit,
   int extra_tgt_limit,
   TargetSelection & selection)
@@ -796,7 +797,9 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
     return false;
   }
 
-  const double Ld = std::clamp(lookahead_dist, min_lookahead_, max_lookahead_);
+  const double Ld_min = std::max(0.0, min_lookahead_for_call);
+  const double Ld_max = std::max(Ld_min, max_lookahead_);
+  const double Ld = std::clamp(lookahead_dist, Ld_min, Ld_max);
   const int prev_nearest = std::clamp(last_nearest_idx_, 0, N - 1);
   const int prev_target = std::clamp(last_target_idx_, 0, N - 1);
 
@@ -1124,14 +1127,18 @@ bool GlobalControlNode::compute_lookahead_target_base(
   const nav_msgs::msg::Path & path_map,
   double map_x, double map_y, double map_yaw,
   double lookahead_dist,
+  double min_lookahead_for_call,
   Point2D & target_base,
   geometry_msgs::msg::Point & target_map_out,
   double & actual_ld) const
 {
   if (path_map.poses.size() < 2) return false;
 
-  // clamp Ld
-  const double Ld = std::clamp(lookahead_dist, min_lookahead_, max_lookahead_);
+  // clamp Ld. Parking reverse maneuvers may intentionally use a shorter lookahead
+  // than the global minimum used for normal driving.
+  const double Ld_min = std::max(0.0, min_lookahead_for_call);
+  const double Ld_max = std::max(Ld_min, max_lookahead_);
+  const double Ld = std::clamp(lookahead_dist, Ld_min, Ld_max);
 
   // map->base rotation: R(-yaw) and translation -p
   const double cy = std::cos(map_yaw);
@@ -1561,9 +1568,12 @@ void GlobalControlNode::on_timer()
   }
 
   double Ld_cmd = tracking_ld;
+  const double active_min_lookahead = parking_reverse_maneuver
+    ? std::min(std::max(0.0, tracking_ld), min_lookahead_)
+    : min_lookahead_;
   TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
-        path, ctrl_x, ctrl_y, tracking_yaw, Ld_cmd,
+        path, ctrl_x, ctrl_y, tracking_yaw, Ld_cmd, active_min_lookahead,
         extra_adv_limit, extra_tgt_limit,
         selection))
   {
@@ -1581,6 +1591,7 @@ void GlobalControlNode::on_timer()
             ctrl_y,
             tracking_yaw,
             Ld_cmd,
+            active_min_lookahead,
             fallback_target_base,
             fallback_target_map,
             fallback_actual_ld))
