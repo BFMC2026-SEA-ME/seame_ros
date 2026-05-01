@@ -1629,10 +1629,20 @@ void GlobalControlNode::on_timer()
 
   bool suppressed_sign_flip = false;
   if (target_sign_flip_suppression_enable_ && has_prev_target_base_) {
-    const int prev_sign = sign_with_deadband(prev_target_base_.x, 0.5 * target_sign_flip_min_abs_lat_);
-    const int next_sign = sign_with_deadband(selection.target_base.x, 0.5 * target_sign_flip_min_abs_lat_);
-    const bool large_prev = std::abs(prev_target_base_.x) >= target_sign_flip_min_abs_lat_;
-    const bool large_next = std::abs(selection.target_base.x) >= target_sign_flip_min_abs_lat_;
+    const double flip_min_abs_lat = parking_path_maneuver
+      ? parking_target_sign_flip_min_abs_lat_
+      : target_sign_flip_min_abs_lat_;
+    const double flip_lateral_jump_thresh = parking_path_maneuver
+      ? parking_target_sign_flip_lateral_jump_thresh_
+      : target_sign_flip_lateral_jump_thresh_;
+    const int flip_required_cycles = parking_path_maneuver
+      ? parking_target_sign_flip_required_cycles_
+      : target_sign_flip_required_cycles_;
+
+    const int prev_sign = sign_with_deadband(prev_target_base_.x, 0.5 * flip_min_abs_lat);
+    const int next_sign = sign_with_deadband(selection.target_base.x, 0.5 * flip_min_abs_lat);
+    const bool large_prev = std::abs(prev_target_base_.x) >= flip_min_abs_lat;
+    const bool large_next = std::abs(selection.target_base.x) >= flip_min_abs_lat;
     const double lateral_jump = std::abs(selection.target_base.x - prev_target_base_.x);
     const bool abrupt_sign_flip =
       (prev_sign != 0) &&
@@ -1640,7 +1650,7 @@ void GlobalControlNode::on_timer()
       (prev_sign != next_sign) &&
       large_prev &&
       large_next &&
-      (lateral_jump >= target_sign_flip_lateral_jump_thresh_);
+      (lateral_jump >= flip_lateral_jump_thresh);
 
     if (abrupt_sign_flip) {
       const bool heading_strong =
@@ -1650,7 +1660,7 @@ void GlobalControlNode::on_timer()
         !selection.used_branch_hop_fallback &&
         (std::abs(selection.target_idx - last_target_idx_) <=
          std::max(1, branch_hop_max_index_jump_));
-      if (!(heading_strong && branch_stable)) {
+      if (parking_path_maneuver || !(heading_strong && branch_stable)) {
         const double candidate_lat = selection.target_base.x;
         const double candidate_heading_error_deg =
           selection.target_heading_error * 180.0 / M_PI;
@@ -1661,7 +1671,7 @@ void GlobalControlNode::on_timer()
           pending_target_flip_cycles_ = 1;
         }
 
-        if (pending_target_flip_cycles_ < std::max(1, target_sign_flip_required_cycles_)) {
+        if (pending_target_flip_cycles_ < std::max(1, flip_required_cycles)) {
           TargetSelection held_selection;
           if (try_reuse_previous_target(path, ctrl_x, ctrl_y, tracking_yaw, held_selection)) {
             held_selection.used_branch_hop_fallback = selection.used_branch_hop_fallback;
@@ -1678,7 +1688,7 @@ void GlobalControlNode::on_timer()
                 lateral_jump,
                 candidate_heading_error_deg,
                 pending_target_flip_cycles_,
-                std::max(1, target_sign_flip_required_cycles_));
+                std::max(1, flip_required_cycles));
             }
           }
         } else {
@@ -2302,6 +2312,15 @@ void GlobalControlNode::LoadParam()
     if (node["target_sign_flip_required_cycles"])
       target_sign_flip_required_cycles_ =
         node["target_sign_flip_required_cycles"].as<int>();
+    if (node["parking_target_sign_flip_min_abs_lat"])
+      parking_target_sign_flip_min_abs_lat_ =
+        node["parking_target_sign_flip_min_abs_lat"].as<double>();
+    if (node["parking_target_sign_flip_lateral_jump_thresh"])
+      parking_target_sign_flip_lateral_jump_thresh_ =
+        node["parking_target_sign_flip_lateral_jump_thresh"].as<double>();
+    if (node["parking_target_sign_flip_required_cycles"])
+      parking_target_sign_flip_required_cycles_ =
+        node["parking_target_sign_flip_required_cycles"].as<int>();
     if (node["branch_hop_block_enable"])
       branch_hop_block_enable_ = node["branch_hop_block_enable"].as<bool>();
     if (node["branch_hop_neighborhood_nearest"])

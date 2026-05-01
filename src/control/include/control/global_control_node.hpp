@@ -252,6 +252,9 @@ private:
   double target_sign_flip_lateral_jump_thresh_ = 0.05;
   double target_sign_flip_max_heading_error_rad_ = 18.0 * M_PI / 180.0;
   int target_sign_flip_required_cycles_ = 2;
+  double parking_target_sign_flip_min_abs_lat_ = 0.003;
+  double parking_target_sign_flip_lateral_jump_thresh_ = 0.006;
+  int parking_target_sign_flip_required_cycles_ = 2;
   bool branch_hop_block_enable_ = true;
   int branch_hop_neighborhood_nearest_ = 20;
   int branch_hop_neighborhood_target_ = 60;
