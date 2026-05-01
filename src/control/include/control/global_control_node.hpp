@@ -252,6 +252,11 @@ private:
   double target_sign_flip_lateral_jump_thresh_ = 0.05;
   double target_sign_flip_max_heading_error_rad_ = 18.0 * M_PI / 180.0;
   int target_sign_flip_required_cycles_ = 2;
+  bool parking_target_sign_flip_suppression_enable_ = true;
+  double parking_target_sign_flip_min_abs_lat_ = 0.008;
+  double parking_target_sign_flip_lateral_jump_thresh_ = 0.015;
+  double parking_target_sign_flip_max_heading_error_rad_ = 14.0 * M_PI / 180.0;
+  int parking_target_sign_flip_required_cycles_ = 3;
   bool branch_hop_block_enable_ = true;
   int branch_hop_neighborhood_nearest_ = 20;
   int branch_hop_neighborhood_target_ = 60;
@@ -262,7 +267,7 @@ private:
   bool   parking_reverse_enable_          = true;
   double reverse_lookahead_distance_      = 0.35;   // 후진은 짧게
   double parking_maneuver_reverse_lookahead_distance_ = 0.18;
-  double parking_maneuver_forward_lookahead_distance_ = 0.05;
+  double parking_maneuver_forward_lookahead_distance_ = 0.18;
   double reverse_control_point_x_offset_ = -0.15;  // 후진 방향으로 오프셋
   double reverse_max_speed_              = 15.0;   // reverse speed limit, same command units as base_speed
   bool   reverse_disable_lane_guard_     = true;

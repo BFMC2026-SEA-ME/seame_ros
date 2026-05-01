@@ -1628,11 +1628,26 @@ void GlobalControlNode::on_timer()
   }
 
   bool suppressed_sign_flip = false;
-  if (target_sign_flip_suppression_enable_ && has_prev_target_base_) {
-    const int prev_sign = sign_with_deadband(prev_target_base_.x, 0.5 * target_sign_flip_min_abs_lat_);
-    const int next_sign = sign_with_deadband(selection.target_base.x, 0.5 * target_sign_flip_min_abs_lat_);
-    const bool large_prev = std::abs(prev_target_base_.x) >= target_sign_flip_min_abs_lat_;
-    const bool large_next = std::abs(selection.target_base.x) >= target_sign_flip_min_abs_lat_;
+  const bool sign_flip_guard_enable = parking_path_maneuver
+    ? parking_target_sign_flip_suppression_enable_
+    : target_sign_flip_suppression_enable_;
+  const double sign_flip_min_abs_lat = parking_path_maneuver
+    ? parking_target_sign_flip_min_abs_lat_
+    : target_sign_flip_min_abs_lat_;
+  const double sign_flip_lateral_jump_thresh = parking_path_maneuver
+    ? parking_target_sign_flip_lateral_jump_thresh_
+    : target_sign_flip_lateral_jump_thresh_;
+  const double sign_flip_max_heading_error_rad = parking_path_maneuver
+    ? parking_target_sign_flip_max_heading_error_rad_
+    : target_sign_flip_max_heading_error_rad_;
+  const int sign_flip_required_cycles = parking_path_maneuver
+    ? parking_target_sign_flip_required_cycles_
+    : target_sign_flip_required_cycles_;
+  if (sign_flip_guard_enable && has_prev_target_base_) {
+    const int prev_sign = sign_with_deadband(prev_target_base_.x, 0.5 * sign_flip_min_abs_lat);
+    const int next_sign = sign_with_deadband(selection.target_base.x, 0.5 * sign_flip_min_abs_lat);
+    const bool large_prev = std::abs(prev_target_base_.x) >= sign_flip_min_abs_lat;
+    const bool large_next = std::abs(selection.target_base.x) >= sign_flip_min_abs_lat;
     const double lateral_jump = std::abs(selection.target_base.x - prev_target_base_.x);
     const bool abrupt_sign_flip =
       (prev_sign != 0) &&
@@ -1640,12 +1655,12 @@ void GlobalControlNode::on_timer()
       (prev_sign != next_sign) &&
       large_prev &&
       large_next &&
-      (lateral_jump >= target_sign_flip_lateral_jump_thresh_);
+      (lateral_jump >= sign_flip_lateral_jump_thresh);
 
     if (abrupt_sign_flip) {
       const bool heading_strong =
         !selection.used_target_heading_fallback &&
-        selection.target_heading_error <= target_sign_flip_max_heading_error_rad_;
+        selection.target_heading_error <= sign_flip_max_heading_error_rad;
       const bool branch_stable =
         !selection.used_branch_hop_fallback &&
         (std::abs(selection.target_idx - last_target_idx_) <=
@@ -1661,7 +1676,7 @@ void GlobalControlNode::on_timer()
           pending_target_flip_cycles_ = 1;
         }
 
-        if (pending_target_flip_cycles_ < std::max(1, target_sign_flip_required_cycles_)) {
+        if (pending_target_flip_cycles_ < std::max(1, sign_flip_required_cycles)) {
           TargetSelection held_selection;
           if (try_reuse_previous_target(path, ctrl_x, ctrl_y, tracking_yaw, held_selection)) {
             held_selection.used_branch_hop_fallback = selection.used_branch_hop_fallback;
@@ -1672,13 +1687,14 @@ void GlobalControlNode::on_timer()
             if (control_debug_logs_) {
               RCLCPP_INFO_THROTTLE(
                 get_logger(), *get_clock(), 200,
-                "target_guard sign_flip hold prev_lat=%.3f cand_lat=%.3f jump=%.3f hdg_err=%.1fdeg cyc=%d/%d",
+                "target_guard sign_flip hold%s prev_lat=%.3f cand_lat=%.3f jump=%.3f hdg_err=%.1fdeg cyc=%d/%d",
+                parking_path_maneuver ? " parking" : "",
                 prev_target_base_.x,
                 candidate_lat,
                 lateral_jump,
                 candidate_heading_error_deg,
                 pending_target_flip_cycles_,
-                std::max(1, target_sign_flip_required_cycles_));
+                std::max(1, sign_flip_required_cycles));
             }
           }
         } else {
@@ -2302,6 +2318,21 @@ void GlobalControlNode::LoadParam()
     if (node["target_sign_flip_required_cycles"])
       target_sign_flip_required_cycles_ =
         node["target_sign_flip_required_cycles"].as<int>();
+    if (node["parking_target_sign_flip_suppression_enable"])
+      parking_target_sign_flip_suppression_enable_ =
+        node["parking_target_sign_flip_suppression_enable"].as<bool>();
+    if (node["parking_target_sign_flip_min_abs_lat"])
+      parking_target_sign_flip_min_abs_lat_ =
+        node["parking_target_sign_flip_min_abs_lat"].as<double>();
+    if (node["parking_target_sign_flip_lateral_jump_thresh"])
+      parking_target_sign_flip_lateral_jump_thresh_ =
+        node["parking_target_sign_flip_lateral_jump_thresh"].as<double>();
+    if (node["parking_target_sign_flip_max_heading_error_deg"])
+      parking_target_sign_flip_max_heading_error_rad_ =
+        node["parking_target_sign_flip_max_heading_error_deg"].as<double>() * M_PI / 180.0;
+    if (node["parking_target_sign_flip_required_cycles"])
+      parking_target_sign_flip_required_cycles_ =
+        node["parking_target_sign_flip_required_cycles"].as<int>();
     if (node["branch_hop_block_enable"])
       branch_hop_block_enable_ = node["branch_hop_block_enable"].as<bool>();
     if (node["branch_hop_neighborhood_nearest"])

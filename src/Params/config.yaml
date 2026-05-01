@@ -433,11 +433,11 @@ reverse_max_speed: 15.0
 
 # Reverse lookahead used only while /parking/maneuver_active is true.
 # Keep reverse_lookahead_distance for normal reverse tracking.
-parking_maneuver_reverse_lookahead_distance: 0.12
+parking_maneuver_reverse_lookahead_distance: 0.18
 
 # Forward lookahead used only while /parking/maneuver_active is true.
 # This affects path-based park-out, not normal global driving.
-parking_maneuver_forward_lookahead_distance: 0.12
+parking_maneuver_forward_lookahead_distance: 0.18
 
 # reverse parking steering sign.
 # keep steer_sign for forward/default driving and use this only during reverse_tracking.
@@ -465,6 +465,14 @@ target_sign_flip_max_heading_error_deg: 14.0
 
 # sign-flip 후보가 이 횟수만큼 연속 관측돼야 억제를 해제
 target_sign_flip_required_cycles: 2
+
+# Parking maneuver 전용 target sign-flip guard.
+# default 주행 target_sign_flip_* 값은 그대로 두고, park in/out path 추종 중에만 사용한다.
+parking_target_sign_flip_suppression_enable: true
+parking_target_sign_flip_min_abs_lat: 0.008
+parking_target_sign_flip_lateral_jump_thresh: 0.015
+parking_target_sign_flip_max_heading_error_deg: 14.0
+parking_target_sign_flip_required_cycles: 3
 
 # 최근 accepted target/nearest 주변 branch를 우선 유지하고
 # 멀리 떨어진 후보는 추가 조건 없이는 막을지 여부
