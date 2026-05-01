@@ -7,7 +7,7 @@
     publish_rate_hz: 20.0
 
     patch_obstacle_timeout_sec: 0.60
-    patch_target_offset_m: 0.41
+    patch_target_offset_m: 0.43
 
     # ─── Ramp geometry ──────────────────────────────────────────────
     # Patch 구조:

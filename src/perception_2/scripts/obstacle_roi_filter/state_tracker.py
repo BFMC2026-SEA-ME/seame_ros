@@ -17,6 +17,7 @@ LONGITUDINAL_REASON_CROSSWALK = 4
 LONGITUDINAL_REASON_HIGHWAY_PROFILE = 5
 LONGITUDINAL_REASON_PARKING = 6
 LONGITUDINAL_REASON_CAR_FOLLOW = 7
+LONGITUDINAL_REASON_CAR_STOP = 8
 
 LATERAL_COMMAND_KEEP_LANE = 0
 LATERAL_COMMAND_LANE_CHANGE = 1
@@ -538,7 +539,7 @@ class StateTracker:
         if self._locked_obstacle_stop_active(cfg):
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_STOP,
-                reason=LONGITUDINAL_REASON_NONE,
+                reason=LONGITUDINAL_REASON_CAR_STOP,
                 highway_mode=st.highway_mode,
                 target_speed=0.0,
             )
