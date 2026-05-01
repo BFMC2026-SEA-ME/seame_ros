@@ -61,6 +61,7 @@ private:
   void on_external_pause(const std_msgs::msg::Bool::SharedPtr msg);
   void on_parking_mode_enter(const std_msgs::msg::Bool::SharedPtr msg);
   void on_parking_mode_exit(const std_msgs::msg::Bool::SharedPtr msg);
+  void on_parking_maneuver_active(const std_msgs::msg::Bool::SharedPtr msg);
   void on_timer();
 
   // ===== Pure pursuit helpers =====
@@ -161,6 +162,7 @@ private:
   std::string pause_topic_ = "/parking/control_pause";
   std::string parking_mode_enter_topic_ = "/parking/mode_enter";
   std::string parking_mode_exit_topic_ = "/parking/mode_exit";
+  std::string parking_maneuver_active_topic_ = "/parking/maneuver_active";
   std::string planning_mode_ = "default";
   std::string config_file_ = "src/Params/config.yaml";
 
@@ -212,9 +214,7 @@ private:
   bool lane_use_curve_cap_ = false; // keep PP dominant by default; curve cap is opt-in
   double lane_curve_cap_margin_rad_ = 0.05; // allow small margin over centerline-implied steer
   double lane_curve_cap_inside_y_ = 0.015; // enable curve-based cap once inside-cutting is noticeable
-  double lane_speed_slow_start_y_ = 0.02; // start slowing down when lane error grows
-  double lane_speed_slow_full_y_ = 0.10; // full lane-based slowdown by this lateral error
-  double lane_speed_min_scale_ = 0.60; // minimum speed scale from lane error
+
 
   // [RAPP P1-3] Curvature-based speed regulation
   double max_lateral_accel_      = 1.5;   // [m/s²] 최대 허용 횡가속도
@@ -252,6 +252,17 @@ private:
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
 
+  // --- reverse parking params ---
+  bool parking_reverse_enable_{false};
+  double reverse_lookahead_distance_{0.30};
+  double parking_maneuver_reverse_lookahead_distance_{0.25};
+  double parking_maneuver_forward_lookahead_distance_{0.35};
+  double reverse_control_point_x_offset_{-0.15};
+  double reverse_max_speed_{0.3};
+  bool reverse_disable_lane_guard_{true};
+  double reverse_steer_sign_{1.0};
+  double parking_goal_stop_dist_{0.08};
+
   double control_rate_hz_    = 30.0;
 
   bool publish_markers_      = true;
@@ -264,6 +275,8 @@ private:
   bool external_pause_{false};
   bool pause_stop_sent_{false};
   bool parking_mode_active_{false};
+  bool parking_maneuver_active_{false};
+  bool reverse_tracking_{false};
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
@@ -317,6 +330,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr pause_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_exit_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_maneuver_active_sub_;
 
   rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr target_marker_pub_;

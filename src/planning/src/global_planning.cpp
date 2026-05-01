@@ -375,15 +375,6 @@ public:
     goal_sub_ = create_subscription<std_msgs::msg::String>(
       goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_goal_msg, this, std::placeholders::_1));
-    local_path_sub_ = create_subscription<nav_msgs::msg::Path>(
-      local_path_topic_, rclcpp::QoS(rclcpp::KeepLast(1)).best_effort(),
-      std::bind(&GlobalPlanningNode::on_local_path, this, std::placeholders::_1));
-    lane_change_started_sub_ = create_subscription<std_msgs::msg::Bool>(
-      lane_change_started_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
-      std::bind(&GlobalPlanningNode::on_lane_change_started, this, std::placeholders::_1));
-    lane_return_completed_sub_ = create_subscription<std_msgs::msg::Bool>(
-      lane_return_completed_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
-      std::bind(&GlobalPlanningNode::on_lane_return_completed, this, std::placeholders::_1));
     parking_mode_enter_sub_ = create_subscription<std_msgs::msg::Bool>(
       parking_mode_enter_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_parking_mode_enter, this, std::placeholders::_1));
@@ -463,9 +454,6 @@ public:
     RCLCPP_INFO(get_logger(), "global_planning node started.");
     RCLCPP_INFO(get_logger(), "planning_mode=%s",
                 planning_mode_str_.c_str());
-    if (planning_mode_ == PlanningMode::Local) {
-      RCLCPP_INFO(get_logger(), "planning_mode=local: global/local path switching enabled by lane change topics.");
-    }
     if (planning_mode_ == PlanningMode::Parking) {
       RCLCPP_INFO(get_logger(), "planning_mode=parking: parking mode active.");
     }
@@ -483,7 +471,7 @@ public:
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s, %s (frame=%s)",
                 GLOBAL_PATH_TOPIC.c_str(), CONTROL_PATH_TOPIC.c_str(), FRAME_ID.c_str());
-    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch), /in_lane_change_zone");
+    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch), /in_lane_change_zone, /parking/mode_enter, /parking/mode_exit");
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(
@@ -511,14 +499,8 @@ public:
       default_start_match_dist_m_,
       default_connector_merge_dist_m_,
       default_connector_trim_search_dist_m_);
-    RCLCPP_INFO(get_logger(), "local mode topics: local_path=%s lane_start=%s lane_return=%s",
-                local_path_topic_.c_str(),
-                lane_change_started_topic_.c_str(),
-                lane_return_completed_topic_.c_str());
     RCLCPP_INFO(get_logger(), "parking mode topics: enter=%s exit=%s",
                 parking_mode_enter_topic_.c_str(), parking_mode_exit_topic_.c_str());
-    RCLCPP_INFO(get_logger(), "lane-change path switch: %s",
-                enable_lane_change_switch_ ? "enabled" : "disabled");
     RCLCPP_INFO(get_logger(),
                 "Turn constraint: max_turn_deg=%.1f backtrack=%s penalty=%.2f",
                 max_turn_deg_, forbid_backtrack_ ? "true" : "false", turn_penalty_);
@@ -528,7 +510,6 @@ private:
   enum class PlanningMode {
     Default,
     ClickNode,
-    Local,
     Parking
   };
 
@@ -537,7 +518,6 @@ private:
     switch (m) {
       case PlanningMode::Default: return "default";
       case PlanningMode::ClickNode: return "click_node";
-      case PlanningMode::Local: return "local";
       case PlanningMode::Parking: return "parking";
       default: return "default";
     }
@@ -598,22 +578,12 @@ private:
       load_string(start_pose_topic_, {"planning_start_pose_topic", "start_pose_topic"});
       load_string(gps_topic_, {"planning_gps_topic", "gps_topic"});
       load_string(goal_topic_, {"planning_goal_topic", "goal_topic"});
-      load_string(local_path_topic_, {"planning_local_path_topic", "local_path_topic"});
-      load_string(
-        lane_change_started_topic_,
-        {"planning_lane_change_started_topic", "lane_change_started_topic"});
-      load_string(
-        lane_return_completed_topic_,
-        {"planning_lane_return_completed_topic", "lane_return_completed_topic"});
       load_string(
         parking_mode_enter_topic_,
         {"planning_parking_mode_enter_topic", "parking_mode_enter_topic"});
       load_string(
         parking_mode_exit_topic_,
         {"planning_parking_mode_exit_topic", "parking_mode_exit_topic"});
-      load_bool(
-        enable_lane_change_switch_,
-        {"planning_enable_lane_change_switch", "enable_lane_change_switch"});
       load_double(replan_rate_hz_, {"planning_replan_rate_hz", "replan_rate_hz"});
       load_bool(
         path_file_apply_smoothing_,
@@ -1245,7 +1215,7 @@ private:
     if (path.empty()) {
       RCLCPP_ERROR(
         get_logger(),
-        "default_path_file is empty (planning_mode=default/local/parking). "
+        "default_path_file is empty (planning_mode=default/parking). "
         "Set 'planning_default_path_file' in config.yaml.");
       return false;
     }
@@ -1466,9 +1436,7 @@ private:
     map_tf_initialized_ = false;
     map_odom_published_ = false;
     graph_loaded_ = true;
-    if (!local_active_) {
-      set_active_path_from_global();
-    }
+    set_active_path_from_global();
 
     RCLCPP_INFO(get_logger(), "Loaded default path file: %s (raw=%zu -> poses=%zu, smooth=%s)",
                 path.c_str(), raw_pts.size(), cached_path_.poses.size(), applied_smoothing.c_str());
@@ -1491,9 +1459,6 @@ private:
     }
     if (m == "click_node" || m == "clicknode" || m == "click") {
       return PlanningMode::ClickNode;
-    }
-    if (m == "local") {
-      return PlanningMode::Local;
     }
     if (m == "parking" || m == "park") {
       return PlanningMode::Parking;
@@ -1771,7 +1736,6 @@ private:
     selected_path_ = nav_msgs::msg::Path{};
     selected_edge_ids_.clear();
     selected_node_ids_.clear();
-    local_active_ = false;
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
@@ -1908,7 +1872,6 @@ private:
     selected_path_ = std::move(merged);
     selected_edge_ids_.clear();
     selected_node_ids_.clear();
-    local_active_ = false;
     default_connector_active_ = true;
     default_connector_activation_stamp_ = now();
     default_connector_activation_stamp_valid_ = true;
@@ -2104,9 +2067,7 @@ private:
     cached_edge_ids_ = std::move(edge_ids);
     cached_node_ids_ = std::move(node_ids_dense);
     graph_loaded_ = true;
-    if (!local_active_) {
-      set_active_path_from_global();
-    }
+    set_active_path_from_global();
 
     path_start_ = start_raw;
     path_start_valid_ = true;
@@ -2317,7 +2278,6 @@ private:
     selected_path_ = cached_path_;
     selected_edge_ids_ = cached_edge_ids_;
     selected_node_ids_ = cached_node_ids_;
-    local_active_ = false;
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
@@ -2419,55 +2379,11 @@ private:
     } else {
       selected_node_ids_.clear();
     }
-    local_active_ = false;
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
     RCLCPP_INFO(get_logger(), "Switched to global path from nearest index=%zu/%zu",
                 idx, cached_path_.poses.size());
-  }
-
-  void set_active_path_from_local()
-  {
-    if (!local_path_valid_ || local_path_cache_.poses.size() < 2) {
-      RCLCPP_WARN(get_logger(), "Local path is not ready. keep global path.");
-      return;
-    }
-    selected_path_ = local_path_cache_;
-    selected_edge_ids_ = local_edge_ids_;
-    selected_node_ids_ = local_node_ids_;
-    local_active_ = true;
-    default_connector_active_ = false;
-    RCLCPP_INFO(get_logger(), "Switched to local path. poses=%zu", selected_path_.poses.size());
-  }
-
-  void on_local_path(const nav_msgs::msg::Path::SharedPtr msg)
-  {
-    if (!msg || msg->poses.size() < 2) {
-      return;
-    }
-    local_path_cache_ = *msg;
-    local_path_valid_ = true;
-
-    local_edge_ids_.clear();
-    local_node_ids_.clear();
-    std::vector<NodeXY> pts;
-    pts.reserve(local_path_cache_.poses.size());
-    for (const auto& ps : local_path_cache_.poses) {
-      pts.push_back(NodeXY{ps.pose.position.x, ps.pose.position.y});
-    }
-    if (load_graph_index_only_safe(graphml_path_)) {
-      std::vector<int> raw_edge_ids;
-      std::vector<int> raw_node_ids;
-      if (infer_raw_ids_from_graph(pts, raw_edge_ids, raw_node_ids)) {
-        local_edge_ids_ = std::move(raw_edge_ids);
-        local_node_ids_ = std::move(raw_node_ids);
-      }
-    }
-
-    if (enable_lane_change_switch_ && lane_change_active_) {
-      set_active_path_from_local();
-    }
   }
 
   // 즉시 /control_path 발행 (on_timer 2Hz 주기 대기 없이). on_patch_path 콜백과
@@ -2954,36 +2870,6 @@ private:
     publish_control_path_now();
   }
 
-  void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
-  {
-    if (!msg || !msg->data) return;
-    if (!enable_lane_change_switch_) return;
-    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) return;
-    if (planning_mode_ != PlanningMode::Local) {
-      pre_lane_change_mode_ = planning_mode_;
-      set_runtime_planning_mode(PlanningMode::Local);
-      RCLCPP_INFO(get_logger(), "lane_change_started=true -> runtime planning_mode switched to local");
-    }
-    lane_change_active_ = true;
-    set_active_path_from_local();
-  }
-
-  void on_lane_return_completed(const std_msgs::msg::Bool::SharedPtr msg)
-  {
-    if (!msg || !msg->data) return;
-    if (!enable_lane_change_switch_) return;
-    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) return;
-    lane_change_active_ = false;
-    set_active_path_global_trimmed_from_pose();
-    if (pre_lane_change_mode_.has_value()) {
-      set_runtime_planning_mode(pre_lane_change_mode_.value());
-      RCLCPP_INFO(get_logger(),
-                  "lane_return_completed=true -> runtime planning_mode restored to %s",
-                  planning_mode_str_.c_str());
-      pre_lane_change_mode_.reset();
-    }
-  }
-
   void on_parking_mode_enter(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg || !msg->data) return;
@@ -2991,7 +2877,6 @@ private:
 
     pre_parking_mode_ = planning_mode_;
     set_runtime_planning_mode(PlanningMode::Parking);
-    lane_change_active_ = false;
     const std::string& parking_path = path_file_for_mode(PlanningMode::Parking);
     if (!load_default_path_safe(parking_path)) {
       RCLCPP_WARN(get_logger(),
@@ -3014,7 +2899,6 @@ private:
       return;
     }
 
-    lane_change_active_ = false;
     const PlanningMode restore_mode =
       pre_parking_mode_.has_value() ? pre_parking_mode_.value() : PlanningMode::Default;
     if (restore_mode == PlanningMode::ClickNode) {
@@ -3367,12 +3251,6 @@ private:
   nav_msgs::msg::Path selected_path_;
   std::vector<int> selected_edge_ids_;
   std::vector<int> selected_node_ids_;
-  nav_msgs::msg::Path local_path_cache_;
-  std::vector<int> local_edge_ids_;
-  std::vector<int> local_node_ids_;
-  bool local_path_valid_{false};
-  bool lane_change_active_{false};
-  bool local_active_{false};
   size_t global_resume_min_index_{0};
 
   // patch path state — in-process patch 생성 (obstacle_path_patcher.py에서 이전됨).
@@ -3422,9 +3300,7 @@ private:
   // selected_path_ uid (교체 감지)
   uint64_t selected_path_uid_{0};
 
-  std::optional<PlanningMode> pre_lane_change_mode_;
   std::optional<PlanningMode> pre_parking_mode_;
-  bool enable_lane_change_switch_{false};
   bool map_tf_initialized_{false};
   double map_tf_x_{0.0};
   double map_tf_y_{0.0};
@@ -3463,9 +3339,6 @@ private:
   bool publish_start_goal_markers_{true};
   std::string start_pose_topic_{"/global_pose"};
   std::string goal_topic_{"/global_planning/goal_node_id"};
-  std::string local_path_topic_{"/local_path"};
-  std::string lane_change_started_topic_{"/lane_change_started"};
-  std::string lane_return_completed_topic_{"/lane_return_completed"};
   std::string parking_mode_enter_topic_{"/parking/mode_enter"};
   std::string parking_mode_exit_topic_{"/parking/mode_exit"};
   double replan_rate_hz_{0.0};
@@ -3503,9 +3376,6 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr gps_pose_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr goal_sub_;
-  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr local_path_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_change_started_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_return_completed_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_exit_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
