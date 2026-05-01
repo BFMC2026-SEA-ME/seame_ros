@@ -1477,11 +1477,15 @@ void GlobalControlNode::on_timer()
     : pose_yaw;
   const bool parking_reverse_maneuver =
     reverse_tracking_ && parking_mode_active_ && parking_maneuver_active_;
+  const bool parking_forward_maneuver =
+    !reverse_tracking_ && parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
   const double tracking_ld     = reverse_tracking_
     ? (parking_reverse_maneuver
         ? parking_maneuver_reverse_lookahead_distance_
         : reverse_lookahead_distance_)
-    : lookahead_distance_;
+    : (parking_forward_maneuver
+        ? parking_maneuver_forward_lookahead_distance_
+        : lookahead_distance_);
   const double tracking_offset = reverse_tracking_
     ? reverse_control_point_x_offset_
     : control_point_x_offset_;
@@ -1568,7 +1572,8 @@ void GlobalControlNode::on_timer()
   }
 
   double Ld_cmd = tracking_ld;
-  const double active_min_lookahead = parking_reverse_maneuver
+  const bool parking_path_maneuver = parking_reverse_maneuver || parking_forward_maneuver;
+  const double active_min_lookahead = parking_path_maneuver
     ? std::min(std::max(0.0, tracking_ld), min_lookahead_)
     : min_lookahead_;
   TargetSelection selection;
@@ -2303,6 +2308,9 @@ void GlobalControlNode::LoadParam()
     if (node["parking_maneuver_reverse_lookahead_distance"])
       parking_maneuver_reverse_lookahead_distance_ =
         node["parking_maneuver_reverse_lookahead_distance"].as<double>();
+    if (node["parking_maneuver_forward_lookahead_distance"])
+      parking_maneuver_forward_lookahead_distance_ =
+        node["parking_maneuver_forward_lookahead_distance"].as<double>();
     if (node["reverse_control_point_x_offset"])
       reverse_control_point_x_offset_ = node["reverse_control_point_x_offset"].as<double>();
     if (node["reverse_max_speed"])
