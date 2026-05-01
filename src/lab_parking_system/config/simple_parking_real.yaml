@@ -2,7 +2,7 @@ simple_parking_orchestrator:
   ros__parameters:
     parking_path_file: parking_system/config/parking_path_391_536.csv
     park_in_path_file: parking_system/config/park_in_right_relative2.csv
-    park_out_path_file: parking_system/config/park_out_right_relative.csv
+    park_out_path_file: parking_system/config/park_out_right_relative2.csv
     checkpoint_indices: [43, 70, 97]
     forward_indices: [87, 114, 141] 
     sign_topic: /parking/sign
