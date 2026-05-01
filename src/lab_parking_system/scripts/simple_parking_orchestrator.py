@@ -1036,7 +1036,7 @@ class SimpleParkingOrchestrator(Node):
 
         self.get_logger().warn(
             f"No shifted park-in segment for forward_idx={forward_idx}. "
-            "Falling back to relative park-in path."
+            "Shifted park-in path cannot be built."
         )
         return None
 
@@ -1182,9 +1182,10 @@ class SimpleParkingOrchestrator(Node):
             built_path = self._build_shifted_reverse_park_in_path(pose)
             if built_path is None:
                 self.get_logger().warn(
-                    "Failed to build shifted park-in path. Falling back to relative park-in path."
+                    "Failed to build shifted park-in path. Stop instead of falling back to relative path."
                 )
-                abs_points, abs_yaws = self._transform_relative_path(pose)
+                self.finish_mission(publish_stop=True)
+                return
             else:
                 abs_points, abs_yaws = built_path
         else:
