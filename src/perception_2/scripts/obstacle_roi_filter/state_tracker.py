@@ -15,6 +15,8 @@ LONGITUDINAL_REASON_STOP_SIGN = 2
 LONGITUDINAL_REASON_TRAFFIC_LIGHT = 3
 LONGITUDINAL_REASON_CROSSWALK = 4
 LONGITUDINAL_REASON_HIGHWAY_PROFILE = 5
+LONGITUDINAL_REASON_PARKING = 6
+LONGITUDINAL_REASON_CAR_FOLLOW = 7
 
 LATERAL_COMMAND_KEEP_LANE = 0
 LATERAL_COMMAND_LANE_CHANGE = 1
@@ -484,6 +486,20 @@ class StateTracker:
             return False
         return bool(st.locked_stop_candidate)
 
+    def _car_follow_active(self, cfg) -> bool:
+        if not bool(getattr(cfg, "car_follow_enabled", True)):
+            return False
+        if self._lane_change_trigger_ready():
+            return False
+        st = self.state
+        confirm_frames = max(1, int(getattr(cfg, "car_blocking_confirm_frames", 3)))
+        blocking_confirmed = st.front_blocking_count >= confirm_frames
+        if not (bool(st.locked_obstacle_active) or blocking_confirmed):
+            return False
+        if bool(st.locked_stop_candidate):
+            return False
+        return True
+
     def current_stop_active(self, now_ns: int, cfg) -> bool:
         st = self.state
         return (
@@ -533,6 +549,14 @@ class StateTracker:
                 reason=LONGITUDINAL_REASON_CROSSWALK,
                 highway_mode=st.highway_mode,
                 target_speed=float(cfg.crosswalk_target_speed),
+            )
+
+        if self._car_follow_active(cfg):
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_CHANGE,
+                reason=LONGITUDINAL_REASON_CAR_FOLLOW,
+                highway_mode=st.highway_mode,
+                target_speed=float(cfg.follow_target_speed),
             )
 
         if st.highway_mode:

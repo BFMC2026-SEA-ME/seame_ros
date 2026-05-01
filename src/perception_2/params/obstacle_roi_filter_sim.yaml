@@ -48,7 +48,7 @@ obstacle_roi_filter:
     use_path_roi: true
     near_path_enabled: true
     near_path_backtrack_m: 0.5
-    near_path_forward_m: 6.0
+    near_path_forward_m: 4.0
     near_path_resample_ds: 0.05
     near_path_min_span_m: 0.8
     # /control/lookahead_state publisher 부재 (global_control이 발행 안 함). 활성화 시 dead sub.
@@ -141,8 +141,10 @@ obstacle_roi_filter:
 
     # target speeds cm/s
     cruise_target_speed: 35.0
-    crosswalk_target_speed: 20.0
+    crosswalk_target_speed: 15.0
     highway_target_speed: 45.0
+    follow_target_speed: 15.0
+    car_follow_enabled: true
 
     # /parking/sign (std_msgs/Bool) oneshot 발행. 미션 노드 트리거용.
     # subscriber QoS: TRANSIENT_LOCAL + RELIABLE + depth=1 (latched)

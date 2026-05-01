@@ -166,8 +166,10 @@ class ObstacleRoiFilterConfig:
     lights_stop_enabled: bool = False
     traffic_light_stop_colors: List[int] = field(default_factory=lambda: [0, 1])
     cruise_target_speed: float = 25.0
-    crosswalk_target_speed: float = 20.0
+    crosswalk_target_speed: float = 15.0
     highway_target_speed: float = 40.0
+    follow_target_speed: float = 15.0
+    car_follow_enabled: bool = True
     # /parking/sign (std_msgs/Bool) oneshot publish 제어.
     parking_sign_topic: str = "/parking/sign"
     parking_sign_confirm_frames: int = 1
@@ -399,6 +401,8 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         cruise_target_speed=float(gp("cruise_target_speed")),
         crosswalk_target_speed=float(gp("crosswalk_target_speed")),
         highway_target_speed=float(gp("highway_target_speed")),
+        follow_target_speed=float(gp("follow_target_speed")),
+        car_follow_enabled=bool(gp("car_follow_enabled")),
         parking_sign_topic=str(gp("parking_sign_topic")),
         parking_sign_confirm_frames=int(gp("parking_sign_confirm_frames")),
         parking_sign_rearm_on_miss=bool(gp("parking_sign_rearm_on_miss")),
@@ -552,6 +556,8 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("crosswalk_target_speed must be >= 0")
     if cfg.highway_target_speed < 0.0:
         raise ValueError("highway_target_speed must be >= 0")
+    if cfg.follow_target_speed < 0.0:
+        raise ValueError("follow_target_speed must be >= 0")
     if cfg.parking_sign_confirm_frames < 1:
         raise ValueError("parking_sign_confirm_frames must be >= 1")
     if cfg.detection_event_cooldown_sec < 0.0:
