@@ -433,7 +433,7 @@ reverse_max_speed: 15.0
 
 # Reverse lookahead used only while /parking/maneuver_active is true.
 # Keep reverse_lookahead_distance for normal reverse tracking.
-parking_maneuver_reverse_lookahead_distance: 0.09
+parking_maneuver_reverse_lookahead_distance: 0.05
 
 # reverse parking steering sign.
 # keep steer_sign for forward/default driving and use this only during reverse_tracking.
