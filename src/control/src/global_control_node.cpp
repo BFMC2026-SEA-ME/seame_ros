@@ -639,7 +639,7 @@ bool GlobalControlNode::build_target_from_index(
   const int clamped_target = std::clamp(target_idx, 0, N - 1);
   const auto & tp = path_map.poses[static_cast<std::size_t>(clamped_target)].pose.position;
   const Point2D target_base = map_point_to_base(map_x, map_y, map_yaw, tp);
-  if (target_base.y < 0.05) {
+  if (target_base.y < 0.03) {
     return false;
   }
 
@@ -1166,7 +1166,7 @@ bool GlobalControlNode::compute_lookahead_target_base(
     const double py = ps.pose.position.y;
 
     Point2D pb = map_to_base(px, py);
-    if (pb.y <= 0.05) continue; // forward too small -> skip (behind/near)
+    if (pb.y <= 0.03) continue; // forward too small -> skip (behind/near)
 
     const double d = std::hypot(pb.x, pb.y);
     if (d < Ld) continue;
