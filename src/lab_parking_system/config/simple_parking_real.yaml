@@ -69,7 +69,7 @@ simple_parking_orchestrator:
        +25.0, 10.0, 1.5,
        0.0,   0.0,  0.8]
     park_out_steps2:
-      [-25.0, 10.0, 3.0,
+      [-25.0, 10.0, 2.0,
        0.0,   10.0, 2.0,
        +25.0, 10.0, 1.5]
     use_park_out_final_align: false
