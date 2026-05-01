@@ -466,12 +466,6 @@ target_sign_flip_max_heading_error_deg: 14.0
 # sign-flip 후보가 이 횟수만큼 연속 관측돼야 억제를 해제
 target_sign_flip_required_cycles: 2
 
-# Parking maneuver 전용 target sign-flip guard.
-# Parking 경로는 target lateral이 mm~cm 수준이라 일반 주행 threshold보다 작게 둔다.
-parking_target_sign_flip_min_abs_lat: 0.003
-parking_target_sign_flip_lateral_jump_thresh: 0.006
-parking_target_sign_flip_required_cycles: 2
-
 # 최근 accepted target/nearest 주변 branch를 우선 유지하고
 # 멀리 떨어진 후보는 추가 조건 없이는 막을지 여부
 branch_hop_block_enable: true

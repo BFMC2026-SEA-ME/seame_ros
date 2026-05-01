@@ -1104,6 +1104,37 @@ class SimpleParkingOrchestrator(Node):
 
     def _start_park_out_path(self):
         self.state = State.PARK_OUT
+        if self.park_out_steps:
+            self._set_parking_maneuver_active(False)
+            self._active_maneuver_path = None
+            self._active_maneuver_yaws = None
+            self.park_out_goal_abs = None
+            self.control_pause_pub.publish(Bool(data=True))
+            self.get_logger().info(
+                f"Run hardcoded park-out steps instead of path park-out: {self.park_out_steps}"
+            )
+
+            def _after_steps():
+                if not self.use_park_out_final_align:
+                    self._complete_park_out()
+                    return
+                steer = (
+                    abs(self.park_out_final_steer_deg)
+                    if self.park_out_final_target_yaw >= 0.0
+                    else -abs(self.park_out_final_steer_deg)
+                )
+                self._run_until_yaw(
+                    steer,
+                    self.park_out_final_speed,
+                    self.park_out_final_target_yaw,
+                    on_complete=self._complete_park_out,
+                    tol=self.park_out_final_yaw_tol,
+                    max_sec=self.park_out_final_yaw_max_sec,
+                )
+
+            self._run_sequence(self.park_out_steps, _after_steps)
+            return
+
         self._set_parking_maneuver_active(True)
 
         if self.park_out_path_points:
