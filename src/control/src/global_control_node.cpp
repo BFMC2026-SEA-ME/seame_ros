@@ -1933,16 +1933,10 @@ void GlobalControlNode::on_timer()
   }
 
   {
-    const double active_steer_alpha = parking_path_maneuver
-      ? parking_steer_cmd_alpha_
-      : steer_cmd_alpha_;
-    const double active_steer_max_rate = parking_path_maneuver
-      ? parking_steer_cmd_max_rate_
-      : steer_cmd_max_rate_;
-    const double steer_alpha = std::clamp(active_steer_alpha, 0.0, 1.0);
+    const double steer_alpha = std::clamp(steer_cmd_alpha_, 0.0, 1.0);
     const double steer_filtered =
       (1.0 - steer_alpha) * prev_steer_cmd_ + steer_alpha * steer_cmd;
-    const double max_rate = std::max(0.1, active_steer_max_rate);
+    const double max_rate = std::max(0.1, steer_cmd_max_rate_);
     const double max_step = max_rate * dt;
     steer_cmd = std::clamp(
       steer_filtered,
@@ -1952,10 +1946,7 @@ void GlobalControlNode::on_timer()
 
   // (선택) sign flip guard: 반대방향 급변 더 강하게 제한
   if ((prev_steer_cmd_ > 0.05 && steer_cmd < -0.05) || (prev_steer_cmd_ < -0.05 && steer_cmd > 0.05)) {
-    const double active_steer_flip_rate = parking_path_maneuver
-      ? parking_steer_cmd_flip_rate_
-      : steer_cmd_flip_rate_;
-    const double flip_rate = std::max(0.05, active_steer_flip_rate);
+    const double flip_rate = std::max(0.05, steer_cmd_flip_rate_);
     const double flip_step = flip_rate * dt;
     steer_cmd = std::clamp(steer_cmd, prev_steer_cmd_ - flip_step, prev_steer_cmd_ + flip_step);
   }
@@ -2268,12 +2259,6 @@ void GlobalControlNode::LoadParam()
       steer_cmd_max_rate_ = node["steer_cmd_max_rate"].as<double>();
     if (node["steer_cmd_flip_rate"])
       steer_cmd_flip_rate_ = node["steer_cmd_flip_rate"].as<double>();
-    if (node["parking_steer_cmd_alpha"])
-      parking_steer_cmd_alpha_ = node["parking_steer_cmd_alpha"].as<double>();
-    if (node["parking_steer_cmd_max_rate"])
-      parking_steer_cmd_max_rate_ = node["parking_steer_cmd_max_rate"].as<double>();
-    if (node["parking_steer_cmd_flip_rate"])
-      parking_steer_cmd_flip_rate_ = node["parking_steer_cmd_flip_rate"].as<double>();
     if (node["speed_cmd_alpha"])
       speed_cmd_alpha_ = node["speed_cmd_alpha"].as<double>();
     if (node["speed_cmd_max_up_per_s"])

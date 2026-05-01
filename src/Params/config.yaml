@@ -373,12 +373,6 @@ steer_cmd_max_rate: 2.6
 # 조향 부호가 바뀔 때 적용하는 더 보수적인 rate limit [rad/s]
 steer_cmd_flip_rate: 1.8
 
-# Parking maneuver 중에만 쓰는 더 부드러운 조향 필터.
-# 값 ↓ : 조향 튐 감소, 반응 늦어짐.
-parking_steer_cmd_alpha: 0.40
-parking_steer_cmd_max_rate: 1.20
-parking_steer_cmd_flip_rate: 0.55
-
 # 속도 명령 저역통과 alpha (0~1)
 speed_cmd_alpha: 0.78
 

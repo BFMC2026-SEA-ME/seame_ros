@@ -233,9 +233,6 @@ private:
   double steer_cmd_alpha_ = 0.40;
   double steer_cmd_max_rate_ = 1.20;
   double steer_cmd_flip_rate_ = 0.55;
-  double parking_steer_cmd_alpha_ = 0.40;
-  double parking_steer_cmd_max_rate_ = 1.20;
-  double parking_steer_cmd_flip_rate_ = 0.55;
   double speed_cmd_alpha_ = 0.35;
   double speed_cmd_max_up_per_s_ = 0.70;
   double speed_cmd_max_down_per_s_ = 1.20;
