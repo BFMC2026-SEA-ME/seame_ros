@@ -37,6 +37,7 @@ simple_parking_orchestrator:
     park_in_left_relative_target: [-0.799583, 0.380000, -0.000000]
     autostart: false
     allow_restart: false
+    use_hardcoded_park_in: false
     # Hardcoded parking steps:
     # [steer_deg, speed_mps, duration_sec, ...]
     park_in_steps:

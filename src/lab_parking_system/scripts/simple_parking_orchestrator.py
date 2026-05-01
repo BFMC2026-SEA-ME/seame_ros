@@ -161,6 +161,7 @@ class SimpleParkingOrchestrator(Node):
             "distance_mode": "x_only",  # x_only | euclidean
             "autostart": False,
             "allow_restart": False,
+            "use_hardcoded_park_in": False,
             # Hardcoded parking steps: [steer_deg, speed_mps, duration_sec, ...]
             "park_in_steps": [
                 25.0,
@@ -318,6 +319,9 @@ class SimpleParkingOrchestrator(Node):
 
         self.park_in_steps = self._parse_step_triples(
             self._parameter_list_value("park_in_steps"), "park_in_steps"
+        )
+        self.use_hardcoded_park_in = bool(
+            self.get_parameter("use_hardcoded_park_in").value
         )
         self.park_in_post_steps = self._parse_step_triples(
             self._parameter_list_value("park_in_post_steps"), "park_in_post_steps"
@@ -908,6 +912,30 @@ class SimpleParkingOrchestrator(Node):
         )
 
     def _start_path_based_parking(self):
+        if self.use_hardcoded_park_in:
+            if not self.park_in_steps:
+                self.get_logger().warn("use_hardcoded_park_in=true but park_in_steps is empty. Finishing mission.")
+                self.finish_mission(publish_stop=True)
+                return
+            self._clear_forward_target()
+            self.forward_stop_start_time = None
+            self.state = State.PARK_IN
+            self._set_parking_maneuver_active(False)
+            self._active_maneuver_path = None
+            self._active_maneuver_yaws = None
+            self.park_in_goal_abs = None
+            self.park_out_goal_abs = None
+            self.control_pause_pub.publish(Bool(data=True))
+            yaw_pose = self.yaw_pose_for_checks()
+            self.park_in_target_yaw = (
+                self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
+            )
+            self.get_logger().info(
+                f"Run hardcoded park-in steps instead of path park-in: {self.park_in_steps}"
+            )
+            self._run_sequence(self.park_in_steps, self._on_park_in_complete)
+            return
+
         if not self.park_in_path_points:
             self.get_logger().warn("No park_in_path_points. Finishing mission.")
             self.finish_mission(publish_stop=True)
