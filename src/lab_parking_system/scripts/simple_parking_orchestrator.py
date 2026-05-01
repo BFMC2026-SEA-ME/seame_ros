@@ -109,7 +109,7 @@ class SimpleParkingOrchestrator(Node):
             1.0 / max(1.0, self.parking_speed_publish_hz), self.on_speed_timer
         )
 
-        self.get_logger().info(
+        self.get_logger().debug(
             f"simple_parking_orchestrator ready: checkpoints={len(self.checkpoints_xy)} "
             f"stop={self.checkpoint_stop_sec:.1f}s speed={self.parking_target_speed:.1f} "
             f"reach={self.checkpoint_reach_dist:.2f} park_goal={self.parking_goal_stop_dist:.2f} "
@@ -415,7 +415,7 @@ class SimpleParkingOrchestrator(Node):
             except Exception:
                 continue
         if not vals:
-            self.get_logger().warn(f"{name} is empty")
+            self.get_logger().debug(f"{name} is empty")
             return []
         if len(vals) % 3 != 0:
             self.get_logger().warn(f"{name} length={len(vals)} is not multiple of 3. Ignoring trailing values.")
@@ -546,19 +546,20 @@ class SimpleParkingOrchestrator(Node):
     def on_detection_detail(self, msg: String):
         self.detection_detail = str(msg.data)
 
+    def _detection_status(self) -> str:
+        if self.detection_detail:
+            for part in self.detection_detail.split():
+                if part.startswith("status="):
+                    status = part.split("=", 1)[1].strip()
+                    if status:
+                        return status
+        det = self._normalized_detection(self.detection_result)
+        return det if det is not None else "unknown"
+
     def _log_detection_snapshot(self):
         idx = self.current_idx + 1
         total = len(self.checkpoints_xy)
-        if self.detection_detail:
-            self.get_logger().info(
-                f"Checkpoint {idx}/{total}: vehicle detect -> {self.detection_detail}"
-            )
-            return
-        det = self._normalized_detection(self.detection_result)
-        status = det if det is not None else "unknown"
-        self.get_logger().info(
-            f"Checkpoint {idx}/{total}: vehicle detect -> status={status} (detail unavailable)"
-        )
+        self.get_logger().info(f"Checkpoint {idx}/{total}: vehicle detect status={self._detection_status()}")
 
     def on_sign(self, msg: Bool):
         if not msg.data:
@@ -578,7 +579,7 @@ class SimpleParkingOrchestrator(Node):
             # Keep global_control active and force continuous STOP command.
             self.control_pause_pub.publish(Bool(data=False))
             self.publish_stop_speed()
-            self.get_logger().info(
+            self.get_logger().debug(
                 f"Parking sign detected -> immediate STOP for {self.sign_stop_sec:.1f}s before parking start"
             )
             return
@@ -606,7 +607,7 @@ class SimpleParkingOrchestrator(Node):
         self.detection_detail = None
 
         if self.current_idx >= len(self.checkpoints_xy):
-            self.get_logger().info("All checkpoints are already behind current position. Mission done.")
+            self.get_logger().debug("All checkpoints are already behind current position. Mission done.")
             self.finish_mission(publish_stop=True)
             return
 
@@ -615,11 +616,7 @@ class SimpleParkingOrchestrator(Node):
         self.control_pause_pub.publish(Bool(data=False))
         self.publish_cruise_speed()
 
-        tx, ty = self.checkpoints_xy[self.current_idx]
-        self.get_logger().info(
-            f"Mission started. target checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} "
-            f"= ({tx:.4f}, {ty:.4f})"
-        )
+        self.get_logger().info("Mission started.")
 
     def finish_mission(self, publish_stop: bool = True):
         self._cancel_timers()
@@ -644,7 +641,7 @@ class SimpleParkingOrchestrator(Node):
         self.park_out_goal_abs = None
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
-        self.get_logger().info("Mission complete.")
+        self.get_logger().info("Mission completed.")
 
     def on_speed_timer(self):
         if not self.mission_started:
@@ -688,7 +685,7 @@ class SimpleParkingOrchestrator(Node):
             elapsed = (self.get_clock().now() - self.sign_stop_start_time).nanoseconds / 1e9
             if elapsed < self.sign_stop_sec:
                 return
-            self.get_logger().info("Pre-stop complete -> start parking mission")
+            self.get_logger().debug("Pre-stop complete -> start parking mission")
             self._start_drive_mission()
             return
 
@@ -700,13 +697,8 @@ class SimpleParkingOrchestrator(Node):
             dist = self.distance_to_checkpoint(self.current_idx)
             if dist is None:
                 return
-            tx, ty = self.checkpoints_xy[self.current_idx]
-
             if dist <= self.checkpoint_reach_dist:
-                self.get_logger().info(
-                    f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} reached "
-                    f"(target=({tx:.4f}, {ty:.4f}), dist={dist:.3f}) -> stop {self.checkpoint_stop_sec:.1f}s"
-                )
+                self.get_logger().info(f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} reached")
                 self._log_detection_snapshot()
                 self.detection_result = None
                 self.control_pause_pub.publish(Bool(data=False))
@@ -732,7 +724,7 @@ class SimpleParkingOrchestrator(Node):
                 self.forward_stop_start_time = self.get_clock().now()
                 self.control_pause_pub.publish(Bool(data=False))
                 self.publish_stop_speed()
-                self.get_logger().info(
+                self.get_logger().debug(
                     f"Forward target reached idx={self.current_forward_target_idx + 1}/"
                     f"{len(self.forward_targets_xy)} "
                     f"(path_idx={self.current_forward_path_idx}, "
@@ -750,7 +742,7 @@ class SimpleParkingOrchestrator(Node):
             elapsed = (self.get_clock().now() - self.forward_stop_start_time).nanoseconds / 1e9
             if elapsed < self.forward_stop_sec:
                 return
-            self.get_logger().info("Forward stop complete -> start path-based parking")
+            self.get_logger().debug("Forward stop complete -> start path-based parking")
             self._start_path_based_parking()
             return
 
@@ -767,7 +759,7 @@ class SimpleParkingOrchestrator(Node):
 
             det = self._normalized_detection(self.detection_result)
             if det == "none":
-                self.get_logger().info(
+                self.get_logger().debug(
                     f"Checkpoint {self.current_idx + 1}: detection=none -> drive to forward target"
                 )
                 if not self._start_forward_drive():
@@ -792,18 +784,18 @@ class SimpleParkingOrchestrator(Node):
                 reach_reason = "passed goal" if passed_goal and dist > self.parking_goal_stop_dist else "goal reached"
                 if self.use_park_in_final_align and yaw_err is not None:
                     if abs(yaw_err) > self.park_in_final_yaw_tol:
-                        self.get_logger().info(
+                        self.get_logger().debug(
                             f"Park-in {reach_reason} (dist={dist:.3f}, yaw_err={yaw_err:.3f}) "
                             "-> final yaw align"
                         )
                         self._start_park_in_final_align()
                         return
-                    self.get_logger().info(
+                    self.get_logger().debug(
                         f"Park-in goal reached (dist={dist:.3f}, yaw_err={yaw_err:.3f}) "
                         "-> PARK_IN complete"
                     )
                 else:
-                    self.get_logger().info(
+                    self.get_logger().debug(
                         f"Park-in {reach_reason} (dist={dist:.3f}) -> PARK_IN complete"
                     )
                 self._on_park_in_complete()
@@ -817,7 +809,7 @@ class SimpleParkingOrchestrator(Node):
             passed_goal = self._passed_active_path_goal()
             if dist is not None and (dist <= self.parking_goal_stop_dist or passed_goal):
                 reach_reason = "passed goal" if passed_goal and dist > self.parking_goal_stop_dist else "goal reached"
-                self.get_logger().info(
+                self.get_logger().debug(
                     f"Park-out {reach_reason} (dist={dist:.3f}) -> PARK_OUT complete"
                 )
                 self._complete_park_out()
@@ -831,7 +823,7 @@ class SimpleParkingOrchestrator(Node):
         self.detection_detail = None
 
         if self.current_idx >= len(self.checkpoints_xy):
-            self.get_logger().info(f"All checkpoints checked (last decision={reason}).")
+            self.get_logger().debug(f"All checkpoints checked (last decision={reason}).")
             self.finish_mission(publish_stop=True)
             return
 
@@ -839,11 +831,7 @@ class SimpleParkingOrchestrator(Node):
         self.publish_cruise_speed()
         self.state = State.DRIVE
 
-        tx, ty = self.checkpoints_xy[self.current_idx]
-        self.get_logger().info(
-            f"Checkpoint decision={reason} -> proceed to checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} "
-            f"= ({tx:.4f}, {ty:.4f})"
-        )
+        self.get_logger().info(f"Proceed to checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)}")
 
     def _build_path_msg(self, points, yaws=None) -> Path:
         path_msg = Path()
@@ -870,7 +858,7 @@ class SimpleParkingOrchestrator(Node):
             return
         path_msg = self._build_path_msg(self.parking_path_points)
         self.global_path_pub.publish(path_msg)
-        self.get_logger().info(
+        self.get_logger().debug(
             f"Published parking driving path: {len(path_msg.poses)} points"
         )
 
@@ -930,9 +918,7 @@ class SimpleParkingOrchestrator(Node):
             self.park_in_target_yaw = (
                 self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
             )
-            self.get_logger().info(
-                f"Run hardcoded park-in steps instead of path park-in: {self.park_in_steps}"
-            )
+            self.get_logger().info("Park IN started")
             self._run_sequence(self.park_in_steps, self._on_park_in_complete)
             return
 
@@ -961,10 +947,7 @@ class SimpleParkingOrchestrator(Node):
 
         path_msg = self._build_path_msg(abs_points, abs_yaws)
         self._publish_maneuver_path(path_msg)
-        self.get_logger().info(
-            f"Published park-in path: {len(abs_points)} points "
-            f"(goal=({self.park_in_goal_abs[0]:.3f}, {self.park_in_goal_abs[1]:.3f}))"
-        )
+        self.get_logger().info("Park IN started")
 
         self.control_pause_pub.publish(Bool(data=False))
         msg = LongitudinalCommand()
@@ -974,7 +957,7 @@ class SimpleParkingOrchestrator(Node):
         msg.highway_mode = False
         msg.target_speed = float(-abs(self.parking_target_speed))
         self.longitudinal_cmd_pub.publish(msg)
-        self.get_logger().info(
+        self.get_logger().debug(
             f"Path-based parking started: reverse speed={-abs(self.parking_target_speed):.2f} m/s"
         )
 
@@ -1016,7 +999,7 @@ class SimpleParkingOrchestrator(Node):
 
         self.control_pause_pub.publish(Bool(data=False))
         self.publish_cruise_speed()
-        self.get_logger().info(
+        self.get_logger().debug(
             f"Checkpoint {self.current_idx + 1}: forward target "
             f"{target_list_idx + 1}/{len(self.forward_targets_xy)} "
             f"(path_idx={target_path_idx}, xy=({fx:.4f}, {fy:.4f}))"
@@ -1081,14 +1064,16 @@ class SimpleParkingOrchestrator(Node):
             return
         self.mode_enter_pub.publish(Bool(data=True))
         self.parking_mode_active = True
+        self.get_logger().info("Parking mode entered")
 
     def _on_park_in_complete(self):
         self._set_parking_maneuver_active(False)
+        self.get_logger().info("Park IN completed")
         if self.use_park_in_post_steps and self.park_in_post_steps:
             self.state = State.PARK_IN_POST_MOVE
             self.control_pause_pub.publish(Bool(data=True))
             if self.park_in_post_wait_sec > 0.0:
-                self.get_logger().info(
+                self.get_logger().debug(
                     f"Park IN complete -> zero-control wait {self.park_in_post_wait_sec:.1f}s before post park-in move"
                 )
                 self._run_sequence(
@@ -1105,7 +1090,7 @@ class SimpleParkingOrchestrator(Node):
         self.state = State.PARK_IN_POST_MOVE
         self.control_pause_pub.publish(Bool(data=True))
         if self.park_in_post_steps:
-            self.get_logger().info(
+            self.get_logger().debug(
                 f"Park IN complete -> run post park-in hardcoded move: {self.park_in_post_steps}"
             )
             self._run_sequence(self.park_in_post_steps, self._begin_wait_park_out)
@@ -1117,7 +1102,7 @@ class SimpleParkingOrchestrator(Node):
         self.state = State.WAIT_PARK_OUT
         self.control_pause_pub.publish(Bool(data=False))
         self.publish_stop_speed()
-        self.get_logger().info(
+        self.get_logger().debug(
             f"Park IN complete -> wait {self.park_in_to_park_out_wait_sec:.1f}s before park OUT"
         )
 
@@ -1130,7 +1115,7 @@ class SimpleParkingOrchestrator(Node):
         if self.park_out_pre_steps:
             self.state = State.PARK_OUT_PRE_MOVE
             self.control_pause_pub.publish(Bool(data=True))
-            self.get_logger().info(
+            self.get_logger().debug(
                 f"Run pre park-out hardcoded move before path park-out: {self.park_out_pre_steps}"
             )
             self._run_sequence(self.park_out_pre_steps, self._begin_park_out_path)
@@ -1142,7 +1127,7 @@ class SimpleParkingOrchestrator(Node):
         if self.park_out_path_wait_sec > 0.0:
             self.state = State.PARK_OUT_PRE_MOVE
             self.control_pause_pub.publish(Bool(data=True))
-            self.get_logger().info(
+            self.get_logger().debug(
                 f"Zero-control wait {self.park_out_path_wait_sec:.1f}s before path park-out"
             )
             self._run_sequence(
@@ -1162,9 +1147,7 @@ class SimpleParkingOrchestrator(Node):
             self._active_maneuver_yaws = None
             self.park_out_goal_abs = None
             self.control_pause_pub.publish(Bool(data=True))
-            self.get_logger().info(
-                f"Run hardcoded park-out steps instead of path park-out: {hardcoded_park_out_steps}"
-            )
+            self.get_logger().info("Park OUT started")
 
             def _after_steps():
                 if not self.use_park_out_final_align:
@@ -1205,10 +1188,7 @@ class SimpleParkingOrchestrator(Node):
             self._active_maneuver_yaws = abs_yaws
             path_msg = self._build_path_msg(abs_points, abs_yaws)
             self._publish_maneuver_path(path_msg)
-            self.get_logger().info(
-                f"Published park-out relative path from current pose: {len(abs_points)} points "
-                f"(goal=({self.park_out_goal_abs[0]:.3f}, {self.park_out_goal_abs[1]:.3f}))"
-            )
+            self.get_logger().info("Park OUT started")
         elif self._active_maneuver_path:
             if self.park_out_goal_abs is None:
                 self.get_logger().warn("No park-out goal. park_in may not have run yet.")
@@ -1225,10 +1205,7 @@ class SimpleParkingOrchestrator(Node):
             self._active_maneuver_yaws = reversed_yaws
             path_msg = self._build_path_msg(reversed_points, reversed_yaws)
             self._publish_maneuver_path(path_msg)
-            self.get_logger().info(
-                f"Published park-out reversed park-in path: {len(reversed_points)} points "
-                f"(goal=({self.park_out_goal_abs[0]:.3f}, {self.park_out_goal_abs[1]:.3f}))"
-            )
+            self.get_logger().info("Park OUT started")
         else:
             self.get_logger().warn(
                 "No park-out path and no cached park-in path. Stop instead of sending speed without /control_path."
@@ -1245,12 +1222,12 @@ class SimpleParkingOrchestrator(Node):
         msg.highway_mode = False
         msg.target_speed = float(abs(self.parking_target_speed))
         self.longitudinal_cmd_pub.publish(msg)
-        self.get_logger().info(
+        self.get_logger().debug(
             f"Path-based park OUT started: forward speed={abs(self.parking_target_speed):.2f} m/s"
         )
 
     def _complete_park_out(self):
-        self.get_logger().info("Park OUT complete -> exit parking mode")
+        self.get_logger().debug("Park OUT complete -> exit parking mode")
         self.finish_mission(publish_stop=False)
 
     def _run_sequence(
@@ -1436,7 +1413,7 @@ class SimpleParkingOrchestrator(Node):
             if nearest_path_idx >= 0:
                 for k, cp_idx in enumerate(self.checkpoint_path_indices):
                     if cp_idx >= 0 and cp_idx >= nearest_path_idx:
-                        self.get_logger().info(
+                        self.get_logger().debug(
                             f"Start index selected by path order: nearest_path_idx={nearest_path_idx}, "
                             f"checkpoint_idx={k} (path_idx={cp_idx})"
                         )
@@ -1460,7 +1437,7 @@ class SimpleParkingOrchestrator(Node):
             if d < best_d:
                 best_d = d
                 best_i = i
-        self.get_logger().info(
+        self.get_logger().debug(
             f"Start index selected by nearest checkpoint: checkpoint_idx={best_i}, dist={best_d:.3f}"
         )
         return best_i
