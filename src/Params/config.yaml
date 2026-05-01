@@ -144,7 +144,7 @@ max_steering_angle: 0.436332
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
 # control_point_x_offset: 0.025
-control_point_x_offset: -0.09
+control_point_x_offset: -0.01
 
 # control loop 주기 [Hz]
 # 값 ↑ : 더 자주 조향 계산 / 값 ↓ : CPU 부담은 줄지만 반응이 느려질 수 있음
