@@ -1,7 +1,7 @@
 simple_parking_orchestrator:
   ros__parameters:
     parking_path_file: parking_system/config/parking_path_391_536.csv
-    checkpoint_indices: [50, 70, 100]  # original default_path lines: 442, 461, 489
+    checkpoint_indices: [49, 70, 100]  # original default_path lines: 442, 461, 489
     forward_indices: [85, 119, 142]
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
@@ -32,7 +32,7 @@ simple_parking_orchestrator:
        0.0,   0.0,  0.8,
        -25.0, -10.0, 3.5,
        0.0,   0.0,  0.8,
-       25.0,  10.0, 1.2,
+       25.0,  10.0, 0.5,
        0.0,   0.0,  0.8]
     # park_in_steps:
     #   [25.0, -10.0, 3.5,
@@ -41,9 +41,9 @@ simple_parking_orchestrator:
     #    25.0,  10.0, 1.2]
     park_in_to_park_out_wait_sec: 3.0
     park_out_steps:
-      [0.0,  -10.0, 2.0,
+      [0.0,  -10.0, 1.5,
        0.0,   0.0,  0.8,
-       -25.0, 10.0, 3.5,
+       -25.0, 10.0, 3.0,
        0.0,   0.0,  0.8,
        0.0,   10.0, 1.0,
        0.0,   0.0,  0.8,
@@ -55,7 +55,6 @@ simple_parking_orchestrator:
     park_out_final_speed: 10.0
     park_out_final_yaw_tol: 0.05
     park_out_final_yaw_max_sec: 8.0
-    checkpoints: [4.7265, 5.2358, -3.139, 4.1932, 5.2358, -3.139, 3.3543, 5.2358, -3.139]
 
 legacy_command_to_ackermann:
   ros__parameters:

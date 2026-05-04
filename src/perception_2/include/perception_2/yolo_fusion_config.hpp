@@ -65,6 +65,11 @@ struct YoloFusionConfig
   double cam_x{-0.032};
   double cam_y{0.0};
   double cam_z{0.24};
+
+  bool enable_occlusion_mask{false};
+  double rough_depth_roi_ratio{0.5};
+  double rough_depth_lower_percentile{0.30};
+  double mask_depth_margin_m{0.0};
 };
 
 YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node);

@@ -5,7 +5,7 @@
 from typing import Iterable, Optional, Tuple
 
 from .detection_utils import extract_class_id_and_score
-from .roi_checks import in_sign_rect
+from .roi_checks import in_crosswalk_sign_rect
 from .path_utils import project_point_to_sd, transform_to_path_frame
 
 
@@ -94,7 +94,7 @@ def estimate_crosswalk_release_s(
 
         x = float(det.bbox.center.position.x)
         y = float(det.bbox.center.position.y)
-        if not in_sign_rect(x, y, cfg):
+        if not in_crosswalk_sign_rect(x, y, cfg):
             continue
         crosswalk_points.append((x, y))
 

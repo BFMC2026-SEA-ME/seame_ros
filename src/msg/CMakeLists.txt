@@ -17,6 +17,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ControlLookaheadState.msg"
   "msg/TrackedObject.msg"
   "msg/TrackedObjectArray.msg"
+  "msg/ZoneStates.msg"
   DEPENDENCIES std_msgs geometry_msgs builtin_interfaces
 )
 

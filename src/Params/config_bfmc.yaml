@@ -185,7 +185,7 @@ goal_stop_index_window: 20
 
 # global path 구독 토픽
 # launch에서 path_topic ROS param으로 override 가능
-path_topic: "/global_path"
+path_topic: "/control_path"
 
 # 제어 기준 pose 구독 토픽
 # launch에서 pose_topic ROS param으로 override 가능
