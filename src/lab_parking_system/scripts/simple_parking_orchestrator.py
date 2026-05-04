@@ -67,6 +67,8 @@ class SimpleParkingOrchestrator(Node):
         self.current_forward_target_idx = -1
         self.current_forward_path_idx = -1
         self.current_forward_xy: Optional[Tuple[float, float]] = None
+        self.current_shifted_park_in_forward_idx = -1
+        self.current_shifted_park_in_start_row = -1
         self.stop_start_time = None
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
@@ -1489,6 +1491,8 @@ class SimpleParkingOrchestrator(Node):
 
         yaws = self._recompute_yaws_from_points(points, yaws, reverse=True)
         points, yaws = self._prepend_reverse_bridge(pose, points, yaws)
+        self.current_shifted_park_in_forward_idx = forward_idx
+        self.current_shifted_park_in_start_row = start_row
         self.get_logger().info(
             f"Shifted park-in path built: forward_idx={forward_idx}, rows={end_row}->{start_row}, "
             f"normal_side={self.park_in_shift_normal_side}, "
@@ -1513,6 +1517,16 @@ class SimpleParkingOrchestrator(Node):
             return None
 
         forward_idx, start_row, ramp_start_row, end_row = segment
+        if (
+            self.current_shifted_park_in_forward_idx == forward_idx
+            and self.current_shifted_park_in_start_row > 0
+            and self.current_shifted_park_in_start_row != start_row
+        ):
+            self.get_logger().warn(
+                f"park-out start_row={start_row} differs from last park-in goal row="
+                f"{self.current_shifted_park_in_start_row}. Use park-in row for smooth departure."
+            )
+            start_row = self.current_shifted_park_in_start_row
         if not (start_row <= ramp_start_row <= end_row):
             self.get_logger().warn(
                 f"Invalid shifted park-out rows for forward_idx={forward_idx}: "
