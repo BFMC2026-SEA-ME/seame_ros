@@ -28,7 +28,7 @@ simple_parking_orchestrator:
     # CSV 줄 번호는 header 줄을 포함한다.
     # forward index별로 source_start~source_end 구간을 역순으로 읽어 후진 주차 경로를 만든다.
     park_in_shift_forward_indices: [87, 114, 141]
-    park_in_shift_source_start_rows: [442, 469, 496]
+    park_in_shift_source_start_rows: [441, 468, 495]
     park_in_shift_ramp_done_rows: [450, 477, 504]
     park_in_shift_source_end_rows: [470, 497, 524]
 
@@ -49,7 +49,7 @@ simple_parking_orchestrator:
     # ============================================================
     # park-in과 같은 슬롯 구간을 정방향으로 읽어 슬롯 안쪽에서 원래 경로로 복귀한다.
     park_out_shift_forward_indices: [87, 114, 141]
-    park_out_shift_source_start_rows: [442, 469, 496]
+    park_out_shift_source_start_rows: [441, 468, 495]
     park_out_shift_ramp_start_rows: [450, 477, 504]
     park_out_shift_source_end_rows: [470, 497, 524]
 
