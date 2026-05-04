@@ -142,6 +142,7 @@ class SimpleParkingOrchestrator(Node):
             "park_in_shift_source_end_rows": [-1],
             "park_in_shift_y_offset_start": 0.01,
             "park_in_shift_y_offset_final": 0.40,
+            "park_in_shift_normal_side": "right",
             "park_in_shift_bridge_samples": 16,
             # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
             # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
@@ -207,7 +208,9 @@ class SimpleParkingOrchestrator(Node):
                 -10.0,
                 1.0,
             ],
+            "use_park_out_pre_steps": True,
             "park_out_path_wait_sec": 0.0,
+            "use_hardcoded_park_out": True,
             "park_out_steps": [
                 0.0,
                 0.00,
@@ -299,6 +302,9 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_shift_y_offset_final = float(
             self.get_parameter("park_in_shift_y_offset_final").value
         )
+        self.park_in_shift_normal_side = (
+            str(self.get_parameter("park_in_shift_normal_side").value).strip().lower()
+        )
         self.park_in_shift_bridge_samples = int(
             self.get_parameter("park_in_shift_bridge_samples").value
         )
@@ -382,8 +388,14 @@ class SimpleParkingOrchestrator(Node):
         self.park_out_pre_steps = self._parse_step_triples(
             self._parameter_list_value("park_out_pre_steps"), "park_out_pre_steps"
         )
+        self.use_park_out_pre_steps = bool(
+            self.get_parameter("use_park_out_pre_steps").value
+        )
         self.park_out_path_wait_sec = float(
             self.get_parameter("park_out_path_wait_sec").value
+        )
+        self.use_hardcoded_park_out = bool(
+            self.get_parameter("use_hardcoded_park_out").value
         )
         self.park_out_steps = self._parse_step_triples(
             self._parameter_list_value("park_out_steps"), "park_out_steps"
@@ -412,6 +424,11 @@ class SimpleParkingOrchestrator(Node):
                 f"Unknown park_in_path_mode='{self.park_in_path_mode}'. Fallback to 'relative'."
             )
             self.park_in_path_mode = "relative"
+        if self.park_in_shift_normal_side not in ("left", "right"):
+            self.get_logger().warn(
+                f"Unknown park_in_shift_normal_side='{self.park_in_shift_normal_side}'. Fallback to 'right'."
+            )
+            self.park_in_shift_normal_side = "right"
 
     @staticmethod
     def _resolve_repo_relative_path(config_file_path: str, raw_path: str) -> str:
@@ -1069,6 +1086,49 @@ class SimpleParkingOrchestrator(Node):
         t = max(0.0, min(1.0, t))
         return t * t * (3.0 - 2.0 * t)
 
+    @staticmethod
+    def _path_normal_at_index(
+        points: List[Tuple[float, float, float]], idx: int, side: str
+    ) -> Tuple[float, float]:
+        if not points:
+            return (0.0, 1.0)
+        n_points = len(points)
+        i_prev = max(0, min(n_points - 1, idx - 1))
+        i_next = max(0, min(n_points - 1, idx + 1))
+        dx = points[i_next][0] - points[i_prev][0]
+        dy = points[i_next][1] - points[i_prev][1]
+        length = math.hypot(dx, dy)
+        if length < 1e-9:
+            return (0.0, 1.0)
+        if side == "left":
+            return (-dy / length, dx / length)
+        return (dy / length, -dx / length)
+
+    def _recompute_yaws_from_points(
+        self, points: List[Tuple[float, float]], fallback_yaws: List[float]
+    ) -> List[float]:
+        n = len(points)
+        if n < 2:
+            return fallback_yaws
+
+        yaws: List[float] = []
+        for i in range(n):
+            if i == 0:
+                a, b = 0, 1
+            elif i == n - 1:
+                a, b = n - 2, n - 1
+            else:
+                a, b = i - 1, i + 1
+            dx = points[b][0] - points[a][0]
+            dy = points[b][1] - points[a][1]
+            if math.hypot(dx, dy) < 1e-9 and i < len(fallback_yaws):
+                yaws.append(fallback_yaws[i])
+            else:
+                # Path order is reverse vehicle motion, so vehicle yaw is opposite
+                # to the geometric tangent of the generated point sequence.
+                yaws.append(self._normalize_angle(math.atan2(dy, dx) + math.pi))
+        return yaws
+
     def _prepend_reverse_bridge(
         self,
         pose: Pose,
@@ -1150,7 +1210,8 @@ class SimpleParkingOrchestrator(Node):
         yaws: List[float] = []
         ramp_len = max(1, end_row - ramp_done_row)
         for row in range(end_row, start_row - 1, -1):
-            x, y, yaw = self.park_in_source_path_points[row - 2]
+            source_idx = row - 2
+            x, y, yaw = self.park_in_source_path_points[source_idx]
             if row >= ramp_done_row:
                 t = float(end_row - row) / float(ramp_len)
                 offset = self.park_in_shift_y_offset_start + (
@@ -1158,12 +1219,19 @@ class SimpleParkingOrchestrator(Node):
                 ) * self._smoothstep(t)
             else:
                 offset = self.park_in_shift_y_offset_final
-            points.append((x, y + offset))
+            nx, ny = self._path_normal_at_index(
+                self.park_in_source_path_points,
+                source_idx,
+                self.park_in_shift_normal_side,
+            )
+            points.append((x + nx * offset, y + ny * offset))
             yaws.append(yaw)
 
+        yaws = self._recompute_yaws_from_points(points, yaws)
         points, yaws = self._prepend_reverse_bridge(pose, points, yaws)
         self.get_logger().info(
             f"Shifted park-in path built: forward_idx={forward_idx}, rows={end_row}->{start_row}, "
+            f"normal_side={self.park_in_shift_normal_side}, "
             f"offset={self.park_in_shift_y_offset_start:.3f}->{self.park_in_shift_y_offset_final:.3f}, "
             f"points={len(points)}, goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
         )
@@ -1402,7 +1470,7 @@ class SimpleParkingOrchestrator(Node):
         self._schedule_once(self.park_in_to_park_out_wait_sec, _start_out)
 
     def _start_park_out(self):
-        if self.park_out_pre_steps:
+        if self.use_park_out_pre_steps and self.park_out_pre_steps:
             self.state = State.PARK_OUT_PRE_MOVE
             self.control_pause_pub.publish(Bool(data=True))
             self.get_logger().debug(
@@ -1431,7 +1499,7 @@ class SimpleParkingOrchestrator(Node):
     def _start_park_out_path(self):
         self.state = State.PARK_OUT
         hardcoded_park_out_steps = self.park_out_steps2 or self.park_out_steps
-        if hardcoded_park_out_steps:
+        if self.use_hardcoded_park_out and hardcoded_park_out_steps:
             self._set_parking_maneuver_active(False)
             self._active_maneuver_path = None
             self._active_maneuver_yaws = None

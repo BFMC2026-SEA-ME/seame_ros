@@ -1,57 +1,122 @@
 simple_parking_orchestrator:
   ros__parameters:
+    # ============================================================
+    # 1. 경로 파일 설정
+    # ============================================================
+    # 주차 구간 앞을 지나가며 checkpoint/forward index를 찍는 기준 경로.
     parking_path_file: parking_system/config/parking_path_391_536.csv
+
+    # park_in_path_mode가 relative일 때 사용하는 주차 진입 상대 경로.
     park_in_path_file: parking_system/config/park_in_right_relative4.csv
+
+    # path 기반 출차에서 사용하는 출차 상대 경로.
     park_out_path_file: parking_system/config/park_out_right_relative4.csv
+
+    # relative: park_in_path_file을 차량 pose 기준으로 변환해서 사용.
+    # shifted_default_path: 아래 source path 일부를 normal 방향으로 offset해서 park-in 경로 생성.
     park_in_path_mode: shifted_default_path
     park_in_source_path_file: /home/gihoon/BFMC_SEA_ME/seame_ros/src/map/lab/precomputed_path_4.csv
-    # CSV line numbers including the header line.
-    # For each slot, end->ramp_done ramps y offset from 0.01 to 0.4,
-    # and ramp_done->start keeps +0.4.
+
+    # ============================================================
+    # 2. shifted_default_path 주차 진입 경로 생성
+    # ============================================================
+    # CSV 줄 번호는 header 줄을 포함한다.
+    # forward index별로 source_start~source_end 구간을 역순으로 읽어 후진 주차 경로를 만든다.
     park_in_shift_forward_indices: [87, 114, 141]
     park_in_shift_source_start_rows: [438, 465, 492]
     park_in_shift_ramp_done_rows: [450, 477, 504]
     park_in_shift_source_end_rows: [470, 497, 524]
+
+    # source_end -> ramp_done 구간에서 offset_start -> offset_final로 부드럽게 증가하고,
+    # ramp_done -> source_start 구간에서는 offset_final을 유지한다.
     park_in_shift_y_offset_start: 0.01
     park_in_shift_y_offset_final: 0.4
+
+    # offset 방향. source path 진행 방향 기준 right가 현재 lab 우측 주차에서 +y 방향에 해당한다.
+    # left로 바꾸면 반대쪽 normal 방향으로 이동한다.
+    park_in_shift_normal_side: right
+
+    # 현재 차량 위치와 생성된 park-in path 첫 점 사이를 부드럽게 이어주는 bridge 샘플 수.
     park_in_shift_bridge_samples: 16
+
+    # ============================================================
+    # 3. 주차 슬롯 탐색 지점
+    # ============================================================
+    # parking_path_file의 0-based point index.
+    # 각 checkpoint에 도착하면 정지 후 vehicle_detector 결과로 슬롯 점유 여부를 판단한다.
     checkpoint_indices: [43, 70, 97]
-    forward_indices: [87, 114, 141] 
+
+    # 빈 슬롯으로 판단되면 같은 순서의 forward index까지 더 전진한 뒤 park-in을 시작한다.
+    forward_indices: [87, 114, 141]
+
+    # checkpoint_indices를 쓰지 못할 때만 fallback으로 쓰는 좌표 목록 [x, y, yaw, ...].
+    checkpoints:
+      [4.7265, 5.2358, -3.139,
+       4.1932, 5.2358, -3.139,
+       3.3543, 5.2358, -3.139]
+
+    # ============================================================
+    # 4. ROS 토픽 설정
+    # ============================================================
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
     detection_topic: /vehicle_detection
-    longitudinal_cmd_topic: /longitudinal_cmd/parking  # [SEAME_PATCH parking_cmd_split]
+    detection_detail_topic: /vehicle_detection/detail
+    longitudinal_cmd_topic: /longitudinal_cmd/parking
     control_pause_topic: /parking/control_pause
     parking_mode_enter_topic: /parking/mode_enter
     parking_mode_exit_topic: /parking/mode_exit
     parking_maneuver_active_topic: /parking/maneuver_active
     succeeded_topic: /parking/succeeded
     command_topic: /parking/legacy_command
+
+    # ============================================================
+    # 5. 미션 진행/도달 판정
+    # ============================================================
+    autostart: false
+    allow_restart: false
+    distance_mode: x_only
+
     parking_target_speed: 18.0
     parking_speed_publish_hz: 10.0
-    # 주차 표지판 발견 후 멈춤 시간
+
+    # 주차 표지판 발견 후 주차 미션 진입 전 정지 시간. 0.0이면 즉시 진행.
     sign_stop_sec: 0.0
+
+    # checkpoint/forward/path goal 도달 판정 거리.
     checkpoint_reach_dist: 0.05
     parking_goal_stop_dist: 0.08
+
+    # checkpoint 도착 후 detection을 기다리며 정지하는 시간.
+    checkpoint_stop_sec: 0.0
+
+    # forward target 도착 후 park-in 시작 전 정지 시간.
+    forward_stop_sec: 1.0
+
+    # ============================================================
+    # 6. path 기반 park-in 세부 설정
+    # ============================================================
+    park_in_relative_path_samples: 51
+
+    # relative path를 즉석 생성할 때 쓰는 목표 pose. 현재 shifted_default_path에서는 직접 사용하지 않는다.
+    # 우측 주차는 F pose가 map에서 -x 방향을 바라보므로 y가 음수인 target을 사용한다.
+    park_in_right_relative_target: [-0.998000, -0.350000, -0.000000]
+    park_in_left_relative_target: [-0.799583, 0.380000, -0.000000]
+
+    # park-in path 추종 후 yaw 보정 단계.
     use_park_in_final_align: false
     park_in_final_yaw_tol: 0.05
     park_in_final_align_max_sec: 10.0
     park_in_final_align_steer_deg: -25.0
     park_in_final_align_speed: -6.0
-    checkpoint_stop_sec: 0.0
-    forward_stop_sec: 1.0
-    distance_mode: x_only
-    park_in_relative_path_samples: 51
-    # Relative target from each F pose: [x_forward_m, y_left_m, yaw_rad].
-    # right target uses negative y because the F pose points toward -x on the map.
-    park_in_right_relative_target: [-0.998000, -0.350000, -0.000000]
-    park_in_left_relative_target: [-0.799583, 0.380000, -0.000000]
-    autostart: false
-    allow_restart: false
+
+    # ============================================================
+    # 7. 하드코딩 park-in 스위치/시퀀스
+    # ============================================================
+    # true면 path 기반 park-in 대신 아래 park_in_steps를 실행한다.
+    # 배열 형식: [steer_deg, speed, duration_sec, ...]
     use_hardcoded_park_in: false
-    # Hardcoded parking steps:
-    # [steer_deg, speed_mps, duration_sec, ...]
     park_in_steps:
       [25.0, -10.0, 3.5,
        0.0,   0.0,  0.8,
@@ -61,34 +126,48 @@ simple_parking_orchestrator:
        0.0,   0.0,  0.8,
        25.0,  10.0, 0.5,
        0.0,   0.0,  0.8]
+
+    # park-in 완료 직후 짧은 보정 하드코딩 동작. 현재는 꺼둔다.
     use_park_in_post_steps: false
     park_in_post_wait_sec: 1.0
     park_in_post_steps: [25.0, 10.0, 1.0]
-    # park_in_steps:
-    #   [25.0, -10.0, 3.5,
-    #    0.0,  -10.0, 1.5,
-    #    -25.0, -10.0, 3.5,
-    #    25.0,  10.0, 1.2]
+
+    # ============================================================
+    # 8. park-in 완료 후 park-out 시작 타이밍
+    # ============================================================
     park_in_to_park_out_wait_sec: 3.0
-    park_out_pre_steps: []
+
+    # ============================================================
+    # 9. path 기반 park-out 설정
+    # ============================================================
+    # true면 path park-out 전에 park_out_pre_steps를 먼저 실행한다. 현재는 꺼둔다.
+    use_park_out_pre_steps: false
+    park_out_pre_steps: [0.0, -10.0, 1.0]
+
+    # path park-out 시작 전 zero-control wait.
     park_out_path_wait_sec: 0.0
+
+    # ============================================================
+    # 10. 하드코딩 park-out 스위치/시퀀스
+    # ============================================================
+    # true면 park_out_path_file 기반 출차 대신 아래 hardcoded sequence를 실행한다.
+    # park_out_steps2가 비어있지 않으면 park_out_steps보다 우선 사용된다.
+    use_hardcoded_park_out: false
     park_out_steps:
-      []
-    # park_out_steps:
-    #   [0.0,  -10.0, 1.5,
-    #    0.0,   0.0,  0.8,
-    #    -25.0, 10.0, 3.0,
-    #    0.0,   0.0,  0.8,
-    #    0.0,   10.0, 1.0,
-    #    0.0,   0.0,  0.8,
-    #    +25.0, 10.0, 1.5,
-    #    0.0,   0.0,  0.8]
+      [0.0,  -10.0, 1.5,
+       0.0,   0.0,  0.8,
+       -25.0, 10.0, 3.0,
+       0.0,   0.0,  0.8,
+       0.0,   10.0, 1.0,
+       0.0,   0.0,  0.8,
+       25.0,  10.0, 1.5,
+       0.0,   0.0,  0.8]
     park_out_steps2:
-      []
-    # park_out_steps2:
-    #   [-25.0, 10.0, 2.0,
-    #    0.0,   10.0, 2.0,
-    #    +25.0, 10.0, 1.5]
+      [-25.0, 10.0, 2.0,
+       0.0,   10.0, 2.0,
+       25.0,  10.0, 1.5]
+
+    # hardcoded park-out 후 yaw 보정 단계. use_hardcoded_park_out=true일 때만 의미가 있다.
     use_park_out_final_align: false
     park_out_final_target_yaw: -3.139
     park_out_final_steer_deg: 25.0
@@ -107,12 +186,21 @@ legacy_command_to_ackermann:
 
 vehicle_detector:
   ros__parameters:
+    # ============================================================
+    # 차량 감지 입력 토픽
+    # ============================================================
     depth_topic: /d455f/d455f/aligned_depth_to_color/image_raw
     camera_info_topic: /d455f/d455f/color/camera_info
     detection_topic: /vehicle_detection
+
+    # ============================================================
+    # ROI/점유율 기반 차량 감지
+    # ============================================================
     detect_min_xb: 0.20
     detect_max_xb: 1.00
     occupancy_ratio: 0.03
+
+    # 높이/지면 필터.
     enable_height_filter: true
     min_object_height_m: -0.01
     enable_adaptive_ground_filter: true
@@ -120,10 +208,14 @@ vehicle_detector:
     ground_margin_m: 0.00
     valid_depth_min: 0.10
     valid_depth_max: 5.0
+
+    # 카메라 extrinsic.
     cam_tx: -0.032
     cam_ty: -0.01
     cam_tz: 0.195
     cam_pitch: 0.3735005
+
+    # 이미지 ROI 비율.
     roi_y_min_ratio: 0.40
     roi_y_max_ratio: 1.00
     left_roi_x_min_ratio: 0.00
