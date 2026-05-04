@@ -18,9 +18,9 @@ global_planning_node:
     # ("<id1_start> <id1_end> <id2_start> <id2_end> ..."). 빈 값이면 해당 zone Bool
     # 이 항상 false → obstacle_roi_filter 가 /obstacle_roi/event_xy 에 발행 안 함.
     # 실측 후 채울 것. 책임 경계: 판정=global_planning, 발행=obstacle_roi_filter.
-    tunnel_node_ranges: ""
-    fog_node_ranges:    ""
-    ramp_node_ranges:   ""
+    tunnel_node_ranges: "14 20 92 97"
+    fog_node_ranges:    "25 27 99 101"
+    ramp_node_ranges:   "146 149 151 154"
 
 local_path:
   ros__parameters:
