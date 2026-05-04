@@ -2314,11 +2314,12 @@ private:
     // 보간으로 생긴 중간값 제거 → 이진 마스크 복원
     cv::threshold(bev_mask, bev_mask, 127, 255, cv::THRESH_BINARY);
 
-    // HSV 경로와 동일하게 morphological close로 마스크 구멍 메우기
-    if (params_.morph_kernel_size > 0) {
+    // DL 마스크는 perspective→BEV 변환 시 갭이 크게 생기므로
+    // HSV 경로보다 큰 커널로 close 처리한다.
+    {
+      const int dl_kernel = std::max(5, params_.morph_kernel_size * 2 - 1);
       const cv::Mat kernel = cv::getStructuringElement(
-        cv::MORPH_RECT,
-        cv::Size(params_.morph_kernel_size, params_.morph_kernel_size));
+        cv::MORPH_RECT, cv::Size(dl_kernel, dl_kernel));
       cv::morphologyEx(bev_mask, bev_mask, cv::MORPH_CLOSE, kernel);
     }
 
