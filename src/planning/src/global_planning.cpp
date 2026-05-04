@@ -323,11 +323,17 @@ public:
     double reacquire_dist_threshold{1.0};
     std::vector<std::pair<int, int>> lane_change_node_ranges;
     std::vector<std::pair<int, int>> highway_node_ranges;
+    std::vector<std::pair<int, int>> tunnel_node_ranges;
+    std::vector<std::pair<int, int>> fog_node_ranges;
+    std::vector<std::pair<int, int>> ramp_node_ranges;
   };
 
   struct ZoneResult {
     bool in_lane_change_zone{false};
     bool in_highway_zone{false};
+    bool in_tunnel_zone{false};
+    bool in_fog_zone{false};
+    bool in_ramp_zone{false};
     bool valid{false};
   };
 
@@ -343,20 +349,21 @@ public:
 
   bool empty() const { return points_.empty(); }
 
-  // returns ZoneResult{in_lane_change_zone, in_highway_zone, valid}
+  // returns ZoneResult{in_lane_change_zone, in_highway_zone,
+  //                    in_tunnel_zone, in_fog_zone, in_ramp_zone, valid}
   ZoneResult on_pose(double x, double y)
   {
-    if (points_.empty()) return {false, false, false};
+    if (points_.empty()) return {false, false, false, false, false, false};
 
     auto nearest = find_nearest_index(x, y);
     int idx = nearest.first;
     double dist2 = nearest.second;
-    if (idx < 0) return {false, false, false};
+    if (idx < 0) return {false, false, false, false, false, false};
 
     const double dist = std::sqrt(dist2);
     if (cfg_.reacquire_dist_threshold > 0.0 && dist > cfg_.reacquire_dist_threshold) {
       auto g = global_search(x, y);
-      if (g.first < 0) return {false, false, false};
+      if (g.first < 0) return {false, false, false, false, false, false};
       idx = g.first;
     }
 
@@ -378,7 +385,13 @@ public:
       && node_in_any_range(node_id, cfg_.lane_change_node_ranges);
     const bool in_hw = (node_id >= 0)
       && node_in_any_range(node_id, cfg_.highway_node_ranges);
-    return {in_lc, in_hw, true};
+    const bool in_tunnel = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.tunnel_node_ranges);
+    const bool in_fog = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.fog_node_ranges);
+    const bool in_ramp = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.ramp_node_ranges);
+    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, true};
   }
 
 private:
@@ -484,6 +497,12 @@ public:
       "/in_lane_change_zone", rclcpp::QoS(10));
     in_highway_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
       "/in_highway_zone", rclcpp::QoS(10));
+    in_tunnel_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
+      "/in_tunnel_zone", rclcpp::QoS(10));
+    in_fog_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
+      "/in_fog_zone", rclcpp::QoS(10));
+    in_ramp_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
+      "/in_ramp_zone", rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
     if (publish_start_goal_markers_) {
@@ -554,6 +573,31 @@ public:
         }
         RCLCPP_INFO(get_logger(), "highway_node_ranges: %s", oss.str().c_str());
       }
+
+      // tunnel/fog/ramp: lane_change_node_ranges 와 동일 포맷. 빈 값이면
+      // 해당 zone Bool 은 항상 false → obstacle_roi_filter 의 zone event 비활성.
+      auto load_zone_ranges = [&](const char* key,
+                                  std::vector<std::pair<int,int>>& out,
+                                  const char* zone_name)
+      {
+        const std::string s = declare_parameter<std::string>(key, "");
+        out = parse_node_ranges(s);
+        if (out.empty()) {
+          RCLCPP_INFO(get_logger(),
+            "%s is empty — in_%s_zone will always be false.",
+            key, zone_name);
+        } else {
+          std::ostringstream oss;
+          for (const auto& r : out) {
+            oss << "[" << r.first << "," << r.second << "] ";
+          }
+          RCLCPP_INFO(get_logger(), "%s: %s", key, oss.str().c_str());
+        }
+      };
+      load_zone_ranges("tunnel_node_ranges", tcfg.tunnel_node_ranges, "tunnel");
+      load_zone_ranges("fog_node_ranges",    tcfg.fog_node_ranges,    "fog");
+      load_zone_ranges("ramp_node_ranges",   tcfg.ramp_node_ranges,   "ramp");
+
       path_progress_tracker_.set_config(tcfg);
     }
 
@@ -1939,7 +1983,8 @@ private:
 
   bool combine_entry_path_with_default(
     const geometry_msgs::msg::PoseStamped& start_pose,
-    const nav_msgs::msg::Path& connector_path)
+    const nav_msgs::msg::Path& connector_path,
+    const std::vector<int>& connector_node_ids)
   {
     if (cached_path_.poses.size() < 2) {
       return false;
@@ -1949,6 +1994,9 @@ private:
     merged.header.frame_id = cached_path_.header.frame_id;
     merged.header.stamp = now();
     merged.poses.reserve(
+      connector_path.poses.size() + cached_path_.poses.size() + 2);
+    std::vector<int> merged_node_ids;
+    merged_node_ids.reserve(
       connector_path.poses.size() + cached_path_.poses.size() + 2);
 
     geometry_msgs::msg::PoseStamped start_ps = start_pose;
@@ -1988,17 +2036,21 @@ private:
                      ps.pose.position.x,
                      ps.pose.position.y) > 1e-6) {
             merged.poses.push_back(ps);
+            // start_seg 보간점은 graphML 외부 → -1 sentinel.
+            merged_node_ids.push_back(-1);
           }
         }
       };
 
     if (connector_path.poses.empty()) {
       merged.poses.push_back(start_ps);
+      merged_node_ids.push_back(-1);
     } else {
       append_linear_segment(start_ps, connector_path.poses.front());
     }
 
-    for (auto ps : connector_path.poses) {
+    for (size_t i = 0; i < connector_path.poses.size(); ++i) {
+      auto ps = connector_path.poses[i];
       ps.header = merged.header;
       if (!merged.poses.empty() &&
           dist2d(merged.poses.back().pose.position.x,
@@ -2008,6 +2060,9 @@ private:
         continue;
       }
       merged.poses.push_back(ps);
+      const int nid =
+        (i < connector_node_ids.size()) ? connector_node_ids[i] : -1;
+      merged_node_ids.push_back(nid);
     }
 
     size_t default_begin = 0;
@@ -2023,15 +2078,26 @@ private:
       auto ps = cached_path_.poses[i];
       ps.header = merged.header;
       merged.poses.push_back(ps);
+      const int nid =
+        (i < cached_node_ids_.size()) ? cached_node_ids_[i] : -1;
+      merged_node_ids.push_back(nid);
     }
 
     if (merged.poses.size() < 2) {
       return false;
     }
 
+    if (merged_node_ids.size() != merged.poses.size()) {
+      RCLCPP_ERROR(
+        get_logger(),
+        "combine_entry_path_with_default: node_id size mismatch (poses=%zu node_ids=%zu). fallback to clear().",
+        merged.poses.size(), merged_node_ids.size());
+      merged_node_ids.clear();
+    }
+
     selected_path_ = std::move(merged);
     selected_edge_ids_.clear();
-    selected_node_ids_.clear();
+    selected_node_ids_ = std::move(merged_node_ids);
     default_connector_active_ = true;
     default_connector_activation_stamp_ = now();
     default_connector_activation_stamp_valid_ = true;
@@ -2106,7 +2172,15 @@ private:
       first_default.header = direct_connector.header;
       direct_connector.poses.push_back(first_default);
 
-      if (!combine_entry_path_with_default(start_pose, direct_connector)) {
+      // direct_connector 는 cached_path_ 의 첫 점만 1 개 담음 → node_id 도 cached_node_ids_[0].
+      std::vector<int> direct_connector_node_ids;
+      if (!cached_node_ids_.empty()) {
+        direct_connector_node_ids.push_back(cached_node_ids_.front());
+      } else {
+        direct_connector_node_ids.push_back(-1);
+      }
+
+      if (!combine_entry_path_with_default(start_pose, direct_connector, direct_connector_node_ids)) {
         RCLCPP_WARN(
           get_logger(),
           "default mode: failed to build direct connector to default path start. fallback to default path.");
@@ -2124,7 +2198,7 @@ private:
       return true;
     }
 
-    if (!combine_entry_path_with_default(start_pose, connector_path)) {
+    if (!combine_entry_path_with_default(start_pose, connector_path, connector_node_ids)) {
       RCLCPP_WARN(
         get_logger(),
         "default mode: failed to combine connector path with default path. fallback to default path.");
@@ -3158,12 +3232,24 @@ private:
         msg->pose.position.x, msg->pose.position.y);
       in_lane_change_zone_ = res.in_lane_change_zone;
       in_highway_zone_ = res.in_highway_zone;
+      in_tunnel_zone_ = res.in_tunnel_zone;
+      in_fog_zone_ = res.in_fog_zone;
+      in_ramp_zone_ = res.in_ramp_zone;
       std_msgs::msg::Bool zone_msg;
       zone_msg.data = res.in_lane_change_zone;
       in_lane_change_zone_pub_->publish(zone_msg);
       std_msgs::msg::Bool hw_msg;
       hw_msg.data = res.in_highway_zone;
       in_highway_zone_pub_->publish(hw_msg);
+      std_msgs::msg::Bool tn_msg;
+      tn_msg.data = res.in_tunnel_zone;
+      in_tunnel_zone_pub_->publish(tn_msg);
+      std_msgs::msg::Bool fg_msg;
+      fg_msg.data = res.in_fog_zone;
+      in_fog_zone_pub_->publish(fg_msg);
+      std_msgs::msg::Bool rp_msg;
+      rp_msg.data = res.in_ramp_zone;
+      in_ramp_zone_pub_->publish(rp_msg);
     }
   }
 
@@ -3401,19 +3487,39 @@ private:
     //     stamp refresh + late subscriber 대응용 안전망.
     publish_control_path_now();
 
-    // ─── 3) PathProgressTracker 갱신 — cached_path_ + cached_node_ids_ 기준 ───
-    //     edge_tracker 흡수 후 외부 발행 제거. cached_path_ 변경 시에만 set_path
-    //     호출하여 prev_index 히스테리시스 유지.
-    if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
-      const uint64_t cached_uid = compute_path_uid(cached_path_);
-      if (cached_uid != path_progress_tracker_uid_) {
-        path_progress_tracker_uid_ = cached_uid;
+    // ─── 3) PathProgressTracker 갱신 — selected_path_ 우선, cached fallback ───
+    //     selected_path_ 가 connector + cached 합쳐진 경우, selected_node_ids_ 도
+    //     동기화되어 있으면 selected 사용 → connector 위에서 ego 의 실제 위치
+    //     기준으로 zone 판정. 그렇지 않으면 cached 로 fallback.
+    const bool selected_usable =
+      (!selected_path_.poses.empty() &&
+       !selected_node_ids_.empty() &&
+       selected_node_ids_.size() == selected_path_.poses.size());
+    const bool cached_usable =
+      (!cached_path_.poses.empty() &&
+       !cached_node_ids_.empty() &&
+       cached_node_ids_.size() == cached_path_.poses.size());
+
+    const nav_msgs::msg::Path* src_path = nullptr;
+    const std::vector<int>* src_node_ids = nullptr;
+    if (selected_usable) {
+      src_path = &selected_path_;
+      src_node_ids = &selected_node_ids_;
+    } else if (cached_usable) {
+      src_path = &cached_path_;
+      src_node_ids = &cached_node_ids_;
+    }
+
+    if (src_path != nullptr) {
+      const uint64_t src_uid = compute_path_uid(*src_path);
+      if (src_uid != path_progress_tracker_uid_) {
+        path_progress_tracker_uid_ = src_uid;
         std::vector<geometry_msgs::msg::Point> pts;
-        pts.reserve(cached_path_.poses.size());
-        for (const auto& ps : cached_path_.poses) {
+        pts.reserve(src_path->poses.size());
+        for (const auto& ps : src_path->poses) {
           pts.push_back(ps.pose.position);
         }
-        path_progress_tracker_.set_path(pts, cached_node_ids_);
+        path_progress_tracker_.set_path(pts, *src_node_ids);
       }
     }
   }
@@ -3519,6 +3625,9 @@ private:
   rclcpp::Time last_locked_obstacle_stamp_{0, 0, RCL_ROS_TIME};
   bool in_lane_change_zone_{false};
   bool in_highway_zone_{false};
+  bool in_tunnel_zone_{false};
+  bool in_fog_zone_{false};
+  bool in_ramp_zone_{false};
 
   // PathProgressTracker (edge_tracker 흡수)
   PathProgressTracker path_progress_tracker_;
@@ -3598,6 +3707,9 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_lane_change_zone_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_highway_zone_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_tunnel_zone_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_fog_zone_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_ramp_zone_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;

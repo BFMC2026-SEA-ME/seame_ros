@@ -12,6 +12,14 @@ global_planning_node:
     # 쌍을 채우면 표지판 감지 실패 시에도 zone rising/falling edge로 자동 ON/OFF.
     highway_node_ranges: "444 462 483 501 464 482 502 520"
 
+    # TUNNEL/FOG/RAMP zone (pose-based event). lane_change_node_ranges 와 동일 포맷
+    # ("<id1_start> <id1_end> <id2_start> <id2_end> ..."). 빈 값이면 해당 zone Bool
+    # 이 항상 false → obstacle_roi_filter 가 /obstacle_roi/event_xy 에 발행 안 함.
+    # 실측 후 채울 것. 책임 경계: 판정=global_planning, 발행=obstacle_roi_filter.
+    tunnel_node_ranges: "155 160 169 173"
+    fog_node_ranges:    "115 116 127 128"
+    ramp_node_ranges:   "430 435 412 417"
+
 local_path:
   ros__parameters:
     lane_change_sections:

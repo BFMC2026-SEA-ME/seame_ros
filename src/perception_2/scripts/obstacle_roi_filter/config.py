@@ -46,6 +46,19 @@ class ObstacleRoiFilterConfig:
     # (표지판 감지 단독 동작).
     highway_zone_bool_topic: str = "/in_highway_zone"
     highway_zone_bool_timeout_sec: float = 0.5
+    # TUNNEL/FOG/RAMP zone event SSOT (highway_zone 패턴 미러).
+    # global_planning 이 발행하는 Bool 을 구독, rising edge 에서 단 1회
+    # /obstacle_roi/event_xy 에 "TUNNEL,x,y" / "FOG,x,y" / "RAMP,x,y" 발행.
+    # 빈 문자열이면 해당 zone 구독 skip = event 비활성.
+    tunnel_zone_bool_topic: str = "/in_tunnel_zone"
+    tunnel_zone_bool_timeout_sec: float = 0.5
+    fog_zone_bool_topic: str = "/in_fog_zone"
+    fog_zone_bool_timeout_sec: float = 0.5
+    ramp_zone_bool_topic: str = "/in_ramp_zone"
+    ramp_zone_bool_timeout_sec: float = 0.5
+    # rising edge chattering 안전망. 마지막 발행 후 N초 내의 rising edge 는
+    # chatter 로 간주하고 무시. 0.0 이면 안전망 OFF.
+    zone_event_min_gap_sec: float = 2.0
     control_lookahead_state_topic: str = "/control/lookahead_state"
     pf_pose_topic: str = "/global_pose"
     traffic_color_topic: str = "/traffic_color_nearest"
@@ -276,6 +289,13 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         highway_zone_bool_timeout_sec=float(
             gp("highway_zone_bool_timeout_sec")
         ),
+        tunnel_zone_bool_topic=str(gp("tunnel_zone_bool_topic")),
+        tunnel_zone_bool_timeout_sec=float(gp("tunnel_zone_bool_timeout_sec")),
+        fog_zone_bool_topic=str(gp("fog_zone_bool_topic")),
+        fog_zone_bool_timeout_sec=float(gp("fog_zone_bool_timeout_sec")),
+        ramp_zone_bool_topic=str(gp("ramp_zone_bool_topic")),
+        ramp_zone_bool_timeout_sec=float(gp("ramp_zone_bool_timeout_sec")),
+        zone_event_min_gap_sec=float(gp("zone_event_min_gap_sec")),
         control_lookahead_state_topic=str(gp("control_lookahead_state_topic")),
         pf_pose_topic=str(gp("pf_pose_topic")),
         traffic_color_topic=str(gp("traffic_color_topic")),
