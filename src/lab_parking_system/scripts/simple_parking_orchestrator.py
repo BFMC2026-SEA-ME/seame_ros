@@ -83,6 +83,7 @@ class SimpleParkingOrchestrator(Node):
         self._once_timer = None
         self.park_in_goal_abs: Optional[Tuple[float, float]] = None
         self.park_in_target_yaw: Optional[float] = None
+        self.park_in_entry_yaw: Optional[float] = None
         self.park_out_goal_abs: Optional[Tuple[float, float]] = None
         # PARK_IN/PARK_OUT 중 global_planning 2Hz 덮어쓰기 방지용 절대경로 캐시
         self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
@@ -223,6 +224,17 @@ class SimpleParkingOrchestrator(Node):
             ],
             "use_park_in_post_steps": True,
             "park_in_post_wait_sec": 0.0,
+            "use_park_in_imu_yaw_align": False,
+            "park_in_imu_yaw_align_tol": 0.05,
+            "park_in_imu_yaw_align_max_sec": 3.0,
+            "park_in_imu_yaw_align_steer_deg": 12.0,
+            "park_in_imu_yaw_align_speed": 6.0,
+            "park_in_imu_yaw_align_reverse_steer_sign": 1.0,
+            "park_in_imu_yaw_align_post_steps": [
+                0.0,
+                -10.0,
+                1.0,
+            ],
             "park_in_to_park_out_wait_sec": 3.0,
             "park_out_pre_steps": [
                 0.0,
@@ -432,6 +444,28 @@ class SimpleParkingOrchestrator(Node):
         )
         self.park_in_post_wait_sec = float(
             self.get_parameter("park_in_post_wait_sec").value
+        )
+        self.use_park_in_imu_yaw_align = bool(
+            self.get_parameter("use_park_in_imu_yaw_align").value
+        )
+        self.park_in_imu_yaw_align_tol = float(
+            self.get_parameter("park_in_imu_yaw_align_tol").value
+        )
+        self.park_in_imu_yaw_align_max_sec = float(
+            self.get_parameter("park_in_imu_yaw_align_max_sec").value
+        )
+        self.park_in_imu_yaw_align_steer_deg = float(
+            self.get_parameter("park_in_imu_yaw_align_steer_deg").value
+        )
+        self.park_in_imu_yaw_align_speed = float(
+            self.get_parameter("park_in_imu_yaw_align_speed").value
+        )
+        self.park_in_imu_yaw_align_reverse_steer_sign = float(
+            self.get_parameter("park_in_imu_yaw_align_reverse_steer_sign").value
+        )
+        self.park_in_imu_yaw_align_post_steps = self._parse_step_triples(
+            self._parameter_list_value("park_in_imu_yaw_align_post_steps"),
+            "park_in_imu_yaw_align_post_steps",
         )
         self.park_in_to_park_out_wait_sec = float(
             self.get_parameter("park_in_to_park_out_wait_sec").value
@@ -1543,8 +1577,7 @@ class SimpleParkingOrchestrator(Node):
             )
             return None
 
-        points: List[Tuple[float, float]] = []
-        yaws: List[float] = []
+        shifted_rows: List[Tuple[int, Tuple[float, float], float]] = []
         ramp_len = max(1, end_row - ramp_start_row)
         for row in range(start_row, end_row + 1):
             source_idx = row - 2
@@ -1561,8 +1594,36 @@ class SimpleParkingOrchestrator(Node):
                 source_idx,
                 self.park_out_shift_normal_side,
             )
-            points.append((x + nx * offset, y + ny * offset))
-            yaws.append(yaw)
+            shifted_rows.append((row, (x + nx * offset, y + ny * offset), yaw))
+
+        if not shifted_rows:
+            self.get_logger().warn("Shifted park-out path has no candidate rows.")
+            return None
+
+        px = float(pose.position.x)
+        py = float(pose.position.y)
+        best_i = min(
+            range(len(shifted_rows)),
+            key=lambda i: (
+                shifted_rows[i][1][0] - px
+            ) * (
+                shifted_rows[i][1][0] - px
+            ) + (
+                shifted_rows[i][1][1] - py
+            ) * (
+                shifted_rows[i][1][1] - py
+            ),
+        )
+        if best_i > 0:
+            start_row = shifted_rows[best_i][0]
+            self.get_logger().info(
+                f"Shifted park-out start auto-selected: row={start_row} "
+                f"from nearest shifted node (configured_start={segment[1]})"
+            )
+
+        selected_rows = shifted_rows[best_i:]
+        points = [pt for _, pt, _ in selected_rows]
+        yaws = [yaw for _, _, yaw in selected_rows]
 
         yaws = self._recompute_yaws_from_points(points, yaws, reverse=False)
         points, yaws = self._prepend_forward_bridge(pose, points, yaws)
@@ -1590,6 +1651,9 @@ class SimpleParkingOrchestrator(Node):
             self.park_out_goal_abs = None
             self.control_pause_pub.publish(Bool(data=True))
             yaw_pose = self.yaw_pose_for_checks()
+            self.park_in_entry_yaw = (
+                self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
+            )
             self.park_in_target_yaw = (
                 self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
             )
@@ -1631,6 +1695,7 @@ class SimpleParkingOrchestrator(Node):
         self._set_parking_maneuver_active(True)
 
         yaw_pose = self.yaw_pose_for_checks() or pose
+        self.park_in_entry_yaw = self._quat_to_yaw(yaw_pose.orientation)
         self.park_in_target_yaw = (
             abs_yaws[-1] if abs_yaws and len(abs_yaws) == len(abs_points)
             else self._quat_to_yaw(yaw_pose.orientation)
@@ -1764,6 +1829,9 @@ class SimpleParkingOrchestrator(Node):
     def _on_park_in_complete(self):
         self._set_parking_maneuver_active(False)
         self.get_logger().info("Park IN completed")
+        if self._maybe_start_park_in_imu_yaw_align():
+            return
+
         if self.use_park_in_post_steps and self.park_in_post_steps:
             self.state = State.PARK_IN_POST_MOVE
             self.control_pause_pub.publish(Bool(data=True))
@@ -1779,6 +1847,56 @@ class SimpleParkingOrchestrator(Node):
             self._start_park_in_post_steps()
             return
 
+        self._begin_wait_park_out()
+
+    def _maybe_start_park_in_imu_yaw_align(self) -> bool:
+        if not self.use_park_in_imu_yaw_align:
+            return False
+        target_yaw = self.park_in_entry_yaw
+        pose = self.yaw_pose_for_checks()
+        if target_yaw is None or pose is None:
+            self.get_logger().warn(
+                "Park-in IMU yaw align requested but entry/current yaw is unavailable."
+            )
+            return False
+        current_yaw = self._quat_to_yaw(pose.orientation)
+        yaw_err = self._normalize_angle(target_yaw - current_yaw)
+        if abs(yaw_err) <= abs(self.park_in_imu_yaw_align_tol):
+            self.get_logger().info(
+                f"Park-in IMU yaw align skipped: yaw_err={yaw_err:.3f} "
+                f"tol={abs(self.park_in_imu_yaw_align_tol):.3f}"
+            )
+            return False
+
+        self.state = State.PARK_IN_ALIGN
+        self.control_pause_pub.publish(Bool(data=True))
+        self.publish_stop_speed()
+        self.get_logger().info(
+            f"Park-in IMU yaw align started: yaw_err={yaw_err:.3f}, "
+            f"entry_yaw={target_yaw:.3f}, current_yaw={current_yaw:.3f}, "
+            f"tol={abs(self.park_in_imu_yaw_align_tol):.3f}"
+        )
+        self._run_until_yaw_signed(
+            target_yaw,
+            self._on_park_in_imu_yaw_align_complete,
+            tol=self.park_in_imu_yaw_align_tol,
+            max_sec=self.park_in_imu_yaw_align_max_sec,
+            steer_limit_deg=self.park_in_imu_yaw_align_steer_deg,
+            speed_mps=self.park_in_imu_yaw_align_speed,
+            reverse_steer_sign=self.park_in_imu_yaw_align_reverse_steer_sign,
+        )
+        return True
+
+    def _on_park_in_imu_yaw_align_complete(self):
+        self.get_logger().info("Park-in IMU yaw align completed")
+        if self.park_in_imu_yaw_align_post_steps:
+            self.state = State.PARK_IN_POST_MOVE
+            self.control_pause_pub.publish(Bool(data=True))
+            self.get_logger().info(
+                f"Run post yaw-align move: {self.park_in_imu_yaw_align_post_steps}"
+            )
+            self._run_sequence(self.park_in_imu_yaw_align_post_steps, self._begin_wait_park_out)
+            return
         self._begin_wait_park_out()
 
     def _start_park_in_post_steps(self):
@@ -2074,6 +2192,49 @@ class SimpleParkingOrchestrator(Node):
             # A signed steer_limit_deg acts as the requested final-align direction.
             # Reverse alignment is intentionally one-directional for the lab right path.
             steer = fixed_steer if abs(yaw_err) > 1e-6 else 0.0
+            self._set_steer(steer)
+            self._set_speed(speed_mps)
+
+        self._hardcoded_timer = self.create_timer(0.05, _cb)
+
+    def _run_until_yaw_signed(
+        self,
+        target_yaw: float,
+        on_complete: Optional[Callable[[], None]] = None,
+        tol: float = 0.05,
+        max_sec: float = 3.0,
+        steer_limit_deg: float = 12.0,
+        speed_mps: float = -6.0,
+        reverse_steer_sign: float = -1.0,
+    ):
+        self._cancel_hardcoded_timer()
+        start = self.get_clock().now()
+        yaw_tol = abs(tol)
+        max_duration = max(0.1, max_sec)
+        steer_abs = abs(steer_limit_deg)
+        direction_sign = -1.0 if reverse_steer_sign < 0.0 else 1.0
+
+        def _cb():
+            elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
+            pose = self.yaw_pose_for_checks()
+            yaw_err = 0.0
+            reached = False
+            if pose is not None:
+                yaw = self._quat_to_yaw(pose.orientation)
+                yaw_err = self._normalize_angle(target_yaw - yaw)
+                reached = abs(yaw_err) <= yaw_tol
+
+            if reached or elapsed >= max_duration:
+                self._cancel_hardcoded_timer()
+                self._brake()
+                if on_complete:
+                    on_complete()
+                return
+
+            if pose is None or abs(yaw_err) < 1e-6:
+                steer = 0.0
+            else:
+                steer = direction_sign * math.copysign(steer_abs, yaw_err)
             self._set_steer(steer)
             self._set_speed(speed_mps)
 
