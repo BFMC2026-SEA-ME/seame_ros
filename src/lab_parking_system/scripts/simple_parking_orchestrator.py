@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import os
 from enum import Enum
 from pathlib import Path as FilePath
 from typing import Callable, List, Optional, Tuple
@@ -442,17 +443,31 @@ class SimpleParkingOrchestrator(Node):
         if not raw_path:
             return ""
         p = FilePath(raw_path)
-        if p.is_absolute() or p.exists():
+        if p.exists():
             return str(p)
 
         candidates = []
+        parts = p.parts
+
+        # Absolute paths in YAML may come from another machine. If they point into
+        # a seame_ros workspace, recover by resolving the suffix under this
+        # machine's workspace instead of returning the stale absolute path.
+        if p.is_absolute():
+            if "seame_ros" in parts:
+                idx = parts.index("seame_ros")
+                suffix = FilePath(*parts[idx + 1 :]) if idx + 1 < len(parts) else FilePath()
+                candidates.extend(SimpleParkingOrchestrator._workspace_suffix_candidates(suffix))
+            if "src" in parts:
+                idx = parts.index("src")
+                suffix = FilePath(*parts[idx:]) if idx < len(parts) else FilePath()
+                candidates.extend(SimpleParkingOrchestrator._workspace_suffix_candidates(suffix))
+
         if config_file_path:
             c = FilePath(config_file_path)
             if c.exists():
                 # Source layout: <repo>/src/lab_parking_system/config/*.yaml, but
                 # package-relative paths may still use the ROS package name.
                 package_root = c.parent.parent
-                parts = p.parts
                 if len(parts) > 1 and parts[0] == "parking_system":
                     candidates.append((package_root / FilePath(*parts[1:])).resolve())
                 source_root = package_root.parent
@@ -470,7 +485,6 @@ class SimpleParkingOrchestrator(Node):
         package_root = script_path.parent.parent
         source_root = package_root.parent
         workspace_root = source_root.parent
-        parts = p.parts
         if len(parts) > 1 and parts[0] in ("parking_system", "lab_parking_system"):
             candidates.append((package_root / FilePath(*parts[1:])).resolve())
         candidates.extend(
@@ -491,9 +505,43 @@ class SimpleParkingOrchestrator(Node):
 
     @staticmethod
     def _default_lab_source_path() -> str:
-        script_path = FilePath(__file__).resolve()
-        source_root = script_path.parent.parent.parent
-        return str((source_root / "map" / "lab" / "precomputed_path_4.csv").resolve())
+        suffix = FilePath("src") / "map" / "lab" / "precomputed_path_4.csv"
+        candidates = SimpleParkingOrchestrator._workspace_suffix_candidates(suffix)
+        for candidate in candidates:
+            if candidate.exists():
+                return str(candidate)
+        return str(candidates[0] if candidates else suffix)
+
+    @staticmethod
+    def _workspace_suffix_candidates(suffix: FilePath) -> List[FilePath]:
+        candidates: List[FilePath] = []
+
+        def add(path: FilePath):
+            resolved = path.resolve()
+            if resolved not in candidates:
+                candidates.append(resolved)
+
+        anchors = [FilePath.cwd(), FilePath(__file__).resolve()]
+        env_candidates = [
+            os.environ.get("COLCON_PREFIX_PATH", ""),
+            os.environ.get("AMENT_PREFIX_PATH", ""),
+        ]
+        for env_value in env_candidates:
+            for item in env_value.split(os.pathsep):
+                if item:
+                    anchors.append(FilePath(item))
+
+        for anchor in anchors:
+            for parent in [anchor, *anchor.parents]:
+                add(parent / suffix)
+                if parent.name == "install":
+                    add(parent.parent / suffix)
+                if parent.name == "seame_ros":
+                    add(parent / suffix)
+                if parent.name == "src" and suffix.parts and suffix.parts[0] == "src":
+                    add(parent.parent / suffix)
+
+        return candidates
 
     @staticmethod
     def _parse_checkpoints(raw: List[float]) -> List[Tuple[float, float]]:
