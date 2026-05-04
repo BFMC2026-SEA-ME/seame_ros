@@ -424,6 +424,13 @@ class SimpleParkingOrchestrator(Node):
                 f"Unknown park_in_path_mode='{self.park_in_path_mode}'. Fallback to 'relative'."
             )
             self.park_in_path_mode = "relative"
+        if self.park_in_path_mode == "shifted_default_path" and not self.park_in_source_path_file:
+            fallback = self._default_lab_source_path()
+            self.get_logger().warn(
+                "shifted_default_path requested but park_in_source_path_file is empty. "
+                f"Using fallback source path: {fallback}"
+            )
+            self.park_in_source_path_file = fallback
         if self.park_in_shift_normal_side not in ("left", "right"):
             self.get_logger().warn(
                 f"Unknown park_in_shift_normal_side='{self.park_in_shift_normal_side}'. Fallback to 'right'."
@@ -481,6 +488,12 @@ class SimpleParkingOrchestrator(Node):
         if candidates:
             return str(candidates[0])
         return str(p)
+
+    @staticmethod
+    def _default_lab_source_path() -> str:
+        script_path = FilePath(__file__).resolve()
+        source_root = script_path.parent.parent.parent
+        return str((source_root / "map" / "lab" / "precomputed_path_4.csv").resolve())
 
     @staticmethod
     def _parse_checkpoints(raw: List[float]) -> List[Tuple[float, float]]:
@@ -641,6 +654,41 @@ class SimpleParkingOrchestrator(Node):
         if not points:
             self.get_logger().warn(f"park-in source path has no valid points: {path}")
         return points
+
+    def _ensure_park_in_source_path_points(self) -> bool:
+        if self.park_in_source_path_points:
+            return True
+
+        if not self.park_in_source_path_file:
+            self.park_in_source_path_file = self._default_lab_source_path()
+            self.get_logger().warn(
+                f"park_in_source_path_file is empty. Retry with fallback: {self.park_in_source_path_file}"
+            )
+
+        self.get_logger().warn(
+            "park-in source path cache is empty. "
+            f"Retry loading source='{self.park_in_source_path_file}'"
+        )
+        self.park_in_source_path_points = self._load_path_points_with_yaw(
+            self.park_in_source_path_file
+        )
+        if self.park_in_source_path_points:
+            self.get_logger().info(
+                f"park-in source path reloaded: points={len(self.park_in_source_path_points)}"
+            )
+            return True
+
+        fallback = self._default_lab_source_path()
+        if fallback != self.park_in_source_path_file:
+            self.get_logger().warn(
+                f"Retry fallback park-in source path: {fallback}"
+            )
+            self.park_in_source_path_file = fallback
+            self.park_in_source_path_points = self._load_path_points_with_yaw(
+                self.park_in_source_path_file
+            )
+
+        return bool(self.park_in_source_path_points)
 
     def _build_checkpoints(self) -> Tuple[List[Tuple[float, float]], List[int]]:
         if self.parking_path_points and self.checkpoint_indices_raw:
@@ -1180,8 +1228,11 @@ class SimpleParkingOrchestrator(Node):
     def _build_shifted_reverse_park_in_path(
         self, pose: Pose
     ) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
-        if not self.park_in_source_path_points:
-            self.get_logger().warn("shifted_default_path requested but source path is empty.")
+        if not self._ensure_park_in_source_path_points():
+            self.get_logger().warn(
+                "shifted_default_path requested but source path is empty. "
+                f"source='{self.park_in_source_path_file}'"
+            )
             return None
 
         segment = self._select_park_in_shift_segment()
