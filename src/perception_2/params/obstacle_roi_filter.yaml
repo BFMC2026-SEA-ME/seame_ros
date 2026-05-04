@@ -37,9 +37,10 @@ obstacle_roi_filter:
     # legacy aliases (kept for backward compatibility)
     path_topic: ""
     fallback_path_topic: /global_path
-    # Zone SSOT: global_planning이 발행하는 /in_lane_change_zone (Bool) 단일 source.
-    lane_change_zone_bool_topic: /in_lane_change_zone
-    lane_change_zone_bool_timeout_sec: 0.5
+    # Zone SSOT: global_planning 이 발행하는 /zone_states (seame_msgs/ZoneStates).
+    # 5 zone (lane_change/highway/tunnel/fog/ramp) 통합 메시지 단일 source.
+    zone_states_topic: /zone_states
+    zone_states_timeout_sec: 0.5
     control_lookahead_state_topic: /control/lookahead_state
     pf_pose_topic: /global_pose
     traffic_color_topic: /traffic_color_nearest

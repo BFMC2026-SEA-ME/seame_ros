@@ -49,6 +49,8 @@
     patch_max_lifetime_sec: 12.0
 
     # zone 밖 장애물 정지 — in_lane_change_zone일 때만 차선 변경, 아니면 정지
-    in_lane_change_zone_topic: "/in_lane_change_zone"
+    # (in_lane_change_zone_topic 키는 obstacle_path_patcher 노드 제거 +
+    # /in_lane_change_zone 토픽 폐기로 deprecated. zone 정보는 이제 global_planning
+    # 의 /zone_states 에서 직접 사용.)
     stop_outside_zone_enabled: true
     stop_outside_zone_margin_m: 1.0   # 장애물로부터 몇 m 앞에서 끊을지

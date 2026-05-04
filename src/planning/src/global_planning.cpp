@@ -9,6 +9,7 @@
 #include <std_msgs/msg/bool.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <seame_msgs/msg/obstacle_state.hpp>
+#include <seame_msgs/msg/zone_states.hpp>
 
 #include <tinyxml2.h>
 #include <tf2_ros/static_transform_broadcaster.h>
@@ -493,16 +494,11 @@ public:
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
-    in_lane_change_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
-      "/in_lane_change_zone", rclcpp::QoS(10));
-    in_highway_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
-      "/in_highway_zone", rclcpp::QoS(10));
-    in_tunnel_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
-      "/in_tunnel_zone", rclcpp::QoS(10));
-    in_fog_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
-      "/in_fog_zone", rclcpp::QoS(10));
-    in_ramp_zone_pub_ = create_publisher<std_msgs::msg::Bool>(
-      "/in_ramp_zone", rclcpp::QoS(10));
+    // 5개 Bool zone topic 통합: /zone_states (seame_msgs/ZoneStates).
+    // atomicity (한 시점 5 zone 일관성) + 코드 가독성 + 향후 확장성.
+    // 외부 소비자 0 확인 후 완전 교체 (호환층 없음).
+    zone_states_pub_ = create_publisher<seame_msgs::msg::ZoneStates>(
+      "/zone_states", rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
     if (publish_start_goal_markers_) {
@@ -674,7 +670,7 @@ public:
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s, %s (frame=%s)",
                 GLOBAL_PATH_TOPIC.c_str(), CONTROL_PATH_TOPIC.c_str(), FRAME_ID.c_str());
-    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch). Publish: /in_lane_change_zone (zone owner).");
+    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch). Publish: /zone_states (5-zone owner).");
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(
@@ -3235,21 +3231,16 @@ private:
       in_tunnel_zone_ = res.in_tunnel_zone;
       in_fog_zone_ = res.in_fog_zone;
       in_ramp_zone_ = res.in_ramp_zone;
-      std_msgs::msg::Bool zone_msg;
-      zone_msg.data = res.in_lane_change_zone;
-      in_lane_change_zone_pub_->publish(zone_msg);
-      std_msgs::msg::Bool hw_msg;
-      hw_msg.data = res.in_highway_zone;
-      in_highway_zone_pub_->publish(hw_msg);
-      std_msgs::msg::Bool tn_msg;
-      tn_msg.data = res.in_tunnel_zone;
-      in_tunnel_zone_pub_->publish(tn_msg);
-      std_msgs::msg::Bool fg_msg;
-      fg_msg.data = res.in_fog_zone;
-      in_fog_zone_pub_->publish(fg_msg);
-      std_msgs::msg::Bool rp_msg;
-      rp_msg.data = res.in_ramp_zone;
-      in_ramp_zone_pub_->publish(rp_msg);
+
+      seame_msgs::msg::ZoneStates zs;
+      zs.header.stamp = msg->header.stamp;
+      zs.header.frame_id = "map";
+      zs.in_lane_change_zone = res.in_lane_change_zone;
+      zs.in_highway_zone     = res.in_highway_zone;
+      zs.in_tunnel_zone      = res.in_tunnel_zone;
+      zs.in_fog_zone         = res.in_fog_zone;
+      zs.in_ramp_zone        = res.in_ramp_zone;
+      zone_states_pub_->publish(zs);
     }
   }
 
@@ -3705,11 +3696,7 @@ private:
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_lane_change_zone_pub_;
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_highway_zone_pub_;
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_tunnel_zone_pub_;
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_fog_zone_pub_;
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr in_ramp_zone_pub_;
+  rclcpp::Publisher<seame_msgs::msg::ZoneStates>::SharedPtr zone_states_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;

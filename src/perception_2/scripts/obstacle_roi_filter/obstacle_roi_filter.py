@@ -21,7 +21,12 @@ from geometry_msgs.msg import Point, Pose, PoseStamped
 from std_msgs.msg import String, Int32, Bool
 from visualization_msgs.msg import Marker, MarkerArray
 from vision_msgs.msg import Detection3DArray
-from seame_msgs.msg import LongitudinalCommand, ObstacleState, TrackedObjectArray
+from seame_msgs.msg import (
+    LongitudinalCommand,
+    ObstacleState,
+    TrackedObjectArray,
+    ZoneStates,
+)
 
 try:
     from seame_msgs.msg import ControlLookaheadState
@@ -173,17 +178,13 @@ class ObstacleRoiFilter(Node):
         self._locked_obstacle_history = []
         self._static_blocking_reference_loaded = False
         self._ignore_blocking_reference_topic = False
-        # Zone SSOT: /in_lane_change_zone (Bool) topic 단일 source.
-        self._lane_change_zone_bool = None
-        self._last_lane_change_zone_bool_ns = 0
-        # Highway zone SSOT: /in_highway_zone (Bool). 표지판 감지 fallback용.
-        self._highway_zone_bool = None
-        self._last_highway_zone_bool_ns = 0
-        # TUNNEL/FOG/RAMP zone event state (rising edge 1회 발행).
-        # global_planning 의 /in_{tunnel,fog,ramp}_zone (Bool) 을 구독해 rising edge
-        # 시 /obstacle_roi/event_xy 에 "TUNNEL,x,y" 등 1회 발행. 재진입은 정상 발행.
-        self._zone_bool = {"TUNNEL": None, "FOG": None, "RAMP": None}
-        self._zone_bool_ns = {"TUNNEL": 0, "FOG": 0, "RAMP": 0}
+        # Zone SSOT: /zone_states (seame_msgs/ZoneStates). 5 zone (lane_change /
+        # highway / tunnel / fog / ramp) 통합 메시지 단일 source. 한 시점의 5 zone
+        # 상태가 atomic 으로 도착 → 의사결정 게이트 (lane_change/highway) +
+        # rising edge event 발행 (tunnel/fog/ramp) 모두 단일 콜백에서 처리.
+        self._latest_zone_states = None
+        self._last_zone_states_ns = 0
+        # TUNNEL/FOG/RAMP rising edge 추적 + chattering 안전망.
         self._zone_event_was_active = {"TUNNEL": False, "FOG": False, "RAMP": False}
         self._zone_event_last_pub_ns = {"TUNNEL": 0, "FOG": 0, "RAMP": 0}
         self._lookahead_state = None
@@ -242,52 +243,18 @@ class ObstacleRoiFilter(Node):
                 "blocking_reference_path_topic is empty; blocking/lock path reference will be unavailable.",
                 throttle_duration_sec=2.0,
             )
-        # Zone SSOT: /in_lane_change_zone (Bool) 구독. global_planning이 발행.
-        lane_change_zone_bool_topic = str(
-            self.cfg.lane_change_zone_bool_topic
-        ).strip()
-        if lane_change_zone_bool_topic:
+        # Zone SSOT: /zone_states (seame_msgs/ZoneStates) 단일 구독.
+        # 5 Bool 토픽 통합. 빈 문자열이면 구독 skip → 모든 zone 게이트/event 비활성.
+        zone_states_topic = str(self.cfg.zone_states_topic).strip()
+        if zone_states_topic:
             self.create_subscription(
-                Bool,
-                lane_change_zone_bool_topic,
-                self._lane_change_zone_bool_cb,
+                ZoneStates,
+                zone_states_topic,
+                self._zone_states_cb,
                 10,
             )
             self.get_logger().info(
-                f"Zone SSOT enabled: subscribing to {lane_change_zone_bool_topic}"
-            )
-        highway_zone_bool_topic = str(
-            self.cfg.highway_zone_bool_topic
-        ).strip()
-        if highway_zone_bool_topic:
-            self.create_subscription(
-                Bool,
-                highway_zone_bool_topic,
-                self._highway_zone_bool_cb,
-                10,
-            )
-            self.get_logger().info(
-                f"Highway zone SSOT enabled: subscribing to {highway_zone_bool_topic}"
-            )
-
-        # TUNNEL/FOG/RAMP zone event 구독자 (highway_zone 패턴 미러).
-        # 빈 토픽이면 구독 skip → 해당 zone event 비활성.
-        for zone_name, topic_attr in [
-            ("TUNNEL", "tunnel_zone_bool_topic"),
-            ("FOG",    "fog_zone_bool_topic"),
-            ("RAMP",   "ramp_zone_bool_topic"),
-        ]:
-            topic = str(getattr(self.cfg, topic_attr)).strip()
-            if not topic:
-                continue
-            self.create_subscription(
-                Bool,
-                topic,
-                lambda msg, n=zone_name: self._zone_event_bool_cb(n, msg),
-                10,
-            )
-            self.get_logger().info(
-                f"Zone event subscribe: {topic} -> {zone_name}"
+                f"Zone SSOT enabled: subscribing to {zone_states_topic}"
             )
         if self.use_control_lookahead_reference:
             lookahead_topic = str(self.control_lookahead_state_topic).strip()
@@ -425,61 +392,45 @@ class ObstacleRoiFilter(Node):
             f"near_path_forward_m={self.cfg.near_path_forward_m:.2f}"
         )
 
-    def _lane_change_zone_bool_cb(self, msg: Bool):
-        self._lane_change_zone_bool = bool(msg.data)
-        self._last_lane_change_zone_bool_ns = self.get_clock().now().nanoseconds
+    # ── Zone SSOT (/zone_states) ────────────────────────────────────
+    # 5 Bool 통합 메시지. 단일 콜백에서 lane_change/highway 게이트 +
+    # tunnel/fog/ramp rising edge 모두 처리.
+
+    def _zone_states_cb(self, msg: ZoneStates):
+        now_ns = self.get_clock().now().nanoseconds
+        self._latest_zone_states = msg
+        self._last_zone_states_ns = now_ns
+        # tunnel/fog/ramp rising edge 검출 — 5 zone 이 한 메시지로 들어와
+        # atomicity 보장. lane_change/highway 는 detection callback / timer 에서
+        # _path_*_zone_status 가 self._latest_zone_states 를 읽는 패턴 유지.
+        self._eval_zone_event_in_msg("TUNNEL", bool(msg.in_tunnel_zone), now_ns)
+        self._eval_zone_event_in_msg("FOG",    bool(msg.in_fog_zone),    now_ns)
+        self._eval_zone_event_in_msg("RAMP",   bool(msg.in_ramp_zone),   now_ns)
+
+    def _zone_states_status(self, now_ns: int):
+        """returns (msg_or_None, valid). 미수신/stale 이면 (None, False)."""
+        timeout_sec = float(self.cfg.zone_states_timeout_sec)
+        if self._last_zone_states_ns <= 0 or self._latest_zone_states is None:
+            return None, False
+        if timeout_sec > 0.0 and (now_ns - self._last_zone_states_ns) > int(timeout_sec * 1e9):
+            return None, False
+        return self._latest_zone_states, True
 
     def _path_lane_change_zone_status(self, now_ns: int) -> tuple[bool, bool]:
-        # Bool topic이 stale 또는 미수신 시 valid=False 반환 (안전 측 디폴트).
-        bool_timeout_sec = float(self.cfg.lane_change_zone_bool_timeout_sec)
-        if self._last_lane_change_zone_bool_ns <= 0:
+        msg, valid = self._zone_states_status(now_ns)
+        if not valid:
             return False, False
-        age_ns = now_ns - self._last_lane_change_zone_bool_ns
-        if bool_timeout_sec > 0.0 and age_ns > int(bool_timeout_sec * 1e9):
-            return False, False
-        return bool(self._lane_change_zone_bool), True
-
-    def _highway_zone_bool_cb(self, msg: Bool):
-        self._highway_zone_bool = bool(msg.data)
-        self._last_highway_zone_bool_ns = self.get_clock().now().nanoseconds
+        return bool(msg.in_lane_change_zone), True
 
     def _path_highway_zone_status(self, now_ns: int) -> tuple[bool, bool]:
-        bool_timeout_sec = float(self.cfg.highway_zone_bool_timeout_sec)
-        if self._last_highway_zone_bool_ns <= 0:
-            return False, False
-        age_ns = now_ns - self._last_highway_zone_bool_ns
-        if bool_timeout_sec > 0.0 and age_ns > int(bool_timeout_sec * 1e9):
-            return False, False
-        return bool(self._highway_zone_bool), True
-
-    # ── TUNNEL/FOG/RAMP zone event ──────────────────────────────────
-    # rising edge 1회 발행. 머무는 동안 무발행. 재진입은 정상 발행.
-    # Bool stale 시 상태 유지 (잘못된 rising edge 차단).
-    _ZONE_TIMEOUT_ATTR = {
-        "TUNNEL": "tunnel_zone_bool_timeout_sec",
-        "FOG":    "fog_zone_bool_timeout_sec",
-        "RAMP":   "ramp_zone_bool_timeout_sec",
-    }
-
-    def _zone_event_bool_cb(self, zone_name: str, msg: Bool):
-        self._zone_bool[zone_name] = bool(msg.data)
-        self._zone_bool_ns[zone_name] = self.get_clock().now().nanoseconds
-        self._eval_zone_event(zone_name)
-
-    def _zone_event_status(self, zone_name: str, now_ns: int) -> tuple[bool, bool]:
-        timeout_sec = float(getattr(self.cfg, self._ZONE_TIMEOUT_ATTR[zone_name]))
-        last_ns = self._zone_bool_ns[zone_name]
-        if last_ns <= 0:
-            return False, False
-        if timeout_sec > 0.0 and (now_ns - last_ns) > int(timeout_sec * 1e9):
-            return False, False
-        return bool(self._zone_bool[zone_name]), True
-
-    def _eval_zone_event(self, zone_name: str):
-        now_ns = self.get_clock().now().nanoseconds
-        is_active, valid = self._zone_event_status(zone_name, now_ns)
+        msg, valid = self._zone_states_status(now_ns)
         if not valid:
-            return
+            return False, False
+        return bool(msg.in_highway_zone), True
+
+    def _eval_zone_event_in_msg(self, zone_name: str, is_active: bool, now_ns: int):
+        # rising edge 1회 발행. 머무는 동안 무발행. 재진입 정상 발행.
+        # min_gap 안전망: 마지막 발행 후 N초 내 재 rising edge 는 chatter 로 무시.
         was = self._zone_event_was_active[zone_name]
         if is_active and not was:
             min_gap_ns = int(max(0.0, self.cfg.zone_event_min_gap_sec) * 1e9)

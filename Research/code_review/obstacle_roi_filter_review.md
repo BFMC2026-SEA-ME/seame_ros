@@ -17,6 +17,8 @@ last_updated: 2026-04-28
 | 2026-04-27 | 최초 작성 | 전체 |
 | 2026-04-28 | `stop_candidate` 재배선: zone 밖 STOP이 `car_blocking_s_max_m`(1.2/1.3m) 대신 `car_stop_s_max_m` 게이트로 동작하도록 수정. lab yaml `car_stop_s_max_m: 0.55 → 0.6`. 상세는 [`Research/STOP_CANDIDATE_REWIRE_PLAN.md`](../STOP_CANDIDATE_REWIRE_PLAN.md). | §1.6.14, §1.6.15, §1.6.16, §1.8, §5.15, §5.17, §13.3, §14.3 |
 | 2026-04-30 | **Highway zone fallback 추가** — global_planning 의 `/in_highway_zone` (Bool) 구독 추가. `FilterState`에 `path_in_highway_zone`, `path_highway_zone_valid`, `_highway_zone_was_active` 3 필드 + `set_path_highway_zone()` setter 신설. `apply_hits()` highway 분기를 표지판 hit OR zone rising/falling edge 기반으로 변경 (idempotent guard 포함). yaml `highway_zone_bool_topic`, `highway_zone_bool_timeout_sec` 신규. 상세 계획: [`highway_zone_plan.md`](highway_zone_plan.md). | §0.3, §0.4, §1.1, §1.2, §2.2, §3.2, §3.3, §5.6, §5.10 |
+| 2026-05-04 | **TUNNEL/FOG/RAMP zone event publisher 추가** — global_planning 의 `/in_tunnel_zone`, `/in_fog_zone`, `/in_ramp_zone` (Bool) 3개 토픽을 SSOT 패턴으로 구독. rising edge 검출 시 현재 `pf_pose.(x,y)` 를 박아서 `/obstacle_roi/event_xy` 에 `"TUNNEL,x,y"` / `"FOG,x,y"` / `"RAMP,x,y"` String 을 **단 1회** 발행 (재진입 가능, falling edge 무발행). `_zone_bool`, `_zone_bool_ns`, `_zone_event_was_active`, `_zone_event_last_pub_ns` 4개 dict 추가. 신규 함수 4개: `_zone_event_bool_cb`, `_zone_event_status`, `_eval_zone_event`, `_publish_zone_event`. yaml/dataclass: `tunnel_zone_bool_topic`, `fog_zone_bool_topic`, `ramp_zone_bool_topic` (+ 각 timeout) + `zone_event_min_gap_sec` (default 2.0s, chattering 안전망). `CUSTOM_CLASS_NAMES` 미접촉 (yolo class_id 충돌 회피, String 만 사용). 신규 subscriber 0 (pf_pose 는 이미 구독 중). 상세 계획: [`pose_zone_event_plan.md`](pose_zone_event_plan.md). | §0.3, §0.4, §1.1, §1.2, §3.2, §3.3 |
+| 2026-05-04 | **5 Bool zone topic → `/zone_states` 통합 구독으로 마이그레이션** — `/in_lane_change_zone`, `/in_highway_zone`, `/in_tunnel_zone`, `/in_fog_zone`, `/in_ramp_zone` 5개 `std_msgs/Bool` 구독자를 `/zone_states` (`seame_msgs/ZoneStates` — 5 bool + Header) 단일 구독자로 통합. 멤버 변수 정리: `_lane_change_zone_bool`, `_last_lane_change_zone_bool_ns`, `_highway_zone_bool`, `_last_highway_zone_bool_ns`, `_zone_bool` (dict), `_zone_bool_ns` (dict) 6개 → `_latest_zone_states`, `_last_zone_states_ns` 2개. 콜백 통합: `_lane_change_zone_bool_cb`, `_highway_zone_bool_cb`, `_zone_event_bool_cb` 3개 → `_zone_states_cb` 1개. 헬퍼 신규: `_zone_states_status` (단일 stale 검사), `_eval_zone_event_in_msg` (rising edge + min_gap 안전망). `_path_lane_change_zone_status` / `_path_highway_zone_status` 시그니처는 그대로 (호출부 무변경) — 단지 `_latest_zone_states` 를 source 로 읽도록 내부 변경. yaml/dataclass: 5쌍 (5 topic + 5 timeout) → 1쌍 (`zone_states_topic`, `zone_states_timeout_sec`). `_zone_event_was_active`, `_zone_event_last_pub_ns`, `zone_event_min_gap_sec` 보존 (rising edge 추적). state_tracker.py 무변경. 외부 소비자 0 확인 후 완전 교체. 상세: [`zone_states_unify_plan.md`](zone_states_unify_plan.md). | §0.3, §0.4, §1.1, §1.2, §3.2, §3.3 |
 
 ## 0. 개요
 
@@ -58,22 +60,22 @@ src/perception_2/scripts/obstacle_roi_filter/
 ### 0.3 토픽 그래프
 
 ```
-[Subscribers]                                [Publishers]
-/yolo/detections (Detection3DArray) ─────┐
-/control_path (Path) ───────────────────┐│
-/global_pose (PoseStamped) ────────────┐││
-/in_lane_change_zone (Bool) ──────────┐│││
-/in_highway_zone (Bool, 2026-04-30) ─┐││││
-/traffic_color_nearest (Int32) ─────┐│││││
-/perception/tracked_objects (옵션) ──││││││
-                                    ▼▼▼▼▼▼
-                            obstacle_roi_filter Node
-                                    ▼▼▼▼▼▼
-        ┌──────────────────────────────────────────────────────────────────────┐
-        ▼                                                                      │
-/longitudinal_cmd                                /locked_obstacle_markers
-/planning/locked_obstacle_state                  /car_blocking_window_markers
-/parking/sign (oneshot, latched)                 /obstacle_roi_debug, /obstacle_roi/event_xy
+[Subscribers]                                       [Publishers]
+/yolo/detections (Detection3DArray) ────────┐
+/control_path (Path) ──────────────────────┐│
+/global_pose (PoseStamped) ───────────────┐││
+/zone_states (seame_msgs/ZoneStates) ────┐│││  ← 5 bool: in_lane_change/highway/
+  (2026-05-04 통합. 5 Bool 토픽 흡수)    ││││    tunnel/fog/ramp_zone + Header
+/traffic_color_nearest (Int32) ─────────┐││││  ← in_tunnel/fog/ramp rising edge 시
+/perception/tracked_objects (옵션) ──────│││││    /obstacle_roi/event_xy 에
+                                        ▼▼▼▼▼    "TUNNEL,x,y" / "FOG,x,y" / "RAMP,x,y"
+                                obstacle_roi_filter Node    1회 발행
+                                        ▼▼▼▼▼  ← in_lane_change/highway_zone 은
+        ┌────────────────────────────────────┐    의사결정 게이트로 직접 사용
+        ▼                                    │
+/longitudinal_cmd                            /locked_obstacle_markers
+/planning/locked_obstacle_state              /car_blocking_window_markers
+/parking/sign (oneshot, latched)             /obstacle_roi_debug, /obstacle_roi/event_xy
 ```
 
 ### 0.4 외부 의존
@@ -81,8 +83,7 @@ src/perception_2/scripts/obstacle_roi_filter/
 - **`/yolo/detections`** — yolo node 의 결과 (`vision_msgs/Detection3DArray`)
 - **`/control_path`** — global_planning_node 발행 (patch 반영된 path)
 - **`/global_pose`** — lane_pf_localizer 발행 (~30 Hz)
-- **`/in_lane_change_zone`** — global_planning_node 발행 (PathProgressTracker, ~30 Hz)
-- **`/in_highway_zone`** (2026-04-30 추가) — global_planning_node 발행 (PathProgressTracker, ~30 Hz). 표지판 감지 fallback 으로 highway_mode 자동 ON/OFF
+- **`/zone_states`** (2026-05-04 통합 — 기존 5 Bool 토픽 `/in_lane_change_zone`, `/in_highway_zone`, `/in_tunnel_zone`, `/in_fog_zone`, `/in_ramp_zone` 모두 흡수) — global_planning_node 발행 (`seame_msgs/ZoneStates`, ~30 Hz). 5 bool 필드 + Header. `in_lane_change_zone` / `in_highway_zone` 는 본 노드의 의사결정 게이트로 사용 (state_tracker), `in_tunnel_zone` / `in_fog_zone` / `in_ramp_zone` 는 rising edge 검출 시 `/obstacle_roi/event_xy` 에 String 1회 변환 발행 (publish-only relay). 빈 yaml `*_node_ranges` (= 항상 false) 또는 `zone_states_topic` 빈 문자열 시 자동 비활성
 - **`seame_msgs`** — `LongitudinalCommand`, `ObstacleState`, `TrackedObjectArray` 등
 
 ---
@@ -110,8 +111,10 @@ src/perception_2/scripts/obstacle_roi_filter/
 | `fallback_path_topic` | `/global_path` | (legacy) |
 | `pf_pose_topic` | `/global_pose` | 차량 pose 입력 |
 | `traffic_color_topic` | `/traffic_color_nearest` | 신호등 색깔 |
-| `lane_change_zone_bool_topic` | `/in_lane_change_zone` | **Zone SSOT** (global_planning 발행) |
-| `highway_zone_bool_topic` (2026-04-30 추가) | `/in_highway_zone` | **Highway zone SSOT** (global_planning 발행). 빈 문자열이면 구독 disable → 표지판 단독 동작 |
+| `zone_states_topic` (2026-05-04 통합) | `/zone_states` | **5 zone 통합 SSOT** (`seame_msgs/ZoneStates` — 5 bool + Header). global_planning 의 PathProgressTracker 발행. lane_change/highway 는 의사결정 게이트, tunnel/fog/ramp 는 rising edge → `/obstacle_roi/event_xy` 1회 변환 발행. 빈 문자열이면 구독 disable → 모든 zone 게이트/event 비활성 |
+| ~~`lane_change_zone_bool_topic`~~ | — | **제거됨 (2026-05-04)** — `/zone_states` 로 통합 |
+| ~~`highway_zone_bool_topic`~~ | — | **제거됨 (2026-05-04)** — 동일 |
+| ~~`tunnel_zone_bool_topic`, `fog_zone_bool_topic`, `ramp_zone_bool_topic`~~ | — | **제거됨 (2026-05-04)** — 동일 |
 | `tracked_objects_topic` | `/perception/tracked_objects` | tracking_node 발행 (use_tracked_objects=true 시) |
 | `control_lookahead_state_topic` | `/control/lookahead_state` | (현재 발행자 없음) |
 | `path_topic` | `""` | (legacy alias) |
@@ -120,8 +123,9 @@ src/perception_2/scripts/obstacle_roi_filter/
 
 | Parameter | Default | 의미 |
 |-----------|---------|------|
-| `lane_change_zone_bool_timeout_sec` | 0.5 s | Bool 미수신/stale 시 valid=False |
-| `highway_zone_bool_timeout_sec` (2026-04-30 추가) | 0.5 s | Highway Bool 미수신/stale 시 valid=False → zone fallback 비활성 (표지판 단독). global_pose 끊김 등 비정상 상황 보호 |
+| `zone_states_timeout_sec` (2026-05-04 통합) | 0.5 s | `/zone_states` 미수신/stale 시 valid=False 반환 → lane_change/highway 게이트 비활성 (안전 측 zone 밖 가정), tunnel/fog/ramp rising edge 판정 skip. 단일 timeout 으로 5 zone 모두 커버 (atomic 메시지) |
+| `zone_event_min_gap_sec` (2026-05-04 추가) | 2.0 s | TUNNEL/FOG/RAMP rising edge 의 chattering 안전망. 마지막 발행 후 N초 안 rising edge 는 무시. 0.0 이면 안전망 OFF. 영역 안에 머무는 동안 재발행 정책과는 무관 (rising edge 1회만 발행하는 본 정책상 내부에서 재발행 없음) |
+| ~~`lane_change_zone_bool_timeout_sec`, `highway_zone_bool_timeout_sec`, `tunnel_zone_bool_timeout_sec`, `fog_zone_bool_timeout_sec`, `ramp_zone_bool_timeout_sec`~~ | — | **제거됨 (2026-05-04 통합)** — `zone_states_timeout_sec` 단일 키로 통합 |
 | `pose_sync_tolerance_sec` | 0.15 s | detection stamp 와 가장 가까운 pose 허용 시차 |
 | `pose_buffer_sec` | 2.0 s | pose buffer 깊이 |
 
@@ -763,17 +767,16 @@ ROS Time → nanoseconds 변환.
    - `_prev_lane_change_cmd`, `_lock_requested`, `_lock_request_start_ns` — lock state machine
    - `_locked_obstacle_history` — viz 누적 마커
    - `_static_blocking_reference_loaded`, `_ignore_blocking_reference_topic` — static path mode
-   - `_lane_change_zone_bool`, `_last_lane_change_zone_bool_ns` — Zone SSOT (`/in_lane_change_zone`)
-   - `_highway_zone_bool`, `_last_highway_zone_bool_ns` (2026-04-30 추가) — Highway zone SSOT (`/in_highway_zone`)
+   - `_latest_zone_states`, `_last_zone_states_ns` (2026-05-04 통합) — `/zone_states` (`seame_msgs/ZoneStates`) 단일 SSOT 캐시. 5 zone (lane_change/highway/tunnel/fog/ramp) 한 메시지에 묶여 도착 → atomicity. 기존 5개 Bool 토픽별 `_*_zone_bool`, `_last_*_bool_ns` 멤버 6개를 흡수
+   - `_zone_event_was_active`, `_zone_event_last_pub_ns` (2026-05-04 추가) — TUNNEL/FOG/RAMP rising edge 추적용 dict (`{"TUNNEL", "FOG", "RAMP"}` 키). chattering 안전망 (`zone_event_min_gap_sec`) 과 함께 동작
    - `_lookahead_state`, `_last_lookahead_state_ns` — (옵션, 현재 dead)
    - `pf_pose`, `_pose_buffer` (deque) — pose buffer (detection stamp sync 용)
-   - `_event_last_pub_ns` — quantized event cooldown 캐시
+   - `_event_last_pub_ns` — quantized event cooldown 캐시 (yolo detection 경로 전용. zone event 는 `_zone_event_last_pub_ns` 별도 사용)
 5. `state = StateTracker()` 생성
 6. **static blocking reference path** 로드 (옵션). 성공 시 `_global_path` 채움
 7. **Subscriber** 생성:
    - blocking reference path (`Path`, transient_local QoS) - 옵션
-   - `/in_lane_change_zone` (Bool, depth=10) — Zone SSOT
-   - `/in_highway_zone` (Bool, depth=10) — Highway zone SSOT (2026-04-30 추가). topic 이름이 빈 문자열이면 구독 생략
+   - `/zone_states` (`seame_msgs/ZoneStates`, depth=10) — 5 zone 통합 SSOT (2026-05-04). 단일 콜백 `_zone_states_cb` 에서 lane_change/highway 게이트 + tunnel/fog/ramp rising edge 모두 처리. topic 빈 문자열이면 구독 생략 → 모든 zone 비활성
    - `/control/lookahead_state` (옵션, 현재 publisher 없음)
    - `/global_pose` (PoseStamped)
    - `/traffic_color_nearest` (Int32)
@@ -790,30 +793,56 @@ ROS Time → nanoseconds 변환.
 9. **Timer**: `publish_timer` = `1.0 / publish_rate_hz` (기본 50ms = 20Hz). `_publish_state` 콜백
 10. 초기 상태 + 파라미터 진단 로그
 
-### 3.3 Zone (Bool topic) 콜백
+### 3.3 Zone (`/zone_states` 통합 메시지) 콜백 — 2026-05-04 통합
 
-#### `_lane_change_zone_bool_cb(msg: Bool)` ([L385](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L385))
+기존 5개 Bool 토픽 (`/in_lane_change_zone`, `/in_highway_zone`, `/in_tunnel_zone`, `/in_fog_zone`, `/in_ramp_zone`) 의 5개 콜백 + 5쌍 timeout 변수를 단일 `_zone_states_cb` + 단일 timeout 으로 통합. 책임 분리는 그대로:
 
-`/in_lane_change_zone` 수신. `_lane_change_zone_bool` + 시각 저장.
+- **`in_lane_change_zone`, `in_highway_zone`** → 본 노드의 *의사결정 게이트* (state_tracker 의 `path_in_*_zone` 필드로 흘러가 lane_change trigger / highway_mode 판정)
+- **`in_tunnel_zone`, `in_fog_zone`, `in_ramp_zone`** → rising edge 시 `/obstacle_roi/event_xy` 에 String 1회 변환 (publish-only relay)
 
-#### `_path_lane_change_zone_status(now_ns) → (in_zone, valid)` ([L389](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L389))
+#### `_zone_states_cb(msg: ZoneStates)`
 
-Bool topic 의 freshness 체크:
-- 미수신 → (False, False)
-- timeout 초과 → (False, False) — 안전 디폴트 (zone 밖 가정)
-- 정상 → (`_lane_change_zone_bool`, True)
+콜백 본체. 매 메시지 수신 시:
+1. `_latest_zone_states = msg`, `_last_zone_states_ns = now_ns` 갱신 (lane_change/highway status 헬퍼가 읽을 source)
+2. `_eval_zone_event_in_msg("TUNNEL", msg.in_tunnel_zone, now_ns)` 등 3 zone 의 rising edge 즉시 평가
 
-`set_path_lane_change_zone()` 으로 state 갱신은 timer + detection callback 둘 다.
+#### `_zone_states_status(now_ns) → (msg_or_None, valid)`
 
-#### `_highway_zone_bool_cb(msg: Bool)` (2026-04-30 추가)
+`/zone_states` 의 freshness 체크. 미수신/stale → `(None, False)`. 정상 → `(self._latest_zone_states, True)`. **단일 timeout (`zone_states_timeout_sec`) 으로 5 zone 모두 커버** — 메시지 단위 atomic 이라 zone 별 timeout 분리 불필요.
 
-`/in_highway_zone` 수신. `_highway_zone_bool` + 시각 저장. lane_change zone 콜백과 동일 패턴.
+#### `_path_lane_change_zone_status(now_ns) → (in_zone, valid)`
 
-#### `_path_highway_zone_status(now_ns) → (in_highway_zone, valid)` (2026-04-30 추가)
+`_zone_states_status` 호출 후 `msg.in_lane_change_zone` 반환. 호출부 ([obstacle_roi_filter.py:2134, 2454](src/perception_2/scripts/obstacle_roi_filter/obstacle_roi_filter.py#L2134)) 의 인터페이스 무변경. `set_path_lane_change_zone()` 갱신은 timer + detection callback 둘 다 (기존 패턴 유지).
 
-Highway Bool topic 의 freshness 체크. 미수신/stale → (False, False). lane_change zone status 와 동일 로직, 별도 timeout 파라미터 (`highway_zone_bool_timeout_sec`) 사용.
+#### `_path_highway_zone_status(now_ns) → (in_highway_zone, valid)`
 
-`set_path_highway_zone()` 으로 state 갱신은 detection callback 시점 + evaluate timer 둘 다 — lane_change zone 과 같은 패턴 (timer 의 stale 값 race 방지).
+동일 패턴, `msg.in_highway_zone` 반환. state_tracker 의 highway_mode rising/falling edge 입력으로 사용 ([state_tracker.py:380-394](src/perception_2/scripts/obstacle_roi_filter/state_tracker.py#L380-L394)).
+
+#### `_eval_zone_event_in_msg(zone_name, is_active, now_ns)` (2026-05-04, `_eval_zone_event` 후속)
+
+rising edge 검출 + min_gap 안전망. 입력이 zone_name + value pair (개별 stale 검사 불필요 — 메시지 단위 valid 검사는 `_zone_states_status` 가 함):
+1. `was = _zone_event_was_active[zone_name]`
+2. `is_active and not was` (False→True 전이) 면 `min_gap_ns` 안의 재발행 chatter 로 간주 → skip, 아니면 `_publish_zone_event` 호출
+3. `_zone_event_was_active[zone_name] = is_active` 갱신
+
+#### `_publish_zone_event(zone_name, now_ns)`
+
+String 발행 본체. 무변경 (5 Bool 시절과 동일):
+- 가드: `detection_event_pub` None / subscription_count 0 / `pf_pose` None → skip (warn 로그 throttle)
+- 형식: `f"{zone_name},{px:.3f},{py:.3f}"` — 기존 표지판 이벤트와 동일 포맷. `CUSTOM_CLASS_NAMES` 미접촉 (yolo class_id 충돌 회피, class 이름만 직접 박음)
+- 발행 후 `_zone_event_last_pub_ns[zone_name] = now_ns` + INFO 로그
+
+엣지 케이스:
+- **노드 시작 시 이미 zone 안**: `_zone_event_was_active` False 초기화 → 첫 True 가 rising edge → 1회 발행 (정상 인지)
+- **`/zone_states` publisher 재시작**: stale 동안 `_zone_event_was_active` 보존 (rising edge 평가 skip), 재개 시 진짜 전이만 발행
+- **재진입**: zone 나갔다 다시 들어오면 `was=False` 라 다시 1회 발행 (정상)
+- **빈 yaml `zone_states_topic`**: 구독 자체 skip → lane_change/highway 게이트 + tunnel/fog/ramp event 모두 영구 비활성
+
+#### 제거된 함수 (2026-05-04 통합)
+
+- ~~`_lane_change_zone_bool_cb`, `_highway_zone_bool_cb`, `_zone_event_bool_cb`~~ — `_zone_states_cb` 1개로 흡수
+- ~~`_zone_event_status` (zone_name 별 timeout 검사)~~ — `_zone_states_status` (메시지 단위 단일 timeout) 으로 대체
+- ~~`_eval_zone_event` (zone_name → 내부 dict 조회)~~ — `_eval_zone_event_in_msg` (메시지에서 직접 value 받기) 로 대체
 
 ### 3.4 Control lookahead reference (옵션, 현재 dead)
 

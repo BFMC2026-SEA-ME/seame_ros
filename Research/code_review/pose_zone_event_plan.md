@@ -1,7 +1,7 @@
 # Tunnel/Fog/Ramp Zone Event 발행 계획 (node_id SSOT + rising-edge-once)
 
 작성일: 2026-05-04
-상태: 제안 (구현 전)
+상태: **구현 완료**. 2026-05-04 후속 PR 에서 5 Bool 토픽 → `/zone_states` 통합 메시지로 마이그레이션 ([`zone_states_unify_plan.md`](zone_states_unify_plan.md)). 본 문서의 "Bool topic" 부분은 이제 `/zone_states` 의 5 bool 필드로 흡수됨. 의사결정 + rising edge 흐름은 동일.
 선행 논의: 동일 파일 v1 (XY box 안) → 반대 차선 인접 + 좌표 재측정 비용으로 폐기.
 
 ## 0. 한 줄 요약

@@ -15,6 +15,9 @@ status: bfmc_global_follow.launch.py 기준
 |------|------|----------|
 | 2026-04-27 | 최초 작성 | 전체 |
 | 2026-04-30 | **Highway zone fallback 추가** — `PathProgressTracker` 가 `lane_change_node_ranges` + `highway_node_ranges` 두 zone 동시 추적. `on_pose` 반환을 `pair<bool,bool>` → `ZoneResult{in_lane_change_zone, in_highway_zone, valid}` 로 변경. `node_in_any_range` 를 ranges 인자 받는 static 일반화. `/in_highway_zone` (Bool) publisher 추가. yaml `highway_node_ranges` 신규 파라미터 (sim: `"444 462 483 501 464 482 502 520"`, lab: `"48 60"`). 빈 문자열일 때는 항상 false라 기존 동작 100% 유지. 상세 계획: [`highway_zone_plan.md`](highway_zone_plan.md). | §0, §0.2, §1.2, §2.2, §3.4, §3.9, §4.2, §4.10, §5.1 |
+| 2026-05-01 | **Local mode 일괄 제거** (commit `1e6fdef` "delete local_mode"). `PlanningMode::Local` enum 항목 삭제 → 모드는 `Default / ClickNode / Parking` 3개만. 다음이 모두 코드에서 제거됨: `/local_path` 구독자 (`local_path_sub_`, `on_local_path`, `set_active_path_from_local`), `/lane_change_started` / `/lane_return_completed` 구독자 (`lane_change_started_sub_`, `lane_return_completed_sub_`, `on_lane_change_started`, `on_lane_return_completed`), 멤버 변수 `local_path_cache_` / `local_edge_ids_` / `local_node_ids_` / `local_path_valid_` / `lane_change_active_` / `local_active_` / `global_resume_min_index_` / `pre_lane_change_mode_` / `enable_lane_change_switch_`, yaml 파라미터 `planning_local_path_topic` / `planning_lane_change_started_topic` / `planning_lane_return_completed_topic` / `planning_enable_lane_change_switch`. 차선 변경은 이제 obstacle_roi_filter ↔ global_planning in-process patch (`/planning/locked_obstacle_state` 단일 채널) 로만 처리. 상세: [`local_path_removal_plan.md`](local_path_removal_plan.md). | §0, §0.2, §1.1, §3.2, §3.4, §3.8, §3.9, §4.2, §4.7, §4.10, §6.1, §6.3 |
+| 2026-05-04 | **TUNNEL / FOG / RAMP zone 추가 (pose 기반 event publisher)** — `PathProgressTracker::Config` 에 `tunnel_node_ranges`, `fog_node_ranges`, `ramp_node_ranges` 3개 추가. `ZoneResult` 에 `in_tunnel_zone`, `in_fog_zone`, `in_ramp_zone` 3개 필드 추가. `on_pose()` 멤버십 검사 3줄 추가. `/in_tunnel_zone`, `/in_fog_zone`, `/in_ramp_zone` (Bool) publisher 3개 신규. yaml declare 는 `load_zone_ranges` 람다로 묶어 lane_change/highway 와 동일 포맷. 빈 문자열 default 라 기존 동작 100% 유지. 책임 경계: 판정=global_planning (node_id 멤버십), 발행=obstacle_roi_filter (rising edge 시 `/obstacle_roi/event_xy` 에 String 1회). 상세 계획: [`pose_zone_event_plan.md`](pose_zone_event_plan.md). | §0, §0.2, §1.2, §2.2, §3.4, §4.2 |
+| 2026-05-04 | **TUNNEL / FOG / RAMP zone 추가 (pose 기반 event publisher)** — `PathProgressTracker::Config` 에 `tunnel_node_ranges`, `fog_node_ranges`, `ramp_node_ranges` 3개 추가. `ZoneResult` 에 `in_tunnel_zone`, `in_fog_zone`, `in_ramp_zone` 3개 필드 추가. `on_pose()` 멤버십 검사 3줄 추가. `/in_tunnel_zone`, `/in_fog_zone`, `/in_ramp_zone` (Bool) publisher 3개 신규. yaml declare 는 `load_zone_ranges` 람다로 묶어 lane_change/highway 와 동일 포맷. 빈 문자열 default 라 기존 동작 100% 유지. 책임 경계: 판정=global_planning (node_id 멤버십), 발행=obstacle_roi_filter (rising edge 시 `/obstacle_roi/event_xy` 에 String 1회). 상세 계획: [`pose_zone_event_plan.md`](pose_zone_event_plan.md). | §0, §0.2, §1.2, §2.2, §3.4, §4.2 |
 
 ## 0. 개요
 
@@ -25,8 +28,8 @@ status: bfmc_global_follow.launch.py 기준
 3. **Default mode connector** — 차량 manual/GPS 시작 위치를 cached_path_ 시작점에 연결하는 입경로 (entry connector) 자동 생성
 4. **Path 발행** — `/global_path` (CSV 원본, 불변), `/control_path` (제어용, patch 반영)
 5. **In-process patch** — 차량 앞 장애물 (`/planning/locked_obstacle_state`) 받아 selected_path_ 위에 lateral shift window 생성/관리
-6. **PathProgressTracker (zone)** — 매 pose 마다 cached_path_ 안 nearest index 계산해 `/in_lane_change_zone` 와 `/in_highway_zone` (Bool) 두 zone 동시 발행 (edge_tracker 흡수). 두 번째 zone 은 표지판 감지 실패 시에도 path 진행으로 highway_mode 자동 ON/OFF 시키는 fallback (2026-04-30 추가)
-7. **모드 전환** — Default / ClickNode / Local / Parking 모드 + lane_change / parking 이벤트 토픽
+6. **PathProgressTracker (zone)** — 매 pose 마다 cached_path_ 안 nearest index 계산해 5 zone (lane_change/highway/tunnel/fog/ramp) 멤버십을 `/zone_states` (`seame_msgs/ZoneStates` — 5 bool + Header) 단일 메시지로 동시 발행 (edge_tracker 흡수, ~30Hz). highway zone 은 표지판 감지 실패 시에도 path 진행으로 highway_mode 자동 ON/OFF 시키는 fallback (2026-04-30 추가). tunnel/fog/ramp 는 obstacle_roi_filter 가 구독해 rising edge 시 `/obstacle_roi/event_xy` 에 String event 1회 발행 (2026-05-04 추가). 2026-05-04 후속: 기존 5 Bool 토픽 → `/zone_states` 1개로 통합 (atomicity + 가독성).
+7. **모드 전환** — Default / ClickNode / Parking 3개 모드 + parking 이벤트 토픽 (`Local` 모드는 2026-05-01 제거 — 차선 변경은 in-process patch 로 처리)
 
 ### 0.1 launch 파일 (bfmc_global_follow.launch.py) 에서 주입되는 파라미터 source
 
@@ -44,13 +47,18 @@ global_planning_node 는 3 개 파라미터 source 를 받음:
 [Subscribers]                             [Publishers]
 /global_pose ──┐                          ├── /global_path (cached_path_, 불변)
 /odometry/filtered                         ├── /control_path (selected_path_ or patch)
-/gps (use_gps=true 시)                    ├── /in_lane_change_zone (Bool, ~30Hz)
-/global_planning/goal_node_id              ├── /in_highway_zone     (Bool, ~30Hz)
-                                           ├── /global_planning/start_goal (latched String)
-/local_path (planning_mode=local)          └── /global_planning/start_goal_markers (옵션)
-/lane_change_started, /lane_return_completed
-/parking/mode_enter, /parking/mode_exit
-/planning/locked_obstacle_state ─────────► (in-process patch 생성 → /control_path 갱신)
+/gps (use_gps=true 시)                    ├── /zone_states (seame_msgs/ZoneStates, ~30Hz)
+/global_planning/goal_node_id              │     5 bool: in_lane_change/highway/
+/parking/mode_enter, /parking/mode_exit    │            tunnel/fog/ramp_zone + Header
+/planning/locked_obstacle_state ───────┐  ├── /global_planning/start_goal (latched String)
+        └► (in-process patch 생성       │  └── /global_planning/start_goal_markers (옵션)
+            → /control_path 갱신)        │
+
+[2026-05-04 통합] /in_lane_change_zone, /in_highway_zone, /in_tunnel_zone,
+                  /in_fog_zone, /in_ramp_zone (5 std_msgs/Bool) → /zone_states
+                  (seame_msgs/ZoneStates) 1개. atomicity + 가독성 이득.
+[2026-05-01 제거] /local_path, /lane_change_started, /lane_return_completed
+                  Local 모드 폐기 — 차선 변경은 /planning/locked_obstacle_state 로 단일화
 ```
 
 ### 0.3 외부 의존
@@ -92,6 +100,9 @@ global_planning_node 는 3 개 파라미터 source 를 받음:
 | `zone_reacquire_dist_threshold` | 1.0 m | nearest 거리가 이보다 크면 global search 로 재탐색 |
 | `lane_change_node_ranges` | `""` | "151 163 165 176 ..." 형식의 pair 시퀀스. cached_node_ids[idx] 가 어느 [start,end] 안에 있으면 in_lane_change_zone=true. 빈 문자열이면 zone 항상 false (warn 로그) |
 | `highway_node_ranges` (2026-04-30 추가) | `""` | 동일 포맷의 highway 구간 pair 시퀀스. cached_node_ids[idx] 멤버십 → in_highway_zone=true. 빈 문자열이면 zone 항상 false (info 로그). 현재 sim 기본값: `"444 462 483 501 464 482 502 520"`, lab 기본값: `"48 60"` |
+| `tunnel_node_ranges` (2026-05-04 추가) | `""` | 동일 포맷. cached_node_ids[idx] 멤버십 → in_tunnel_zone=true. 빈 값이면 항상 false (info 로그). 빈 값일 때 obstacle_roi_filter 의 TUNNEL event 도 자동 비활성. sim 기본값: `"155 160 169 173"`, lab 기본값: 빈 값 (실측 후 채울 것) |
+| `fog_node_ranges`    (2026-05-04 추가) | `""` | 동일 포맷. in_fog_zone 산출. sim 기본값: `"115 116 127 128"` |
+| `ramp_node_ranges`   (2026-05-04 추가) | `""` | 동일 포맷. in_ramp_zone 산출. sim 기본값: `"430 435 412 417"` |
 
 ### 1.3 Patch 파라미터 — **`obstacle_path_patcher.yaml`** 의 `/**:` 블록
 
@@ -131,12 +142,12 @@ global_planning_node 는 3 개 파라미터 source 를 받음:
 | `planning_start_pose_topic` | string | `/global_pose` | external start pose source (PF) |
 | `planning_gps_topic` | string | `/gps` | GPS topic |
 | `planning_goal_topic` | string | `/global_planning/goal_node_id` | click_node 의 외부 goal 입력 |
-| `planning_local_path_topic` | string | `/local_path` | local mode lane-change path |
-| `planning_lane_change_started_topic` | string | `/lane_change_started` | lane change 시작 trigger |
-| `planning_lane_return_completed_topic` | string | `/lane_return_completed` | lane change 복귀 완료 |
 | `planning_parking_mode_enter_topic` / `_exit_topic` | string | `/parking/mode_enter` / `_exit` | parking mode 전환 |
-| `planning_enable_lane_change_switch` | bool | false | lane_change 토픽으로 global↔local path 자동 전환 |
 | `planning_replan_rate_hz` | double | 0.0 | 0 이면 이벤트 기반, > 0 이면 주기적 replan |
+| ~~`planning_local_path_topic`~~ | — | — | **제거됨 (2026-05-01)** — Local 모드 폐기 |
+| ~~`planning_lane_change_started_topic`~~ | — | — | **제거됨 (2026-05-01)** |
+| ~~`planning_lane_return_completed_topic`~~ | — | — | **제거됨 (2026-05-01)** |
+| ~~`planning_enable_lane_change_switch`~~ | — | — | **제거됨 (2026-05-01)** |
 | `planning_path_file_apply_smoothing` | bool | false | precomputed CSV 도 smoothing 다시 적용? |
 | `planning_smoothing_iterations` | int | 1 | smoothing 반복 횟수 |
 | `planning_smoothing_method` | string | `bspline` | `none` / `chaikin` / `cubic` / `catmull` / `bspline` |
@@ -177,10 +188,16 @@ class PathProgressTracker {
     double reacquire_dist_threshold{1.0};
     std::vector<std::pair<int, int>> lane_change_node_ranges;
     std::vector<std::pair<int, int>> highway_node_ranges;     // 2026-04-30 추가
+    std::vector<std::pair<int, int>> tunnel_node_ranges;      // 2026-05-04 추가
+    std::vector<std::pair<int, int>> fog_node_ranges;         // 2026-05-04 추가
+    std::vector<std::pair<int, int>> ramp_node_ranges;        // 2026-05-04 추가
   };
   struct ZoneResult {                                          // 2026-04-30 추가
     bool in_lane_change_zone{false};
     bool in_highway_zone{false};
+    bool in_tunnel_zone{false};                                // 2026-05-04 추가
+    bool in_fog_zone{false};                                   // 2026-05-04 추가
+    bool in_ramp_zone{false};                                  // 2026-05-04 추가
     bool valid{false};
   };
   void set_config(const Config& cfg);
@@ -205,10 +222,13 @@ private:
 1. `find_nearest_index`: prev_index 가 있으면 ±window_size 윈도우 검색, 없으면 global_search
 2. nearest 거리가 `reacquire_dist_threshold` 초과 시 global_search 로 재탐색
 3. `prev_index` 와 차이가 `jump_max` 초과 시 clamp
-4. `cached_node_ids_[idx]` 의 node_id 를 두 ranges 에 각각 멤버십 체크:
+4. `cached_node_ids_[idx]` 의 node_id 를 5개 ranges 에 각각 멤버십 체크 (동일 `node_in_any_range` 헬퍼 재사용):
    - `lane_change_node_ranges` 안 → `in_lane_change_zone=true`
    - `highway_node_ranges` 안 → `in_highway_zone=true`
-5. `ZoneResult{in_lc, in_hw, valid=true}` 반환. on_pose 호출부 (on_start_pose) 가 두 zone 각각 별도 Bool topic 으로 발행
+   - `tunnel_node_ranges` 안 → `in_tunnel_zone=true` (2026-05-04 추가)
+   - `fog_node_ranges` 안 → `in_fog_zone=true` (2026-05-04 추가)
+   - `ramp_node_ranges` 안 → `in_ramp_zone=true` (2026-05-04 추가)
+5. `ZoneResult{in_lc, in_hw, in_tunnel, in_fog, in_ramp, valid=true}` 반환. on_pose 호출부 (on_start_pose) 가 5개 zone 을 `seame_msgs/ZoneStates` 단일 메시지로 묶어 `/zone_states` 1회 발행 (2026-05-04 통합). tunnel/fog/ramp 는 obstacle_roi_filter 가 메시지 콜백 안에서 rising edge 검출 → `/obstacle_roi/event_xy` String 1회. lane_change/highway 는 obstacle_roi_filter 의 의사결정 게이트로 사용 — 같은 메시지에서 필드만 다르게 읽음
 
 ### 2.3 GlobalPlanningNode (메인 클래스, [L429-3540](src/planning/src/global_planning.cpp#L429))
 
@@ -226,11 +246,11 @@ private:
 ### 3.2 Path 캐시 (state)
 - **`cached_path_`** — CSV 또는 GraphML A* 결과의 원본 path. **불변** 가정 (replan 시에만 갱신). `/global_path` 로 발행.
 - `cached_edge_ids_`, `cached_node_ids_` — cached_path_ 와 같은 size, 각 점이 속한 edge/node id
-- **`selected_path_`** — 실제 따라가는 path. connector + cached merge 결과 또는 cached 만 또는 local_path. `/control_path` (또는 patch_path_cache_) 로 발행.
+- **`selected_path_`** — 실제 따라가는 path. connector + cached merge 결과 또는 cached 만. `/control_path` (또는 patch_path_cache_) 로 발행. (**2026-05-01**: local_path 케이스 제거)
 - `selected_edge_ids_`, `selected_node_ids_` — selected_path_ 와 size 일치
-- `local_path_cache_`, `local_edge_ids_`, `local_node_ids_` — `/local_path` 토픽 캐시 (local mode 시)
-- `local_path_valid_`, `lane_change_active_`, `local_active_`, `global_resume_min_index_` — local mode state machine
 - **`connector_offset_idx_`** — selected_path_ 안에서 cached_path_ 시작 인덱스. **옵션 B* 안전망**: connector 절단 후에도 selected_path_ 는 통째 유지하되, patch nearest search 가 connector 영역 (0..connector_offset_idx_-1) 으로 점프 안 하도록 lower bound 로 사용
+- ~~`local_path_cache_`, `local_edge_ids_`, `local_node_ids_`~~ — **제거됨 (2026-05-01)** Local 모드 폐기로 멤버 변수 자체 삭제
+- ~~`local_path_valid_`, `lane_change_active_`, `local_active_`, `global_resume_min_index_`~~ — **제거됨 (2026-05-01)** local mode state machine 자체 삭제
 
 ### 3.3 Patch state ([L3568-3605](src/planning/src/global_planning.cpp#L3568))
 - `patch_path_cache_` — patch 적용된 path (selected_path_ 의 lateral shift 사본)
@@ -247,6 +267,7 @@ private:
 - `last_locked_obstacle_stamp_` — 수신 시각
 - `in_lane_change_zone_` — PathProgressTracker 가 매 pose 마다 갱신. `patch_stop_outside_zone_enabled_` 게이트로 patch 활성 조건
 - `in_highway_zone_` (2026-04-30 추가) — PathProgressTracker 가 매 pose 마다 갱신. node 가 `highway_node_ranges` 안일 때 true. `/in_highway_zone` Bool 토픽으로 외부 노드 (obstacle_roi_filter) 가 사용해 highway_mode 자동 ON/OFF (표지판 fallback)
+- `in_tunnel_zone_` / `in_fog_zone_` / `in_ramp_zone_` (2026-05-04 추가) — PathProgressTracker 가 매 pose 마다 갱신. 각각 `tunnel_node_ranges` / `fog_node_ranges` / `ramp_node_ranges` 멤버십. obstacle_roi_filter 가 `/in_*_zone` Bool 을 구독해 rising edge 시 `/obstacle_roi/event_xy` 에 `"TUNNEL,x,y"` / `"FOG,x,y"` / `"RAMP,x,y"` String 을 1회 발행 (현재 pose 의 (x,y) 박음). 본 노드 내부 동작에는 영향 없음 (publish-only 신호)
 
 ### 3.5 PathProgressTracker
 - `path_progress_tracker_` — 위 클래스 인스턴스
@@ -266,14 +287,15 @@ private:
 - `map_odom_*_offset_` — 사용자 캘리브 오프셋
 
 ### 3.8 Mission state
-- `pre_lane_change_mode_` / `pre_parking_mode_` — 모드 전환 시 복귀용 이전 모드 저장
-- `enable_lane_change_switch_` — yaml 의 master switch
+- `pre_parking_mode_` — parking 모드 전환 시 복귀용 이전 모드 저장 (`pre_lane_change_mode_` 는 2026-05-01 제거)
 - `latest_start_pose_`, `latest_gps_start_pose_`, `latest_odom_` — pose source 들
 - `has_external_start_pose_` — `/global_pose` 가 한 번이라도 왔는지 (없으면 odom→map 변환으로 fallback)
+- ~~`enable_lane_change_switch_`~~ — **제거됨 (2026-05-01)**
 
 ### 3.9 ROS handles
-- `path_pub_`, `control_path_pub_`, `in_lane_change_zone_pub_`, `in_highway_zone_pub_` (2026-04-30 추가), `start_goal_pub_`, `start_goal_marker_pub_`
-- `start_pose_sub_`, `gps_pose_sub_`, `goal_sub_`, `local_path_sub_`, `lane_change_started_sub_`, `lane_return_completed_sub_`, `parking_mode_enter_sub_`, `parking_mode_exit_sub_`, `odom_sub_`, `locked_obstacle_sub_`
+- `path_pub_`, `control_path_pub_`, `zone_states_pub_` (2026-05-04 통합 — 기존 `in_lane_change_zone_pub_`, `in_highway_zone_pub_`, `in_tunnel_zone_pub_`, `in_fog_zone_pub_`, `in_ramp_zone_pub_` 5개 Bool publisher 가 `seame_msgs::msg::ZoneStates` 단일 publisher 로 통합됨), `start_goal_pub_`, `start_goal_marker_pub_`
+- `start_pose_sub_`, `gps_pose_sub_`, `goal_sub_`, `parking_mode_enter_sub_`, `parking_mode_exit_sub_`, `odom_sub_`, `locked_obstacle_sub_`
+- ~~`local_path_sub_`, `lane_change_started_sub_`, `lane_return_completed_sub_`~~ — **제거됨 (2026-05-01)** Local 모드 폐기
 - `static_tf_broadcaster_`
 - `timer_` (2 Hz `on_timer`), `retry_timer_` (1 Hz, 그래프 로드 재시도), `replan_timer_` (옵션, 주기적 replan)
 
@@ -306,14 +328,14 @@ private:
 5. **Publisher** 생성:
    - `/global_path` (transient_local + reliable, KeepLast(1))
    - `/control_path` (동일)
-   - `/in_lane_change_zone` (KeepLast(10))
-   - `/in_highway_zone` (KeepLast(10)) — 2026-04-30 추가
+   - `/zone_states` (`seame_msgs/ZoneStates`, KeepLast(10)) — 2026-05-04 통합. 5 bool 필드 + Header. publish 시 `header.stamp = pose msg.header.stamp` 사용 → atomicity (한 시점 5 zone 일관성) + 단일 timestamp
    - `/global_planning/start_goal` (transient_local + reliable, latched String)
    - `/global_planning/start_goal_markers` (옵션)
 6. **Subscriber** 생성:
-   - start_pose, gps (옵션), goal, local_path, lane_change_started, lane_return_completed, parking_mode_*, odom
+   - start_pose, gps (옵션), goal, parking_mode_*, odom
    - `/planning/locked_obstacle_state` (KeepLast(20), reliable) — in-process patch 입력
-7. **PathProgressTracker config** 로드: `zone_window_size`, `zone_jump_max`, `zone_reacquire_dist_threshold`, `lane_change_node_ranges`, `highway_node_ranges` (2026-04-30 추가). `parse_node_ranges()` 헬퍼는 두 파라미터에 동일하게 사용. 빈 문자열일 때 lane_change 는 WARN, highway 는 INFO 로그 (highway 는 zone fallback 미설정이 정상 케이스이기 때문)
+   - ~~local_path, lane_change_started, lane_return_completed~~ — 2026-05-01 제거 (Local 모드 폐기)
+7. **PathProgressTracker config** 로드: `zone_window_size`, `zone_jump_max`, `zone_reacquire_dist_threshold`, `lane_change_node_ranges`, `highway_node_ranges` (2026-04-30 추가), `tunnel_node_ranges` / `fog_node_ranges` / `ramp_node_ranges` (2026-05-04 추가). `parse_node_ranges()` 헬퍼는 모든 파라미터에 동일 사용. tunnel/fog/ramp 는 `load_zone_ranges` 람다로 묶어 처리 (declare + parse + log). 빈 문자열일 때 lane_change 는 WARN, 나머지는 INFO 로그 (highway/tunnel/fog/ramp 는 미설정이 정상 케이스 — 트랙별 실측 전 default)
 8. **Patch 파라미터** 로드 (위 §1.3 표 그대로)
 9. **Timer** 생성:
    - `timer_` — 2 Hz `on_timer` (PUBLISH_RATE_HZ=2.0)
@@ -471,13 +493,13 @@ path 의 처음부터 누적 arc length `prefix_dist_m` 까지만 검색.
 
 차량 pose 기준 cached_path_ 의 nearest 인덱스부터 끝까지 잘라 selected_path_ 로 사용. (특수 mode 진입 시).
 
-#### `set_active_path_from_local()` ([L2579](src/planning/src/global_planning.cpp#L2579))
+#### ~~`set_active_path_from_local()`~~
 
-`selected_path_ = local_path_cache_` (lane change 진행 시 local mode).
+**제거됨 (2026-05-01, commit `1e6fdef`)** — Local 모드 폐기와 함께 삭제. 차선 변경은 이제 `/planning/locked_obstacle_state` 로부터 in-process patch (`build_local_patch_from_locked` → `patch_path_cache_`) 가 처리.
 
-#### `on_local_path(msg)` ([L2594](src/planning/src/global_planning.cpp#L2594))
+#### ~~`on_local_path(msg)`~~
 
-`/local_path` 토픽 수신 → local_path_cache_ 갱신. enable_lane_change_switch + lane_change_active 조합에 따라 set_active_path_from_local 호출.
+**제거됨 (2026-05-01, commit `1e6fdef`)** — `/local_path` 구독 자체 삭제.
 
 ### 4.8 Pose / TF / 좌표 변환
 
@@ -575,13 +597,9 @@ debounced clear: `patch_clear_pending_=true` 로 시작해 `patch_clear_confirm_
 
 ### 4.10 외부 이벤트 콜백
 
-#### `on_lane_change_started(msg)` ([L3101](src/planning/src/global_planning.cpp#L3101))
+#### ~~`on_lane_change_started(msg)`~~ / ~~`on_lane_return_completed(msg)`~~
 
-`enable_lane_change_switch_=true` AND `local_path_valid_` 시 local mode 로 전환. `pre_lane_change_mode_` 에 이전 모드 백업.
-
-#### `on_lane_return_completed(msg)` ([L3115](src/planning/src/global_planning.cpp#L3115))
-
-이전 모드로 복귀 (`pre_lane_change_mode_` 에서). `set_active_path_global_trimmed_from_pose()` 로 차량 현재 위치 기준 cached 만 사용.
+**제거됨 (2026-05-01, commit `1e6fdef`)** — `/lane_change_started`, `/lane_return_completed` 구독 자체 삭제. 차선 변경 lifecycle 은 obstacle_roi_filter ↔ global_planning 의 `/planning/locked_obstacle_state` 단일 채널 + in-process patch 로 통합됨.
 
 #### `on_parking_mode_enter(msg)` ([L3131](src/planning/src/global_planning.cpp#L3131))
 
@@ -759,7 +777,7 @@ main publish loop. 2 Hz.
 | 변수 | 변경 빈도 | 발행 |
 |------|-----------|------|
 | `cached_path_` | replan / mode 전환 시만 | `/global_path` (전체 perception 의 안정 s-d 좌표계) |
-| `selected_path_` | connector merge / set_active_path_* / on_local_path | `/control_path` (patch 비활성 시) |
+| `selected_path_` | connector merge / set_active_path_* (2026-05-01 from_local 제거) | `/control_path` (patch 비활성 시) |
 | `patch_path_cache_` | on_locked_obstacle 시 빌드 | `/control_path` (patch 활성 시) |
 
 **핵심 invariant**:
@@ -778,7 +796,7 @@ main publish loop. 2 Hz.
 | `maybe_finish_default_entry_connector` (게이트 통과) | **그대로 유지** (옵션 B*) |
 | `set_active_path_from_global` | 0 reset |
 | `set_active_path_global_trimmed_from_pose` | 0 reset |
-| `set_active_path_from_local` | 0 reset |
+| ~~`set_active_path_from_local`~~ | **제거됨 (2026-05-01)** |
 | `prepare_default_mode_entry_resolution` | 0 reset (재진입) |
 | `clear_selected_path` | 0 reset |
 
