@@ -301,7 +301,7 @@ def generate_launch_description() -> LaunchDescription:
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode",
         default_value="default",
-        description="Planning mode: default | click_node | local | parking",
+        description="Planning mode: default | click_node | parking",
     )
     # parking parameters
     # ===========================

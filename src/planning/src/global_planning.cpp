@@ -1414,7 +1414,7 @@ private:
     if (path.empty()) {
       RCLCPP_ERROR(
         get_logger(),
-        "default_path_file is empty (planning_mode=default/local/parking). "
+        "default_path_file is empty (planning_mode=default/parking). "
         "Set 'planning_default_path_file' in config.yaml.");
       return false;
     }

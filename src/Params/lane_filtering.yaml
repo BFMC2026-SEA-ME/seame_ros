@@ -97,7 +97,7 @@
 
     # centerline_filter:
     # true면 lane point뿐 아니라 centerline도 생성한다.
-    centerline_filter: true
+    centerline_filter: false
     # trackbar_debug 는 config가 아니라 ROS parameter로만 관리한다.
 
     # lane edge 기준점(차선검출)
@@ -123,7 +123,7 @@
 
     # centerline_track_y_window:
     # 연속 추적 시 허용할 centerline y 변화량 [m]
-    centerline_track_y_window: 0.12
+    centerline_track_y_window: 0.08
 
     # centerline_use_lower_half:
     # 카메라 가까운 쪽 절반 영역만 centerline 추정에 사용할지 여부
@@ -179,7 +179,7 @@
 
     # centerline_max_ref_y_delta:
     # model_ref_x 위치에서 centerline lateral 값이 이전 프레임 대비 얼마나 변해도 되는지 [m]
-    centerline_max_ref_y_delta: 0.08 # ref_x에서 중심선 lateral 변화 허용치 [m]
+    centerline_max_ref_y_delta: 0.05 # ref_x에서 중심선 lateral 변화 허용치 [m]
 
     # centerline_fit_rms_max:
     # ref_x 주변 local tangent 직선 근사 RMS 허용치 [m]

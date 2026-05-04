@@ -69,7 +69,7 @@ LanePFLocalizer:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
   lane_point_min_forward_x: 0.15
   lane_point_max_forward_x: 1.80
-  lane_point_max_abs_lateral_y: 0.40
+  lane_point_max_abs_lateral_y: 0.25
 
   # occ_high / occ_mid:
   # map occupancy를 해석할 때 사용할 임계값.
@@ -167,8 +167,8 @@ LanePFLocalizer:
   # use_odom_yaw_prior / odom_yaw_prior_*:
   # odom yaw를 보조 prior로 사용할지 여부와 강도.
   use_odom_yaw_prior: true
-  odom_yaw_prior_sigma_deg: 6.0
-  odom_yaw_prior_mix: 0.45
+  odom_yaw_prior_sigma_deg: 3.0
+  odom_yaw_prior_mix: 0.70
 
   # use_path_start_init_map_odom:
   # 시작 시 path 시작점을 기준으로 map->odom 초기 정렬을 할지 여부.
