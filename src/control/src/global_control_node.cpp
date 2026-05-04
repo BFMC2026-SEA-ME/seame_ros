@@ -2415,13 +2415,6 @@ void GlobalControlNode::LoadParam()
       reverse_disable_lane_guard_ = node["reverse_disable_lane_guard"].as<bool>();
     if (node["reverse_steer_sign"])
       reverse_steer_sign_ = node["reverse_steer_sign"].as<double>();
-<<<<<<< path-parking
-=======
-    if (node["parking_goal_stop_dist"])
-      parking_goal_stop_dist_ = node["parking_goal_stop_dist"].as<double>();
-    if (node["parking_maneuver_active_topic"])
-      parking_maneuver_active_topic_ = node["parking_maneuver_active_topic"].as<std::string>();
->>>>>>> main
     if (node["strict_path_order"])
       strict_path_order_  = node["strict_path_order"].as<bool>();
     if (node["max_index_advance_per_cycle"])
