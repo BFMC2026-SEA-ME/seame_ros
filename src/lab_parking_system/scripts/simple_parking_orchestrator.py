@@ -1577,7 +1577,8 @@ class SimpleParkingOrchestrator(Node):
             )
             return None
 
-        shifted_rows: List[Tuple[int, Tuple[float, float], float]] = []
+        points: List[Tuple[float, float]] = []
+        yaws: List[float] = []
         ramp_len = max(1, end_row - ramp_start_row)
         for row in range(start_row, end_row + 1):
             source_idx = row - 2
@@ -1594,36 +1595,8 @@ class SimpleParkingOrchestrator(Node):
                 source_idx,
                 self.park_out_shift_normal_side,
             )
-            shifted_rows.append((row, (x + nx * offset, y + ny * offset), yaw))
-
-        if not shifted_rows:
-            self.get_logger().warn("Shifted park-out path has no candidate rows.")
-            return None
-
-        px = float(pose.position.x)
-        py = float(pose.position.y)
-        best_i = min(
-            range(len(shifted_rows)),
-            key=lambda i: (
-                shifted_rows[i][1][0] - px
-            ) * (
-                shifted_rows[i][1][0] - px
-            ) + (
-                shifted_rows[i][1][1] - py
-            ) * (
-                shifted_rows[i][1][1] - py
-            ),
-        )
-        if best_i > 0:
-            start_row = shifted_rows[best_i][0]
-            self.get_logger().info(
-                f"Shifted park-out start auto-selected: row={start_row} "
-                f"from nearest shifted node (configured_start={segment[1]})"
-            )
-
-        selected_rows = shifted_rows[best_i:]
-        points = [pt for _, pt, _ in selected_rows]
-        yaws = [yaw for _, _, yaw in selected_rows]
+            points.append((x + nx * offset, y + ny * offset))
+            yaws.append(yaw)
 
         yaws = self._recompute_yaws_from_points(points, yaws, reverse=False)
         points, yaws = self._prepend_forward_bridge(pose, points, yaws)
