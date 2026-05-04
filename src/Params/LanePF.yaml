@@ -222,7 +222,7 @@ LanePFLocalizer:
 
   # TF/jump 허용 최소 confidence
   match_confidence_min_for_tf_update: 0.65
-  match_confidence_min_for_jump_accept: 0.6
+  match_confidence_min_for_jump_accept: 0.55
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.

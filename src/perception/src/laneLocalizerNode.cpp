@@ -3621,10 +3621,10 @@ private:
       }
       const bool lane_points_ready_for_jump_accept =
         last_lane_point_count_ >= cfg_.pose_jump_accept_min_lane_points;
-      const bool pf_confident_for_jump_accept = cluster_compact && (
-        (dominance >= cfg_.pose_jump_accept_dominance_thresh) ||
+      const bool pf_confident_for_jump_accept = cluster_compact &&
+        (dominance >= cfg_.pose_jump_accept_dominance_thresh) &&
         (has_cluster_stats &&
-        cluster_mass >= cfg_.pose_jump_accept_cluster_mass_thresh)) &&
+        cluster_mass >= cfg_.pose_jump_accept_cluster_mass_thresh) &&
         (!has_pose_match ||
         pose_match_confidence >= cfg_.match_confidence_min_for_jump_accept);
       const bool allow_large_pose_jump =
