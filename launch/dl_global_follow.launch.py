@@ -283,7 +283,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument(
             "device",
-            default_value="cpu",
+            default_value="cuda",
             description="BiSeNet 추론 장치: cpu 또는 cuda",
         ),
         DeclareLaunchArgument(

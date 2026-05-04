@@ -34,7 +34,7 @@ class BiSeNetLaneNode(Node):
         n_classes    = self.declare_parameter('n_classes',    2).value
         model_width  = self.declare_parameter('model_width',  640).value
         model_height = self.declare_parameter('model_height', 352).value  # 32 배수
-        device_str   = self.declare_parameter('device',       'cpu').value
+        device_str   = self.declare_parameter('device',       'cuda').value
 
         self.bridge = CvBridge()
         self.model_size = (model_height, model_width)  # (H, W)
