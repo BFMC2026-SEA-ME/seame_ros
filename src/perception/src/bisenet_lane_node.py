@@ -29,7 +29,7 @@ class BiSeNetLaneNode(Node):
     def __init__(self):
         super().__init__('bisenet_lane_node')
 
-        _default_model_path = os.path.join(get_package_share_directory('perception'), 'models', 'bisenet-0204.pth')
+        _default_model_path = os.path.join(get_package_share_directory('perception'), 'models', 'finetuned.pth')
         model_path   = self.declare_parameter('model_path', _default_model_path).value
         n_classes    = self.declare_parameter('n_classes',    2).value
         model_width  = self.declare_parameter('model_width',  640).value

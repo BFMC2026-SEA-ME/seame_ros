@@ -2314,6 +2314,14 @@ private:
     // 보간으로 생긴 중간값 제거 → 이진 마스크 복원
     cv::threshold(bev_mask, bev_mask, 127, 255, cv::THRESH_BINARY);
 
+    // HSV 경로와 동일하게 morphological close로 마스크 구멍 메우기
+    if (params_.morph_kernel_size > 0) {
+      const cv::Mat kernel = cv::getStructuringElement(
+        cv::MORPH_RECT,
+        cv::Size(params_.morph_kernel_size, params_.morph_kernel_size));
+      cv::morphologyEx(bev_mask, bev_mask, cv::MORPH_CLOSE, kernel);
+    }
+
     const auto points = sampler_.sample(bev_mask, geometry_);
     if (!points.empty()) {
       auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");

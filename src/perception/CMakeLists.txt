@@ -171,7 +171,7 @@ install(FILES
 )
 
 install(FILES
-  ${CMAKE_CURRENT_SOURCE_DIR}/models/bisenet-0204.pth
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/finetuned.pth
   ${CMAKE_CURRENT_SOURCE_DIR}/models/bisenetv2.py
   DESTINATION share/${PROJECT_NAME}/models
 )
