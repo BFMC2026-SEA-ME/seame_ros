@@ -76,7 +76,7 @@ obstacle_roi_filter:
     lights_roi_x_m: 0.6
     sign_roi_y_m: 1.4
     # park sign 전용 ROI. 공용 sign_roi로는 주차 트리거가 늦어 분리.
-    park_sign_roi_x_m: 1.4
+    park_sign_roi_x_m: 1.0
     park_sign_roi_y_m: 1.4
     # crosswalk 전용 sign ROI. 보행자 분류 timing 확보 위해 공용 sign_roi보다 넓게.
     crosswalk_sign_roi_x_m: 1.0

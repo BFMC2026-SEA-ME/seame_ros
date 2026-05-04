@@ -79,21 +79,23 @@ private:
     double & best_heading_error,
     bool & rejected_by_heading) const;
 
-  bool compute_lookahead_target_base_windowed(
-    const nav_msgs::msg::Path & path_map,
-    double map_x, double map_y, double map_yaw,
-    double lookahead_dist,
-    int extra_adv_limit,
-    int extra_tgt_limit,
-    TargetSelection & selection);
+	  bool compute_lookahead_target_base_windowed(
+	    const nav_msgs::msg::Path & path_map,
+	    double map_x, double map_y, double map_yaw,
+	    double lookahead_dist,
+	    double min_lookahead_for_call,
+	    int extra_adv_limit,
+	    int extra_tgt_limit,
+	    TargetSelection & selection);
 
-  bool compute_lookahead_target_base(
-    const nav_msgs::msg::Path & path_map,
-    double map_x, double map_y, double map_yaw,
-    double lookahead_dist,
-    Point2D & target_base,
-    geometry_msgs::msg::Point & target_map_out,
-    double & actual_ld) const;
+	  bool compute_lookahead_target_base(
+	    const nav_msgs::msg::Path & path_map,
+	    double map_x, double map_y, double map_yaw,
+	    double lookahead_dist,
+	    double min_lookahead_for_call,
+	    Point2D & target_base,
+	    geometry_msgs::msg::Point & target_map_out,
+	    double & actual_ld) const;
 
   bool compute_path_segment_heading(
     const nav_msgs::msg::Path & path_map,
@@ -178,6 +180,7 @@ private:
   double max_angular_z_      = 1.0; // now used as max steering angle (rad)
   double g_steergain         = 1.0;
   double steer_sign_         = 1.0; // +1 normal, -1 invert
+  double reverse_steer_sign_ = 1.0; // reverse parking only; keeps forward steering unchanged
 
   // lane centerline correction params
   bool lane_enable_          = true;
@@ -243,11 +246,28 @@ private:
   double target_sign_flip_lateral_jump_thresh_ = 0.05;
   double target_sign_flip_max_heading_error_rad_ = 18.0 * M_PI / 180.0;
   int target_sign_flip_required_cycles_ = 2;
+  bool parking_target_sign_flip_suppression_enable_ = true;
+  double parking_target_sign_flip_min_abs_lat_ = 0.008;
+  double parking_target_sign_flip_lateral_jump_thresh_ = 0.015;
+  double parking_target_sign_flip_max_heading_error_rad_ = 14.0 * M_PI / 180.0;
+  int parking_target_sign_flip_required_cycles_ = 3;
   bool branch_hop_block_enable_ = true;
   int branch_hop_neighborhood_nearest_ = 20;
   int branch_hop_neighborhood_target_ = 60;
   int branch_hop_max_index_jump_ = 24;
   bool branch_hop_allow_on_large_heading_change_ = true;
+
+  // --- reverse parking params ---
+  bool   parking_reverse_enable_          = true;
+  double reverse_lookahead_distance_      = 0.35;   // 후진은 짧게
+  double parking_maneuver_reverse_lookahead_distance_ = 0.18;
+  double parking_maneuver_forward_lookahead_distance_ = 0.18;
+  double reverse_control_point_x_offset_ = -0.15;  // 후진 방향으로 오프셋
+  double reverse_max_speed_              = 15.0;   // reverse speed limit, same command units as base_speed
+  bool   reverse_disable_lane_guard_     = true;
+
+  // --- runtime reverse state ---
+  bool   reverse_tracking_{false};
 
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
@@ -270,13 +290,17 @@ private:
   bool steer_debug_          = false;
   bool stop_at_goal_         = true;
   double goal_stop_dist_     = 0.30; // [m]
+  double parking_goal_stop_dist_ = 0.05; // [m] parking maneuver goal stop only
   int goal_stop_index_window_{20};   // end 구간으로 진입했을 때만 정지 허용
   bool goal_reached_         = false;
   bool external_pause_{false};
   bool pause_stop_sent_{false};
   bool parking_mode_active_{false};
   bool parking_maneuver_active_{false};
+<<<<<<< path-parking
+=======
   bool reverse_tracking_{false};
+>>>>>>> main
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨

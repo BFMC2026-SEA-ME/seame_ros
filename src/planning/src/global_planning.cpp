@@ -2641,6 +2641,13 @@ private:
     if (!graph_loaded_) return;
     if (cached_path_.poses.empty()) return;
 
+    if (planning_mode_ == PlanningMode::Parking) {
+      RCLCPP_INFO_THROTTLE(
+        get_logger(), *get_clock(), 1000,
+        "publish_control_path_now: skipped while parking mode owns /control_path");
+      return;
+    }
+
     // default 모드에서 connector 해결 전엔 /control_path 발행 보류.
     // pf_localizer가 /control_path를 구독(launch remapping)해 첫 메시지의 poses[0]을
     // path_start로 latch하는데, connector 미해결 상태에서 발행하면 selected_path_ =
@@ -3171,6 +3178,7 @@ private:
 
     set_runtime_planning_mode(restore_mode);
     pre_parking_mode_.reset();
+    publish_control_path_now();
     RCLCPP_INFO(get_logger(),
                 "parking_mode_exit=true -> runtime planning_mode restored to %s",
                 planning_mode_str_.c_str());

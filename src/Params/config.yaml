@@ -160,7 +160,10 @@ stop_at_goal: true
 goal_stop_dist: 0.10
 
 # parking maneuver_active 중에는 일반 goal_stop_dist 대신 이 값을 사용
+<<<<<<< path-parking
+=======
 # 주차 기동 경로 끝에서 더 정밀하게 멈추기 위한 별도 임계값 [m]
+>>>>>>> main
 parking_goal_stop_dist: 0.08
 
 # 경로 끝 인근으로 들어왔을 때만 정지를 허용하는 인덱스 윈도우
@@ -180,6 +183,7 @@ cmd_topic: "/ackermann_cmd"
 
 # 외부 모드(예: parking)에서 global_control를 잠시 멈추는 토픽
 control_pause_topic: "/parking/control_pause"
+parking_maneuver_active_topic: "/parking/maneuver_active"
 
 # parking 기동(maneuver) 중임을 알리는 토픽
 # parking_system이 실제 주차 동작 중일 때 true를 publish한다.
@@ -449,6 +453,22 @@ pose_stale_limit_speed_enable: true
 # stale pose일 때 허용할 최종 속도 상한 [m/s]
 pose_stale_limit_speed_mps: 0.5
 
+# parking reverse speed limit.
+# Same command unit as base_speed/parking_target_speed: real car bridge treats this as cm/s.
+reverse_max_speed: 15.0
+
+# Reverse lookahead used only while /parking/maneuver_active is true.
+# Keep reverse_lookahead_distance for normal reverse tracking.
+parking_maneuver_reverse_lookahead_distance: 0.18
+
+# Forward lookahead used only while /parking/maneuver_active is true.
+# This affects path-based park-out, not normal global driving.
+parking_maneuver_forward_lookahead_distance: 0.18
+
+# reverse parking steering sign.
+# keep steer_sign for forward/default driving and use this only during reverse_tracking.
+reverse_steer_sign: -1.0
+
 # nearest/target 후보의 local path heading이 현재 차의 heading 또는
 # 직전 경로 진행 heading과 너무 다르면 branch/segment hop 후보로 보고 우선 제외
 heading_consistency_enable: true
@@ -471,6 +491,14 @@ target_sign_flip_max_heading_error_deg: 14.0
 
 # sign-flip 후보가 이 횟수만큼 연속 관측돼야 억제를 해제
 target_sign_flip_required_cycles: 2
+
+# Parking maneuver 전용 target sign-flip guard.
+# default 주행 target_sign_flip_* 값은 그대로 두고, park in/out path 추종 중에만 사용한다.
+parking_target_sign_flip_suppression_enable: true
+parking_target_sign_flip_min_abs_lat: 0.008
+parking_target_sign_flip_lateral_jump_thresh: 0.015
+parking_target_sign_flip_max_heading_error_deg: 14.0
+parking_target_sign_flip_required_cycles: 3
 
 # 최근 accepted target/nearest 주변 branch를 우선 유지하고
 # 멀리 떨어진 후보는 추가 조건 없이는 막을지 여부
