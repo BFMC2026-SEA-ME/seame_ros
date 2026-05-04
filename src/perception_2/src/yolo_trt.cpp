@@ -160,7 +160,8 @@ void YoloTRT::preprocess(
 
 std::vector<int> YoloTRT::nms(
   const std::vector<cv::Rect> & boxes,
-  const std::vector<float> & scores)
+  const std::vector<float> & scores,
+  const std::vector<int> & class_ids)
 {
   if (boxes.empty()) {
     return {};
@@ -184,6 +185,12 @@ std::vector<int> YoloTRT::nms(
     std::vector<int> new_indices;
     for (size_t j = 1; j < indices.size(); ++j) {
       int current_idx = indices[j];
+
+      if (class_ids[i] != class_ids[current_idx]) {
+        new_indices.push_back(current_idx);
+        continue;
+      }
+
       cv::Rect intersection = boxes[i] & boxes[current_idx];
       float inter_area = static_cast<float>(intersection.area());
       float union_area =
@@ -254,7 +261,7 @@ std::vector<Detection> YoloTRT::postprocess(float * host_output, const cv::Size 
     return {};
   }
 
-  std::vector<int> keep_idx = nms(boxes_list, scores_list);
+  std::vector<int> keep_idx = nms(boxes_list, scores_list, classes_list);
 
   std::vector<Detection> dets;
   dets.reserve(keep_idx.size());

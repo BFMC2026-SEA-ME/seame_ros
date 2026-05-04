@@ -24,7 +24,9 @@
 #include <cmath>
 #include <deque>
 #include <iomanip>
+#include <limits>
 #include <mutex>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -48,6 +50,38 @@ double abs_dt_sec(
   const builtin_interfaces::msg::Time & rhs)
 {
   return std::abs((to_rclcpp_time(lhs) - to_rclcpp_time(rhs)).seconds());
+}
+
+void register_owner_z(
+  cv::Mat & owner,
+  const cv::Rect & bbox,
+  float roi_ratio,
+  float rough_z)
+{
+  if (!std::isfinite(rough_z)) {
+    return;
+  }
+  if (owner.empty() || owner.type() != CV_32FC1) {
+    return;
+  }
+  const cv::Rect clipped = bbox & cv::Rect(0, 0, owner.cols, owner.rows);
+  if (clipped.area() <= 0) {
+    return;
+  }
+
+  const float r = std::clamp(roi_ratio, 0.1f, 1.0f);
+  const int rw = std::max(2, static_cast<int>(clipped.width * r));
+  const int rh = std::max(2, static_cast<int>(clipped.height * r));
+  const int rx = clipped.x + clipped.width / 2 - rw / 2;
+  const int ry = clipped.y + clipped.height / 2 - rh / 2;
+  const cv::Rect roi =
+    cv::Rect(rx, ry, rw, rh) & cv::Rect(0, 0, owner.cols, owner.rows);
+  if (roi.area() <= 0) {
+    return;
+  }
+
+  cv::Mat sub = owner(roi);
+  cv::min(sub, cv::Scalar(rough_z), sub);
 }
 
 }  // namespace
@@ -457,12 +491,91 @@ private:
       debug_frame = frame.clone();
     }
 
-    for (const auto & det : dets) {
+    const bool occlusion_on = cfg_.enable_occlusion_mask && dets.size() >= 2U;
+
+    cv::Mat * owner_ptr = nullptr;
+    if (occlusion_on) {
+      if (
+        owner_z_.empty() ||
+        owner_z_.cols != depth.cols ||
+        owner_z_.rows != depth.rows ||
+        owner_z_.type() != CV_32FC1)
+      {
+        owner_z_ = cv::Mat(
+          depth.rows, depth.cols, CV_32FC1,
+          cv::Scalar(std::numeric_limits<float>::max()));
+      } else {
+        owner_z_.setTo(std::numeric_limits<float>::max());
+      }
+      owner_ptr = &owner_z_;
+    }
+
+    det_rough_z_.assign(dets.size(), std::numeric_limits<float>::quiet_NaN());
+    if (occlusion_on) {
+      for (size_t i = 0; i < dets.size(); ++i) {
+        det_rough_z_[i] = depth_processor_->estimate_rough_depth(
+          depth,
+          dets[i].box,
+          static_cast<float>(cfg_.rough_depth_roi_ratio),
+          static_cast<float>(cfg_.rough_depth_lower_percentile));
+      }
+    }
+
+    det_order_.resize(dets.size());
+    std::iota(det_order_.begin(), det_order_.end(), static_cast<size_t>(0));
+    if (occlusion_on) {
+      std::stable_sort(
+        det_order_.begin(), det_order_.end(),
+        [&](size_t a, size_t b) {
+          const float za = det_rough_z_[a];
+          const float zb = det_rough_z_[b];
+          const bool nan_a = std::isnan(za);
+          const bool nan_b = std::isnan(zb);
+          if (nan_a && nan_b) {
+            return a < b;
+          }
+          if (nan_a) {
+            return false;
+          }
+          if (nan_b) {
+            return true;
+          }
+          if (za != zb) {
+            return za < zb;
+          }
+          return a < b;
+        });
+    }
+
+    struct PerDetResult
+    {
+      bool valid{false};
+      float Xb{0.0f};
+      float Yb{0.0f};
+      float Zb{0.0f};
+      YoloDepthProcessor::DepthResult depth_res;
+    };
+    std::vector<PerDetResult> per_det(dets.size());
+
+    const float margin_m = static_cast<float>(cfg_.mask_depth_margin_m);
+    const float register_roi_ratio = static_cast<float>(cfg_.roi_ratio);
+
+    for (size_t order_i = 0; order_i < det_order_.size(); ++order_i) {
+      const size_t i = det_order_[order_i];
+      const auto & det = dets[i];
+
+      const float my_rough = occlusion_on
+        ? det_rough_z_[i]
+        : std::numeric_limits<float>::quiet_NaN();
+
       auto depth_res = depth_processor_->estimate(
         depth,
         det.box,
         depth_processor_->min_samples_for_class(det.class_id),
-        fx, fy, cx, cy);
+        fx, fy, cx, cy,
+        owner_ptr,
+        my_rough,
+        margin_m);
 
       if (wants_debug_image) {
         cv::rectangle(debug_frame, det.box, cv::Scalar(0, 255, 0), 2);
@@ -527,6 +640,27 @@ private:
       if (!base_filter_.passes(Xb, Yb, Zb)) {
         continue;
       }
+
+      if (occlusion_on) {
+        register_owner_z(owner_z_, det.box, register_roi_ratio, my_rough);
+      }
+
+      per_det[i].valid = true;
+      per_det[i].Xb = Xb;
+      per_det[i].Yb = Yb;
+      per_det[i].Zb = Zb;
+      per_det[i].depth_res = depth_res;
+    }
+
+    for (size_t i = 0; i < dets.size(); ++i) {
+      if (!per_det[i].valid) {
+        continue;
+      }
+      const auto & det = dets[i];
+      const auto & pdr = per_det[i];
+      const float Xb = pdr.Xb;
+      const float Yb = pdr.Yb;
+      const float Zb = pdr.Zb;
 
       if (wants_det_msg) {
         vision_msgs::msg::Detection3D det_msg;
@@ -606,7 +740,16 @@ private:
         ss << "\"x\":" << Xb << ",";
         ss << "\"y\":" << Yb << ",";
         ss << "\"z\":" << Zb;
-        ss << "}";
+        ss << "},";
+        ss << "\"samples\":" << pdr.depth_res.samples << ",";
+        ss << "\"masked_pixels\":" << pdr.depth_res.masked_pixels << ",";
+        ss << "\"rough_z\":";
+        if (std::isfinite(pdr.depth_res.rough_z)) {
+          ss << pdr.depth_res.rough_z;
+        } else {
+          ss << "null";
+        }
+        ss << ",\"repr_mode\":\"" << pdr.depth_res.repr_mode_used << "\"";
         ss << "}";
       }
 
@@ -708,6 +851,10 @@ private:
   bool stop_worker_{false};
   size_t seen_rgb_frames_{0};
   std::thread worker_thread_;
+
+  cv::Mat owner_z_;
+  std::vector<size_t> det_order_;
+  std::vector<float> det_rough_z_;
 };
 
 int main(int argc, char * argv[])

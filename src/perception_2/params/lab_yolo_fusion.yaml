@@ -56,3 +56,8 @@
     cam_x: -0.042
     cam_y: -0.02
     cam_z: 0.195
+
+    enable_occlusion_mask: false
+    rough_depth_roi_ratio: 0.5
+    rough_depth_lower_percentile: 0.30
+    mask_depth_margin_m: 0.0

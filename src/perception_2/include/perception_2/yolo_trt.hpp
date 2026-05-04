@@ -33,7 +33,10 @@ public:
 private:
   void preprocess(const cv::Mat & frame_bgr, float * gpu_input, const cv::Size & frame_size);
   std::vector<Detection> postprocess(float * host_output, const cv::Size & orig_size);
-  std::vector<int> nms(const std::vector<cv::Rect> & boxes, const std::vector<float> & scores);
+  std::vector<int> nms(
+    const std::vector<cv::Rect> & boxes,
+    const std::vector<float> & scores,
+    const std::vector<int> & class_ids);
 
   std::unique_ptr<nvinfer1::ILogger> logger_;
   std::unique_ptr<nvinfer1::IRuntime> runtime_;

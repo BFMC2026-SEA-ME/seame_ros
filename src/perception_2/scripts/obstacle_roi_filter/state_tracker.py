@@ -16,14 +16,14 @@ LONGITUDINAL_REASON_TRAFFIC_LIGHT = 3
 LONGITUDINAL_REASON_CROSSWALK = 4
 LONGITUDINAL_REASON_HIGHWAY_PROFILE = 5
 LONGITUDINAL_REASON_PARKING = 6
+LONGITUDINAL_REASON_CAR_FOLLOW = 7
+LONGITUDINAL_REASON_CAR_STOP = 8
 
 LATERAL_COMMAND_KEEP_LANE = 0
 LATERAL_COMMAND_LANE_CHANGE = 1
-LATERAL_COMMAND_PARKING = 2
 
 LATERAL_REASON_NONE = 0
 LATERAL_REASON_OBSTACLE = 1
-LATERAL_REASON_PARKING_MARKER = 2
 
 
 @dataclass(frozen=True)
@@ -72,11 +72,11 @@ class FilterState:
     locked_start_ns: int = 0
     locked_start_ego_s: float = 0.0
     locked_passed: bool = False
+    locked_stop_candidate: bool = False
     locked_obstacle_stale: bool = False
     original_lane_front_clear: bool = False
     original_lane_clear_count: int = 0
 
-    parking_flag: bool = False
     highway_mode: bool = False
 
     lane_change_detected: bool = False
@@ -91,10 +91,12 @@ class FilterState:
     highway_exit_detected: bool = False
     path_in_lane_change_zone: bool = False
     path_state_zone_valid: bool = False
+    path_in_highway_zone: bool = False
+    path_highway_zone_valid: bool = False
+    _highway_zone_was_active: bool = False
 
     car_s: float = 0.0
     _has_car_s: bool = False
-    _park_seen: bool = False
     _lane_change_true_start_ns: int = 0
     _mission_event_code: int = 0
     _mission_event_until_ns: int = 0
@@ -138,6 +140,9 @@ class StateTracker:
         st.traffic_light_stop_active = False
         st.path_in_lane_change_zone = False
         st.path_state_zone_valid = False
+        st.path_in_highway_zone = False
+        st.path_highway_zone_valid = False
+        st._highway_zone_was_active = False
         st._lane_change_true_start_ns = 0
         st._blocking_confirmed_last_ns = 0
         self.clear_locked_obstacle()
@@ -152,6 +157,13 @@ class StateTracker:
         st = self.state
         st.path_in_lane_change_zone = bool(in_lane_change_zone)
         st.path_state_zone_valid = bool(valid)
+
+    def set_path_highway_zone(
+        self, *, in_highway_zone: bool, valid: bool
+    ) -> None:
+        st = self.state
+        st.path_in_highway_zone = bool(in_highway_zone)
+        st.path_highway_zone_valid = bool(valid)
 
     def clear_locked_obstacle(self) -> None:
         st = self.state
@@ -174,6 +186,7 @@ class StateTracker:
         st.locked_start_ns = 0
         st.locked_start_ego_s = 0.0
         st.locked_passed = False
+        st.locked_stop_candidate = False
         st.locked_obstacle_stale = False
         st.original_lane_front_clear = False
         st.original_lane_clear_count = 0
@@ -319,6 +332,17 @@ class StateTracker:
             st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
             st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
 
+        # 경로상 보행자 감지 시 최소 pedestrian_hold_sec 동안 STOP 유지.
+        # detection 깜빡임에도 STOP이 끊기지 않게 하고, 보행자가 지나간 뒤에도
+        # 최소 시간은 멈춰 있도록 보장한다.
+        if st.path_obstacle_active:
+            ped_hold_ns = int(max(0.0, getattr(cfg, "pedestrian_hold_sec", 0.0)) * 1e9)
+            if ped_hold_ns > 0:
+                st._stop_hold_reason = LONGITUDINAL_REASON_PEDESTRIAN
+                st._stop_active_until_ns = max(
+                    st._stop_active_until_ns, now_ns + ped_hold_ns
+                )
+
         if st.crosswalk_required:
             hold_ns = int(max(0.0, cfg.crosswalk_max_hold_sec) * 1e9)
             st.crosswalk_active = True
@@ -349,23 +373,25 @@ class StateTracker:
         else:
             st._lane_change_true_start_ns = 0
 
-        if hits.highway_enter_hit:
-            st.highway_mode = True
-            self._set_mission_event(3, now_ns, cfg)
-        if hits.highway_exit_hit:
-            st.highway_mode = False
-            self._set_mission_event(4, now_ns, cfg)
+        # Highway zone fallback: 표지판 감지 OR path 기반 zone edge.
+        # zone_active = highway_node_ranges 내부 + Bool topic valid.
+        # zone이 비어있거나 stale이면 zone_active=False → 표지판 단독 동작 (기존과 동일).
+        zone_active = bool(
+            st.path_highway_zone_valid and st.path_in_highway_zone
+        )
+        zone_rising = zone_active and not st._highway_zone_was_active
+        zone_falling = (not zone_active) and st._highway_zone_was_active
 
-        if hits.park_hit and not st._park_seen:
-            st._park_seen = True
-            if not st.parking_flag:
-                st.parking_flag = True
-                self._set_mission_event(6, now_ns, cfg)
-            else:
-                st.parking_flag = False
-                self._set_mission_event(7, now_ns, cfg)
-        elif not hits.park_hit:
-            st._park_seen = False
+        if hits.highway_enter_hit or zone_rising:
+            if not st.highway_mode:
+                st.highway_mode = True
+                self._set_mission_event(3, now_ns, cfg)
+        if hits.highway_exit_hit or zone_falling:
+            if st.highway_mode:
+                st.highway_mode = False
+                self._set_mission_event(4, now_ns, cfg)
+
+        st._highway_zone_was_active = zone_active
 
     def apply_detection_timeout(self, now_ns: int, last_det_ns: int, cfg) -> None:
         st = self.state
@@ -385,7 +411,6 @@ class StateTracker:
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
         st._lane_change_true_start_ns = 0
-        st._park_seen = False
         self._clear_detection_flags()
 
     def apply_lane_change_hold(self, now_ns: int, cfg) -> None:
@@ -455,7 +480,26 @@ class StateTracker:
         # still actively being detected in the current frame stream.
         confirm_frames = max(1, int(getattr(cfg, "car_blocking_confirm_frames", 3)))
         blocking_confirmed = st.front_blocking_count >= confirm_frames
-        return bool(st.locked_obstacle_active) or blocking_confirmed
+        # blocking 윈도우(car_blocking_s_max_m, 1.2m) 안이라고 즉시 STOP하지 않는다.
+        # car_stop_s_max_m(0.6m) 안쪽에 들어와 stop_candidate=True일 때만 STOP.
+        # 그 사이 거리는 cruise를 유지해 너무 멀리서 정지하는 문제를 막는다.
+        if not (bool(st.locked_obstacle_active) or blocking_confirmed):
+            return False
+        return bool(st.locked_stop_candidate)
+
+    def _car_follow_active(self, cfg) -> bool:
+        if not bool(getattr(cfg, "car_follow_enabled", True)):
+            return False
+        if self._lane_change_trigger_ready():
+            return False
+        st = self.state
+        confirm_frames = max(1, int(getattr(cfg, "car_blocking_confirm_frames", 3)))
+        blocking_confirmed = st.front_blocking_count >= confirm_frames
+        if not (bool(st.locked_obstacle_active) or blocking_confirmed):
+            return False
+        if bool(st.locked_stop_candidate):
+            return False
+        return True
 
     def current_stop_active(self, now_ns: int, cfg) -> bool:
         st = self.state
@@ -495,7 +539,7 @@ class StateTracker:
         if self._locked_obstacle_stop_active(cfg):
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_STOP,
-                reason=LONGITUDINAL_REASON_NONE,
+                reason=LONGITUDINAL_REASON_CAR_STOP,
                 highway_mode=st.highway_mode,
                 target_speed=0.0,
             )
@@ -508,12 +552,12 @@ class StateTracker:
                 target_speed=float(cfg.crosswalk_target_speed),
             )
 
-        if st.parking_flag:
+        if self._car_follow_active(cfg):
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_CHANGE,
-                reason=LONGITUDINAL_REASON_PARKING,
+                reason=LONGITUDINAL_REASON_CAR_FOLLOW,
                 highway_mode=st.highway_mode,
-                target_speed=float(cfg.parking_target_speed),
+                target_speed=float(cfg.follow_target_speed),
             )
 
         if st.highway_mode:
@@ -533,11 +577,6 @@ class StateTracker:
 
     def build_lateral_decision(self, cfg) -> LateralDecision:
         st = self.state
-        if st.parking_flag:
-            return LateralDecision(
-                command=LATERAL_COMMAND_PARKING,
-                reason=LATERAL_REASON_PARKING_MARKER,
-            )
         # lane_change_needed를 먼저 체크한다.
         # hold 중 zone이 일시적으로 끊기면 _locked_obstacle_stop_active()가 True를 반환해
         # lane_change_needed=True임에도 KEEP_LANE으로 덮어쓰는 oscillation을 방지한다.
