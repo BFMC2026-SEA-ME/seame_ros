@@ -1459,7 +1459,7 @@ void GlobalControlNode::on_timer()
   } else {
     if (latest_longitudinal_cmd_.has_value() && is_cmd_fresh(latest_longitudinal_cmd_stamp_)) {
       selected_long_cmd = &latest_longitudinal_cmd_.value();
-}
+    }
   }
   bool parking_reason_override = false;
   if (selected_long_cmd) {
@@ -1524,49 +1524,6 @@ void GlobalControlNode::on_timer()
       lane_error_mag = std::abs(lane_state_y + lane_y_bias_);
     }
   }
-
-  const bool parking_maneuver_goal_stop =
-    parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
-  const bool regular_goal_stop_enabled = stop_at_goal_ && !parking_maneuver_goal_stop;
-    }
-  }
-  bool parking_reason_override = false;
-  if (selected_long_cmd) {
-    const auto & long_cmd = *selected_long_cmd;
-    if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
-      requested_speed = 0.0;
-    } else {
-      const double target = static_cast<double>(long_cmd.target_speed);
-      if (std::isfinite(target)) {
-        requested_speed = target;
-      }
-    }
-    parking_reason_override =
-      (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
-  }
-  const bool use_longitudinal_cmd = (selected_long_cmd != nullptr);
-  const bool parking_maneuver_speed_override =
-    parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
-
-  // [REVERSE PATCH] parking 모드 + 음수 속도이면 후진 추적 활성화
-  constexpr double kReverseEps = 0.01;
-  reverse_tracking_ = parking_mode_active_ &&
-                      parking_reverse_enable_ &&
-                      (requested_speed < -kReverseEps);
-
-  // tracking_yaw: 후진이면 180도 뒤집어 기존 Pure Pursuit 로직 재사용
-  const double tracking_yaw = reverse_tracking_
-    ? normalize_angle(pose_yaw + M_PI)
-    : pose_yaw;
-  const bool parking_reverse_maneuver =
-    reverse_tracking_ && parking_mode_active_ && parking_maneuver_active_;
-  const bool parking_forward_maneuver =
-    !reverse_tracking_ && parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
-  const double tracking_offset = reverse_tracking_
-    ? reverse_control_point_x_offset_
-    : control_point_x_offset_;
-  const double ctrl_x = pose_x + std::cos(pose_yaw) * tracking_offset;
-  const double ctrl_y = pose_y + std::sin(pose_yaw) * tracking_offset;
 
   const bool parking_maneuver_goal_stop =
     parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
@@ -1648,9 +1605,14 @@ void GlobalControlNode::on_timer()
     Ld_cmd = min_lookahead_ + speed_ratio * (max_lookahead_ - min_lookahead_);
   }
 
+  const bool parking_path_maneuver = parking_reverse_maneuver || parking_forward_maneuver;
+  const double active_min_lookahead = parking_path_maneuver
+    ? std::min(std::max(0.0, Ld_cmd), min_lookahead_)
+    : min_lookahead_;
+
   TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
-        path, ctrl_x, ctrl_y, tracking_yaw, Ld_cmd,
+        path, ctrl_x, ctrl_y, tracking_yaw, Ld_cmd, active_min_lookahead,
         extra_adv_limit, extra_tgt_limit,
         selection))
   {
@@ -2078,31 +2040,21 @@ void GlobalControlNode::on_timer()
 
   double target_v = 0.0;
 
-    if (reverse_tracking_) {
-      // [REVERSE PATCH] 후진: 크기 제한 후 음수 부호 부여
-      const double spd_abs = std::min(std::abs(requested_speed), reverse_max_speed_);
-      target_v = -spd_abs;
-    } else {
-      const double speed_floor = parking_reason_override ? 0.0 : effective_min_speed;
-      if (requested_speed > 0.0) {
-        const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
-        target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
-      }
-    }
   if (reverse_tracking_) {
-      const double spd_abs = std::min(std::abs(requested_speed), reverse_max_speed_);
-      target_v = -spd_abs;
-    } else {
-      const double speed_floor = parking_reason_override ? 0.0 : effective_min_speed;
-      if (requested_speed > 0.0) {
-        const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
-        target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
-      }
+    // [REVERSE PATCH] 후진: 크기 제한 후 음수 부호 부여
+    const double spd_abs = std::min(std::abs(requested_speed), reverse_max_speed_);
+    target_v = -spd_abs;
+  } else {
+    const double speed_floor = parking_reason_override ? 0.0 : effective_min_speed;
+    if (requested_speed > 0.0) {
+      const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
+      target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
     }
+  }
 
-    double v = target_v;
-    if (reverse_tracking_) {
-      // [REVERSE PATCH] 후진은 rate limiter 바이패스 (즉각 반응)
+  double v = target_v;
+  if (reverse_tracking_) {
+    // [REVERSE PATCH] 후진은 rate limiter 바이패스 (즉각 반응)
     v = target_v;
     prev_speed_cmd_ = v;
   } else if (requested_speed <= 0.0) {

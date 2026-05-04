@@ -272,16 +272,10 @@ private:
   // control point offset along heading (+ forward, - backward) [m]
   double control_point_x_offset_ = 0.2;
 
-  // --- reverse parking params ---
-  bool parking_reverse_enable_{false};
-  double reverse_lookahead_distance_{0.30};
-  double parking_maneuver_reverse_lookahead_distance_{0.25};
-  double parking_maneuver_forward_lookahead_distance_{0.35};
-  double reverse_control_point_x_offset_{-0.15};
-  double reverse_max_speed_{0.3};
-  bool reverse_disable_lane_guard_{true};
-  double reverse_steer_sign_{1.0};
-  double parking_goal_stop_dist_{0.08};
+  // [path-parking] lane 이탈량 기반 속도 감속 파라미터
+  double lane_speed_slow_start_y_ = 0.08;
+  double lane_speed_slow_full_y_  = 0.20;
+  double lane_speed_min_scale_    = 0.5;
 
   double control_rate_hz_    = 30.0;
 
@@ -297,10 +291,6 @@ private:
   bool pause_stop_sent_{false};
   bool parking_mode_active_{false};
   bool parking_maneuver_active_{false};
-<<<<<<< path-parking
-=======
-  bool reverse_tracking_{false};
->>>>>>> main
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨
