@@ -54,6 +54,9 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_source_path_points = self._load_path_points_with_yaw(
             self.park_in_source_path_file
         )
+        self.park_out_source_path_points = self._load_path_points_with_yaw(
+            self.park_out_source_path_file
+        )
         self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
         self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
 
@@ -126,6 +129,11 @@ class SimpleParkingOrchestrator(Node):
             f"source='{self.park_in_source_path_file}', "
             f"source_points={len(self.park_in_source_path_points)}"
         )
+        self.get_logger().info(
+            f"Park-out path mode={self.park_out_path_mode}, "
+            f"source='{self.park_out_source_path_file}', "
+            f"source_points={len(self.park_out_source_path_points)}"
+        )
         if self.autostart:
             self.start_mission()
 
@@ -137,6 +145,8 @@ class SimpleParkingOrchestrator(Node):
             "park_out_path_file": "",
             "park_in_path_mode": "relative",
             "park_in_source_path_file": "",
+            "park_out_path_mode": "relative",
+            "park_out_source_path_file": "",
             "park_in_shift_forward_indices": [-1],
             "park_in_shift_source_start_rows": [-1],
             "park_in_shift_ramp_done_rows": [-1],
@@ -145,6 +155,14 @@ class SimpleParkingOrchestrator(Node):
             "park_in_shift_y_offset_final": 0.40,
             "park_in_shift_normal_side": "right",
             "park_in_shift_bridge_samples": 16,
+            "park_out_shift_forward_indices": [-1],
+            "park_out_shift_source_start_rows": [-1],
+            "park_out_shift_ramp_start_rows": [-1],
+            "park_out_shift_source_end_rows": [-1],
+            "park_out_shift_y_offset_start": 0.40,
+            "park_out_shift_y_offset_final": 0.0,
+            "park_out_shift_normal_side": "right",
+            "park_out_shift_bridge_samples": 16,
             # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
             # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
             "checkpoint_indices": [-1],
@@ -285,6 +303,12 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_source_path_file = self._resolve_repo_relative_path(
             self.config_file, str(self.get_parameter("park_in_source_path_file").value).strip()
         )
+        self.park_out_path_mode = (
+            str(self.get_parameter("park_out_path_mode").value).strip().lower()
+        )
+        self.park_out_source_path_file = self._resolve_repo_relative_path(
+            self.config_file, str(self.get_parameter("park_out_source_path_file").value).strip()
+        )
         self.park_in_shift_forward_indices = self._positive_int_parameter_list(
             "park_in_shift_forward_indices"
         )
@@ -308,6 +332,30 @@ class SimpleParkingOrchestrator(Node):
         )
         self.park_in_shift_bridge_samples = int(
             self.get_parameter("park_in_shift_bridge_samples").value
+        )
+        self.park_out_shift_forward_indices = self._positive_int_parameter_list(
+            "park_out_shift_forward_indices"
+        )
+        self.park_out_shift_source_start_rows = self._positive_int_parameter_list(
+            "park_out_shift_source_start_rows"
+        )
+        self.park_out_shift_ramp_start_rows = self._positive_int_parameter_list(
+            "park_out_shift_ramp_start_rows"
+        )
+        self.park_out_shift_source_end_rows = self._positive_int_parameter_list(
+            "park_out_shift_source_end_rows"
+        )
+        self.park_out_shift_y_offset_start = float(
+            self.get_parameter("park_out_shift_y_offset_start").value
+        )
+        self.park_out_shift_y_offset_final = float(
+            self.get_parameter("park_out_shift_y_offset_final").value
+        )
+        self.park_out_shift_normal_side = (
+            str(self.get_parameter("park_out_shift_normal_side").value).strip().lower()
+        )
+        self.park_out_shift_bridge_samples = int(
+            self.get_parameter("park_out_shift_bridge_samples").value
         )
 
         self.checkpoint_indices_raw = []
@@ -432,11 +480,28 @@ class SimpleParkingOrchestrator(Node):
                 f"Using fallback source path: {fallback}"
             )
             self.park_in_source_path_file = fallback
+        if self.park_out_path_mode not in ("relative", "shifted_default_path"):
+            self.get_logger().warn(
+                f"Unknown park_out_path_mode='{self.park_out_path_mode}'. Fallback to 'relative'."
+            )
+            self.park_out_path_mode = "relative"
+        if self.park_out_path_mode == "shifted_default_path" and not self.park_out_source_path_file:
+            fallback = self._default_lab_source_path()
+            self.get_logger().warn(
+                "shifted_default_path requested but park_out_source_path_file is empty. "
+                f"Using fallback source path: {fallback}"
+            )
+            self.park_out_source_path_file = fallback
         if self.park_in_shift_normal_side not in ("left", "right"):
             self.get_logger().warn(
                 f"Unknown park_in_shift_normal_side='{self.park_in_shift_normal_side}'. Fallback to 'right'."
             )
             self.park_in_shift_normal_side = "right"
+        if self.park_out_shift_normal_side not in ("left", "right"):
+            self.get_logger().warn(
+                f"Unknown park_out_shift_normal_side='{self.park_out_shift_normal_side}'. Fallback to 'right'."
+            )
+            self.park_out_shift_normal_side = "right"
 
     @staticmethod
     def _resolve_repo_relative_path(config_file_path: str, raw_path: str) -> str:
@@ -737,6 +802,41 @@ class SimpleParkingOrchestrator(Node):
             )
 
         return bool(self.park_in_source_path_points)
+
+    def _ensure_park_out_source_path_points(self) -> bool:
+        if self.park_out_source_path_points:
+            return True
+
+        if not self.park_out_source_path_file:
+            self.park_out_source_path_file = self._default_lab_source_path()
+            self.get_logger().warn(
+                f"park_out_source_path_file is empty. Retry with fallback: {self.park_out_source_path_file}"
+            )
+
+        self.get_logger().warn(
+            "park-out source path cache is empty. "
+            f"Retry loading source='{self.park_out_source_path_file}'"
+        )
+        self.park_out_source_path_points = self._load_path_points_with_yaw(
+            self.park_out_source_path_file
+        )
+        if self.park_out_source_path_points:
+            self.get_logger().info(
+                f"park-out source path reloaded: points={len(self.park_out_source_path_points)}"
+            )
+            return True
+
+        fallback = self._default_lab_source_path()
+        if fallback != self.park_out_source_path_file:
+            self.get_logger().warn(
+                f"Retry fallback park-out source path: {fallback}"
+            )
+            self.park_out_source_path_file = fallback
+            self.park_out_source_path_points = self._load_path_points_with_yaw(
+                self.park_out_source_path_file
+            )
+
+        return bool(self.park_out_source_path_points)
 
     def _build_checkpoints(self) -> Tuple[List[Tuple[float, float]], List[int]]:
         if self.parking_path_points and self.checkpoint_indices_raw:
@@ -1177,6 +1277,35 @@ class SimpleParkingOrchestrator(Node):
         )
         return None
 
+    def _select_park_out_shift_segment(self) -> Optional[Tuple[int, int, int, int]]:
+        n = min(
+            len(self.park_out_shift_forward_indices),
+            len(self.park_out_shift_source_start_rows),
+            len(self.park_out_shift_ramp_start_rows),
+            len(self.park_out_shift_source_end_rows),
+        )
+        if n <= 0:
+            return None
+
+        forward_idx = self.current_forward_path_idx
+        if forward_idx < 0 and 0 <= self.current_idx < len(self.forward_path_indices):
+            forward_idx = self.forward_path_indices[self.current_idx]
+
+        for i in range(n):
+            if self.park_out_shift_forward_indices[i] == forward_idx:
+                return (
+                    self.park_out_shift_forward_indices[i],
+                    self.park_out_shift_source_start_rows[i],
+                    self.park_out_shift_ramp_start_rows[i],
+                    self.park_out_shift_source_end_rows[i],
+                )
+
+        self.get_logger().warn(
+            f"No shifted park-out segment for forward_idx={forward_idx}. "
+            "Shifted park-out path cannot be built."
+        )
+        return None
+
     @staticmethod
     def _smoothstep(t: float) -> float:
         t = max(0.0, min(1.0, t))
@@ -1201,7 +1330,10 @@ class SimpleParkingOrchestrator(Node):
         return (dy / length, -dx / length)
 
     def _recompute_yaws_from_points(
-        self, points: List[Tuple[float, float]], fallback_yaws: List[float]
+        self,
+        points: List[Tuple[float, float]],
+        fallback_yaws: List[float],
+        reverse: bool = False,
     ) -> List[float]:
         n = len(points)
         if n < 2:
@@ -1220,16 +1352,21 @@ class SimpleParkingOrchestrator(Node):
             if math.hypot(dx, dy) < 1e-9 and i < len(fallback_yaws):
                 yaws.append(fallback_yaws[i])
             else:
-                # Path order is reverse vehicle motion, so vehicle yaw is opposite
-                # to the geometric tangent of the generated point sequence.
-                yaws.append(self._normalize_angle(math.atan2(dy, dx) + math.pi))
+                yaw = math.atan2(dy, dx)
+                if reverse:
+                    # Reverse path order follows reverse vehicle motion, so vehicle
+                    # yaw is opposite to the geometric tangent of the point sequence.
+                    yaw += math.pi
+                yaws.append(self._normalize_angle(yaw))
         return yaws
 
-    def _prepend_reverse_bridge(
+    def _prepend_pose_bridge(
         self,
         pose: Pose,
         points: List[Tuple[float, float]],
         yaws: List[float],
+        reverse: bool,
+        samples: int,
     ) -> Tuple[List[Tuple[float, float]], List[float]]:
         if not points or not yaws:
             return points, yaws
@@ -1241,14 +1378,18 @@ class SimpleParkingOrchestrator(Node):
         ex, ey = points[0]
         eyaw = yaws[0]
         dist = math.hypot(ex - sx, ey - sy)
-        samples = max(0, int(self.park_in_shift_bridge_samples))
+        samples = max(0, int(samples))
         if dist < 0.03 or samples <= 0:
             return points, yaws
 
-        # Path order follows reverse vehicle motion, so the geometric tangent is
-        # opposite to the vehicle heading stored in the path yaw.
-        sdir = syaw + math.pi
-        edir = eyaw + math.pi
+        if reverse:
+            # Reverse path order follows reverse vehicle motion, so the geometric
+            # tangent is opposite to the vehicle heading stored in the path yaw.
+            sdir = syaw + math.pi
+            edir = eyaw + math.pi
+        else:
+            sdir = syaw
+            edir = eyaw
         tangent_len = max(0.05, 0.55 * dist)
         m0x = math.cos(sdir) * tangent_len
         m0y = math.sin(sdir) * tangent_len
@@ -1272,6 +1413,26 @@ class SimpleParkingOrchestrator(Node):
             bridge_yaws.append(self._normalize_angle(yaw_t))
 
         return bridge_points + points, bridge_yaws + yaws
+
+    def _prepend_reverse_bridge(
+        self,
+        pose: Pose,
+        points: List[Tuple[float, float]],
+        yaws: List[float],
+    ) -> Tuple[List[Tuple[float, float]], List[float]]:
+        return self._prepend_pose_bridge(
+            pose, points, yaws, reverse=True, samples=self.park_in_shift_bridge_samples
+        )
+
+    def _prepend_forward_bridge(
+        self,
+        pose: Pose,
+        points: List[Tuple[float, float]],
+        yaws: List[float],
+    ) -> Tuple[List[Tuple[float, float]], List[float]]:
+        return self._prepend_pose_bridge(
+            pose, points, yaws, reverse=False, samples=self.park_out_shift_bridge_samples
+        )
 
     def _build_shifted_reverse_park_in_path(
         self, pose: Pose
@@ -1326,12 +1487,75 @@ class SimpleParkingOrchestrator(Node):
             points.append((x + nx * offset, y + ny * offset))
             yaws.append(yaw)
 
-        yaws = self._recompute_yaws_from_points(points, yaws)
+        yaws = self._recompute_yaws_from_points(points, yaws, reverse=True)
         points, yaws = self._prepend_reverse_bridge(pose, points, yaws)
         self.get_logger().info(
             f"Shifted park-in path built: forward_idx={forward_idx}, rows={end_row}->{start_row}, "
             f"normal_side={self.park_in_shift_normal_side}, "
             f"offset={self.park_in_shift_y_offset_start:.3f}->{self.park_in_shift_y_offset_final:.3f}, "
+            f"points={len(points)}, goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
+        )
+        return points, yaws
+
+    def _build_shifted_forward_park_out_path(
+        self, pose: Pose
+    ) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
+        if not self._ensure_park_out_source_path_points():
+            self.get_logger().warn(
+                "shifted_default_path requested but park-out source path is empty. "
+                f"source='{self.park_out_source_path_file}'"
+            )
+            return None
+
+        segment = self._select_park_out_shift_segment()
+        if segment is None:
+            self.get_logger().warn("No matching shifted park-out segment configured.")
+            return None
+
+        forward_idx, start_row, ramp_start_row, end_row = segment
+        if not (start_row <= ramp_start_row <= end_row):
+            self.get_logger().warn(
+                f"Invalid shifted park-out rows for forward_idx={forward_idx}: "
+                f"start={start_row}, ramp_start={ramp_start_row}, end={end_row}"
+            )
+            return None
+
+        start_i = start_row - 2
+        end_i = end_row - 2
+        if start_i < 0 or end_i >= len(self.park_out_source_path_points):
+            self.get_logger().warn(
+                f"Shifted park-out rows out of range: start={start_row}, end={end_row}, "
+                f"path_points={len(self.park_out_source_path_points)}"
+            )
+            return None
+
+        points: List[Tuple[float, float]] = []
+        yaws: List[float] = []
+        ramp_len = max(1, end_row - ramp_start_row)
+        for row in range(start_row, end_row + 1):
+            source_idx = row - 2
+            x, y, yaw = self.park_out_source_path_points[source_idx]
+            if row <= ramp_start_row:
+                offset = self.park_out_shift_y_offset_start
+            else:
+                t = float(row - ramp_start_row) / float(ramp_len)
+                offset = self.park_out_shift_y_offset_start + (
+                    self.park_out_shift_y_offset_final - self.park_out_shift_y_offset_start
+                ) * self._smoothstep(t)
+            nx, ny = self._path_normal_at_index(
+                self.park_out_source_path_points,
+                source_idx,
+                self.park_out_shift_normal_side,
+            )
+            points.append((x + nx * offset, y + ny * offset))
+            yaws.append(yaw)
+
+        yaws = self._recompute_yaws_from_points(points, yaws, reverse=False)
+        points, yaws = self._prepend_forward_bridge(pose, points, yaws)
+        self.get_logger().info(
+            f"Shifted park-out path built: forward_idx={forward_idx}, rows={start_row}->{end_row}, "
+            f"normal_side={self.park_out_shift_normal_side}, "
+            f"offset={self.park_out_shift_y_offset_start:.3f}->{self.park_out_shift_y_offset_final:.3f}, "
             f"points={len(points)}, goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
         )
         return points, yaws
@@ -1629,7 +1853,45 @@ class SimpleParkingOrchestrator(Node):
 
         self._set_parking_maneuver_active(True)
 
-        if self.park_out_path_points:
+        if self.park_out_path_mode == "shifted_default_path":
+            pose = self.pose_for_checks()
+            if pose is None:
+                self.get_logger().warn("No pose available for park-out path transform.")
+                self.publish_stop_speed()
+                self.control_pause_pub.publish(Bool(data=False))
+                return
+
+            built_path = self._build_shifted_forward_park_out_path(pose)
+            if built_path is not None:
+                abs_points, abs_yaws = built_path
+                self.park_out_goal_abs = abs_points[-1]
+                self._active_maneuver_path = abs_points
+                self._active_maneuver_yaws = abs_yaws
+                path_msg = self._build_path_msg(abs_points, abs_yaws)
+                self._publish_maneuver_path(path_msg)
+                self.get_logger().info("Park OUT started")
+            else:
+                self.get_logger().warn(
+                    "Failed to build shifted park-out path. Falling back to relative/cached park-out path."
+                )
+                if self.park_out_path_points:
+                    abs_points, abs_yaws = self._transform_relative_points(
+                        pose, self.park_out_path_points, self.park_out_path_yaws
+                    )
+                    self.park_out_goal_abs = abs_points[-1]
+                    self._active_maneuver_path = abs_points
+                    self._active_maneuver_yaws = abs_yaws
+                    path_msg = self._build_path_msg(abs_points, abs_yaws)
+                    self._publish_maneuver_path(path_msg)
+                    self.get_logger().info("Park OUT started")
+                else:
+                    self.get_logger().warn(
+                        "No relative park-out path available after shifted park-out failure."
+                    )
+                    self.publish_stop_speed()
+                    self.control_pause_pub.publish(Bool(data=False))
+                    return
+        elif self.park_out_path_points:
             pose = self.pose_for_checks()
             if pose is None:
                 self.get_logger().warn("No pose available for park-out path transform.")
