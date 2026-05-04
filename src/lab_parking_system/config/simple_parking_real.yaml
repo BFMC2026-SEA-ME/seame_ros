@@ -4,7 +4,7 @@ simple_parking_orchestrator:
     park_in_path_file: parking_system/config/park_in_right_relative4.csv
     park_out_path_file: parking_system/config/park_out_right_relative4.csv
     park_in_path_mode: shifted_default_path
-    park_in_source_path_file: map/lab/precomputed_path_4.csv
+    park_in_source_path_file: /home/gihoon/BFMC_SEA_ME/seame_ros/src/map/lab/precomputed_path_4.csv
     # CSV line numbers including the header line.
     # For each slot, end->ramp_done ramps y offset from 0.01 to 0.4,
     # and ramp_done->start keeps +0.4.
