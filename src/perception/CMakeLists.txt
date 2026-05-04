@@ -119,12 +119,40 @@ target_link_libraries(ipm_lane_detection_cpp
   ${OpenCV_LIBRARIES}
 )
 
+add_executable(ipm_lane_detection_model
+  src/Ipm_lane_detection_model.cpp
+)
+
+target_include_directories(ipm_lane_detection_model
+  PRIVATE
+    include
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${OpenCV_INCLUDE_DIRS}
+    ${EIGEN3_INCLUDE_DIRS}
+)
+
+ament_target_dependencies(ipm_lane_detection_model
+  ament_index_cpp
+  rclcpp
+  rcl_interfaces
+  sensor_msgs
+  cv_bridge
+  OpenCV
+  yaml-cpp
+)
+
+target_link_libraries(ipm_lane_detection_model
+  yaml-cpp
+  ${OpenCV_LIBRARIES}
+)
+
 ament_export_dependencies(rosidl_default_runtime)
 
 install(TARGETS
   CameraProcessing
   lane_pf_localizer
   ipm_lane_detection_cpp
+  ipm_lane_detection_model
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -132,6 +160,7 @@ install(PROGRAMS
   scripts/checkerboard_extrinsics_calibrator.py
   scripts/bfmc_map_making.py
   scripts/lab_map_making.py
+  src/bisenet_lane_node.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -139,6 +168,12 @@ install(FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../Params/lane_filtering.yaml
   ${CMAKE_CURRENT_SOURCE_DIR}/../Params/LanePF.yaml
   DESTINATION share/${PROJECT_NAME}/config
+)
+
+install(FILES
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/bisenet-0204.pth
+  ${CMAKE_CURRENT_SOURCE_DIR}/models/bisenetv2.py
+  DESTINATION share/${PROJECT_NAME}/models
 )
 
 install(FILES
