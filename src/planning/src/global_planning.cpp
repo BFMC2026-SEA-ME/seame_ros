@@ -7,9 +7,9 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/bool.hpp>
-#include <std_msgs/msg/int32_multi_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <seame_msgs/msg/obstacle_state.hpp>
+#include <seame_msgs/msg/zone_states.hpp>
 
 #include <tinyxml2.h>
 #include <tf2_ros/static_transform_broadcaster.h>
@@ -310,6 +310,146 @@ static std::string resolve_repo_relative_path(
 }
 
 // ============================
+// PathProgressTracker (edge_tracker.py KEEP_LANE 1:1 이식)
+// ============================
+// cached_path_ + cached_node_ids_ + /global_pose 를 입력으로 받아 nearest path
+// index 와 lane_change_node_ranges 멤버십 (in_lane_change_zone) 을 계산한다.
+// CHANGING-mode 는 사용처가 없어 폐기 (사용시 git history 참조).
+class PathProgressTracker
+{
+public:
+  struct Config {
+    int    window_size{80};
+    int    jump_max{80};
+    double reacquire_dist_threshold{1.0};
+    std::vector<std::pair<int, int>> lane_change_node_ranges;
+    std::vector<std::pair<int, int>> highway_node_ranges;
+    std::vector<std::pair<int, int>> tunnel_node_ranges;
+    std::vector<std::pair<int, int>> fog_node_ranges;
+    std::vector<std::pair<int, int>> ramp_node_ranges;
+  };
+
+  struct ZoneResult {
+    bool in_lane_change_zone{false};
+    bool in_highway_zone{false};
+    bool in_tunnel_zone{false};
+    bool in_fog_zone{false};
+    bool in_ramp_zone{false};
+    bool valid{false};
+  };
+
+  void set_config(const Config& cfg) { cfg_ = cfg; }
+
+  void set_path(const std::vector<geometry_msgs::msg::Point>& pts,
+                const std::vector<int>& node_ids)
+  {
+    points_ = pts;
+    node_ids_ = node_ids;
+    prev_index_.reset();
+  }
+
+  bool empty() const { return points_.empty(); }
+
+  // returns ZoneResult{in_lane_change_zone, in_highway_zone,
+  //                    in_tunnel_zone, in_fog_zone, in_ramp_zone, valid}
+  ZoneResult on_pose(double x, double y)
+  {
+    if (points_.empty()) return {false, false, false, false, false, false};
+
+    auto nearest = find_nearest_index(x, y);
+    int idx = nearest.first;
+    double dist2 = nearest.second;
+    if (idx < 0) return {false, false, false, false, false, false};
+
+    const double dist = std::sqrt(dist2);
+    if (cfg_.reacquire_dist_threshold > 0.0 && dist > cfg_.reacquire_dist_threshold) {
+      auto g = global_search(x, y);
+      if (g.first < 0) return {false, false, false, false, false, false};
+      idx = g.first;
+    }
+
+    if (prev_index_.has_value() && cfg_.jump_max > 0) {
+      const int prev = prev_index_.value();
+      if (std::abs(idx - prev) > cfg_.jump_max) {
+        idx = (idx > prev) ? (prev + cfg_.jump_max) : (prev - cfg_.jump_max);
+        idx = std::max(0, std::min(idx, static_cast<int>(points_.size()) - 1));
+      }
+    }
+
+    prev_index_ = idx;
+
+    int node_id = -1;
+    if (!node_ids_.empty() && node_ids_.size() == points_.size()) {
+      node_id = node_ids_[static_cast<size_t>(idx)];
+    }
+    const bool in_lc = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.lane_change_node_ranges);
+    const bool in_hw = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.highway_node_ranges);
+    const bool in_tunnel = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.tunnel_node_ranges);
+    const bool in_fog = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.fog_node_ranges);
+    const bool in_ramp = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.ramp_node_ranges);
+    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, true};
+  }
+
+private:
+  std::pair<int, double> find_nearest_index(double x, double y) const
+  {
+    if (!prev_index_.has_value()) return global_search(x, y);
+    const int n = static_cast<int>(points_.size());
+    if (n == 0) return {-1, 0.0};
+    const int w = std::max(1, cfg_.window_size);
+    const int start = std::max(0, prev_index_.value() - w);
+    const int end = std::min(n - 1, prev_index_.value() + w);
+    return window_search(x, y, start, end);
+  }
+
+  std::pair<int, double> global_search(double x, double y) const
+  {
+    int best_idx = -1;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < points_.size(); ++i) {
+      const double dx = points_[i].x - x;
+      const double dy = points_[i].y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) { best_d2 = d2; best_idx = static_cast<int>(i); }
+    }
+    return {best_idx, best_d2};
+  }
+
+  std::pair<int, double> window_search(double x, double y, int start, int end) const
+  {
+    int best_idx = -1;
+    double best_d2 = std::numeric_limits<double>::infinity();
+    for (int i = start; i <= end; ++i) {
+      const double dx = points_[static_cast<size_t>(i)].x - x;
+      const double dy = points_[static_cast<size_t>(i)].y - y;
+      const double d2 = dx * dx + dy * dy;
+      if (d2 < best_d2) { best_d2 = d2; best_idx = i; }
+    }
+    return {best_idx, best_d2};
+  }
+
+  static bool node_in_any_range(
+    int node_id,
+    const std::vector<std::pair<int, int>>& ranges)
+  {
+    for (const auto& r : ranges) {
+      if (r.first <= node_id && node_id <= r.second) return true;
+    }
+    return false;
+  }
+
+  Config cfg_;
+  std::vector<geometry_msgs::msg::Point> points_;
+  std::vector<int> node_ids_;
+  std::optional<int> prev_index_;
+};
+
+// ============================
 // GraphML Loader + Planner Node
 // ============================
 class GlobalPlanningNode : public rclcpp::Node
@@ -354,10 +494,11 @@ public:
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
-    edge_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
-      "track_path_edge_ids", rclcpp::QoS(1).transient_local().reliable());
-    node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>(
-      "track_path_node_ids", rclcpp::QoS(1).transient_local().reliable());
+    // 5개 Bool zone topic 통합: /zone_states (seame_msgs/ZoneStates).
+    // atomicity (한 시점 5 zone 일관성) + 코드 가독성 + 향후 확장성.
+    // 외부 소비자 0 확인 후 완전 교체 (호환층 없음).
+    zone_states_pub_ = create_publisher<seame_msgs::msg::ZoneStates>(
+      "/zone_states", rclcpp::QoS(10));
     start_goal_pub_ = create_publisher<std_msgs::msg::String>(
       "/global_planning/start_goal", rclcpp::QoS(1).transient_local().reliable());
     if (publish_start_goal_markers_) {
@@ -375,15 +516,6 @@ public:
     goal_sub_ = create_subscription<std_msgs::msg::String>(
       goal_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_goal_msg, this, std::placeholders::_1));
-    local_path_sub_ = create_subscription<nav_msgs::msg::Path>(
-      local_path_topic_, rclcpp::QoS(rclcpp::KeepLast(1)).best_effort(),
-      std::bind(&GlobalPlanningNode::on_local_path, this, std::placeholders::_1));
-    lane_change_started_sub_ = create_subscription<std_msgs::msg::Bool>(
-      lane_change_started_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
-      std::bind(&GlobalPlanningNode::on_lane_change_started, this, std::placeholders::_1));
-    lane_return_completed_sub_ = create_subscription<std_msgs::msg::Bool>(
-      lane_return_completed_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
-      std::bind(&GlobalPlanningNode::on_lane_return_completed, this, std::placeholders::_1));
     parking_mode_enter_sub_ = create_subscription<std_msgs::msg::Bool>(
       parking_mode_enter_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_parking_mode_enter, this, std::placeholders::_1));
@@ -402,10 +534,68 @@ public:
       rclcpp::QoS(rclcpp::KeepLast(20)).reliable(),
       std::bind(&GlobalPlanningNode::on_locked_obstacle, this, std::placeholders::_1));
 
-    in_lane_change_zone_sub_ = create_subscription<std_msgs::msg::Bool>(
-      "/in_lane_change_zone",
-      rclcpp::QoS(10),
-      std::bind(&GlobalPlanningNode::on_in_lane_change_zone, this, std::placeholders::_1));
+    // PathProgressTracker 파라미터 (edge_tracker 흡수)
+    {
+      PathProgressTracker::Config tcfg;
+      tcfg.window_size = declare_parameter<int>("zone_window_size", 80);
+      tcfg.jump_max = declare_parameter<int>("zone_jump_max", 80);
+      tcfg.reacquire_dist_threshold =
+        declare_parameter<double>("zone_reacquire_dist_threshold", 1.0);
+      const std::string ranges_str =
+        declare_parameter<std::string>("lane_change_node_ranges", "");
+      tcfg.lane_change_node_ranges = parse_node_ranges(ranges_str);
+      if (tcfg.lane_change_node_ranges.empty()) {
+        RCLCPP_WARN(get_logger(),
+          "lane_change_node_ranges is empty — in_lane_change_zone will always be false. "
+          "Set parameter via lane_change yaml.");
+      } else {
+        std::ostringstream oss;
+        for (const auto& r : tcfg.lane_change_node_ranges) {
+          oss << "[" << r.first << "," << r.second << "] ";
+        }
+        RCLCPP_INFO(get_logger(), "lane_change_node_ranges: %s", oss.str().c_str());
+      }
+      const std::string hw_ranges_str =
+        declare_parameter<std::string>("highway_node_ranges", "");
+      tcfg.highway_node_ranges = parse_node_ranges(hw_ranges_str);
+      if (tcfg.highway_node_ranges.empty()) {
+        RCLCPP_INFO(get_logger(),
+          "highway_node_ranges is empty — in_highway_zone will always be false. "
+          "highway_mode은 표지판 감지에만 의존합니다.");
+      } else {
+        std::ostringstream oss;
+        for (const auto& r : tcfg.highway_node_ranges) {
+          oss << "[" << r.first << "," << r.second << "] ";
+        }
+        RCLCPP_INFO(get_logger(), "highway_node_ranges: %s", oss.str().c_str());
+      }
+
+      // tunnel/fog/ramp: lane_change_node_ranges 와 동일 포맷. 빈 값이면
+      // 해당 zone Bool 은 항상 false → obstacle_roi_filter 의 zone event 비활성.
+      auto load_zone_ranges = [&](const char* key,
+                                  std::vector<std::pair<int,int>>& out,
+                                  const char* zone_name)
+      {
+        const std::string s = declare_parameter<std::string>(key, "");
+        out = parse_node_ranges(s);
+        if (out.empty()) {
+          RCLCPP_INFO(get_logger(),
+            "%s is empty — in_%s_zone will always be false.",
+            key, zone_name);
+        } else {
+          std::ostringstream oss;
+          for (const auto& r : out) {
+            oss << "[" << r.first << "," << r.second << "] ";
+          }
+          RCLCPP_INFO(get_logger(), "%s: %s", key, oss.str().c_str());
+        }
+      };
+      load_zone_ranges("tunnel_node_ranges", tcfg.tunnel_node_ranges, "tunnel");
+      load_zone_ranges("fog_node_ranges",    tcfg.fog_node_ranges,    "fog");
+      load_zone_ranges("ramp_node_ranges",   tcfg.ramp_node_ranges,   "ramp");
+
+      path_progress_tracker_.set_config(tcfg);
+    }
 
     // patch 파라미터 (기존 obstacle_path_patcher.yaml 이식)
     patch_target_offset_m_     = declare_parameter<double>("patch_target_offset_m",     0.34);
@@ -463,9 +653,6 @@ public:
     RCLCPP_INFO(get_logger(), "global_planning node started.");
     RCLCPP_INFO(get_logger(), "planning_mode=%s",
                 planning_mode_str_.c_str());
-    if (planning_mode_ == PlanningMode::Local) {
-      RCLCPP_INFO(get_logger(), "planning_mode=local: global/local path switching enabled by lane change topics.");
-    }
     if (planning_mode_ == PlanningMode::Parking) {
       RCLCPP_INFO(get_logger(), "planning_mode=parking: parking mode active.");
     }
@@ -483,7 +670,7 @@ public:
     RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
     RCLCPP_INFO(get_logger(), "Publish: %s, %s (frame=%s)",
                 GLOBAL_PATH_TOPIC.c_str(), CONTROL_PATH_TOPIC.c_str(), FRAME_ID.c_str());
-    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch), /in_lane_change_zone");
+    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch). Publish: /zone_states (5-zone owner).");
     RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
                 start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(
@@ -511,14 +698,8 @@ public:
       default_start_match_dist_m_,
       default_connector_merge_dist_m_,
       default_connector_trim_search_dist_m_);
-    RCLCPP_INFO(get_logger(), "local mode topics: local_path=%s lane_start=%s lane_return=%s",
-                local_path_topic_.c_str(),
-                lane_change_started_topic_.c_str(),
-                lane_return_completed_topic_.c_str());
     RCLCPP_INFO(get_logger(), "parking mode topics: enter=%s exit=%s",
                 parking_mode_enter_topic_.c_str(), parking_mode_exit_topic_.c_str());
-    RCLCPP_INFO(get_logger(), "lane-change path switch: %s",
-                enable_lane_change_switch_ ? "enabled" : "disabled");
     RCLCPP_INFO(get_logger(),
                 "Turn constraint: max_turn_deg=%.1f backtrack=%s penalty=%.2f",
                 max_turn_deg_, forbid_backtrack_ ? "true" : "false", turn_penalty_);
@@ -528,7 +709,6 @@ private:
   enum class PlanningMode {
     Default,
     ClickNode,
-    Local,
     Parking
   };
 
@@ -537,7 +717,6 @@ private:
     switch (m) {
       case PlanningMode::Default: return "default";
       case PlanningMode::ClickNode: return "click_node";
-      case PlanningMode::Local: return "local";
       case PlanningMode::Parking: return "parking";
       default: return "default";
     }
@@ -598,22 +777,12 @@ private:
       load_string(start_pose_topic_, {"planning_start_pose_topic", "start_pose_topic"});
       load_string(gps_topic_, {"planning_gps_topic", "gps_topic"});
       load_string(goal_topic_, {"planning_goal_topic", "goal_topic"});
-      load_string(local_path_topic_, {"planning_local_path_topic", "local_path_topic"});
-      load_string(
-        lane_change_started_topic_,
-        {"planning_lane_change_started_topic", "lane_change_started_topic"});
-      load_string(
-        lane_return_completed_topic_,
-        {"planning_lane_return_completed_topic", "lane_return_completed_topic"});
       load_string(
         parking_mode_enter_topic_,
         {"planning_parking_mode_enter_topic", "parking_mode_enter_topic"});
       load_string(
         parking_mode_exit_topic_,
         {"planning_parking_mode_exit_topic", "parking_mode_exit_topic"});
-      load_bool(
-        enable_lane_change_switch_,
-        {"planning_enable_lane_change_switch", "enable_lane_change_switch"});
       load_double(replan_rate_hz_, {"planning_replan_rate_hz", "replan_rate_hz"});
       load_bool(
         path_file_apply_smoothing_,
@@ -1245,7 +1414,7 @@ private:
     if (path.empty()) {
       RCLCPP_ERROR(
         get_logger(),
-        "default_path_file is empty (planning_mode=default/local/parking). "
+        "default_path_file is empty (planning_mode=default/parking). "
         "Set 'planning_default_path_file' in config.yaml.");
       return false;
     }
@@ -1466,9 +1635,7 @@ private:
     map_tf_initialized_ = false;
     map_odom_published_ = false;
     graph_loaded_ = true;
-    if (!local_active_) {
-      set_active_path_from_global();
-    }
+    set_active_path_from_global();
 
     RCLCPP_INFO(get_logger(), "Loaded default path file: %s (raw=%zu -> poses=%zu, smooth=%s)",
                 path.c_str(), raw_pts.size(), cached_path_.poses.size(), applied_smoothing.c_str());
@@ -1491,9 +1658,6 @@ private:
     }
     if (m == "click_node" || m == "clicknode" || m == "click") {
       return PlanningMode::ClickNode;
-    }
-    if (m == "local") {
-      return PlanningMode::Local;
     }
     if (m == "parking" || m == "park") {
       return PlanningMode::Parking;
@@ -1771,10 +1935,10 @@ private:
     selected_path_ = nav_msgs::msg::Path{};
     selected_edge_ids_.clear();
     selected_node_ids_.clear();
-    local_active_ = false;
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
+    connector_offset_idx_ = 0;
   }
 
   bool resolve_default_entry_start_pose(geometry_msgs::msg::PoseStamped& out_pose) const
@@ -1815,7 +1979,8 @@ private:
 
   bool combine_entry_path_with_default(
     const geometry_msgs::msg::PoseStamped& start_pose,
-    const nav_msgs::msg::Path& connector_path)
+    const nav_msgs::msg::Path& connector_path,
+    const std::vector<int>& connector_node_ids)
   {
     if (cached_path_.poses.size() < 2) {
       return false;
@@ -1825,6 +1990,9 @@ private:
     merged.header.frame_id = cached_path_.header.frame_id;
     merged.header.stamp = now();
     merged.poses.reserve(
+      connector_path.poses.size() + cached_path_.poses.size() + 2);
+    std::vector<int> merged_node_ids;
+    merged_node_ids.reserve(
       connector_path.poses.size() + cached_path_.poses.size() + 2);
 
     geometry_msgs::msg::PoseStamped start_ps = start_pose;
@@ -1864,17 +2032,21 @@ private:
                      ps.pose.position.x,
                      ps.pose.position.y) > 1e-6) {
             merged.poses.push_back(ps);
+            // start_seg 보간점은 graphML 외부 → -1 sentinel.
+            merged_node_ids.push_back(-1);
           }
         }
       };
 
     if (connector_path.poses.empty()) {
       merged.poses.push_back(start_ps);
+      merged_node_ids.push_back(-1);
     } else {
       append_linear_segment(start_ps, connector_path.poses.front());
     }
 
-    for (auto ps : connector_path.poses) {
+    for (size_t i = 0; i < connector_path.poses.size(); ++i) {
+      auto ps = connector_path.poses[i];
       ps.header = merged.header;
       if (!merged.poses.empty() &&
           dist2d(merged.poses.back().pose.position.x,
@@ -1884,6 +2056,9 @@ private:
         continue;
       }
       merged.poses.push_back(ps);
+      const int nid =
+        (i < connector_node_ids.size()) ? connector_node_ids[i] : -1;
+      merged_node_ids.push_back(nid);
     }
 
     size_t default_begin = 0;
@@ -1899,20 +2074,35 @@ private:
       auto ps = cached_path_.poses[i];
       ps.header = merged.header;
       merged.poses.push_back(ps);
+      const int nid =
+        (i < cached_node_ids_.size()) ? cached_node_ids_[i] : -1;
+      merged_node_ids.push_back(nid);
     }
 
     if (merged.poses.size() < 2) {
       return false;
     }
 
+    if (merged_node_ids.size() != merged.poses.size()) {
+      RCLCPP_ERROR(
+        get_logger(),
+        "combine_entry_path_with_default: node_id size mismatch (poses=%zu node_ids=%zu). fallback to clear().",
+        merged.poses.size(), merged_node_ids.size());
+      merged_node_ids.clear();
+    }
+
     selected_path_ = std::move(merged);
     selected_edge_ids_.clear();
-    selected_node_ids_.clear();
-    local_active_ = false;
+    selected_node_ids_ = std::move(merged_node_ids);
     default_connector_active_ = true;
     default_connector_activation_stamp_ = now();
     default_connector_activation_stamp_valid_ = true;
     default_connector_fresh_pose_updates_ = 0;
+    // selected_path_ 안에서 cached_path_ 시작 인덱스. 이후 connector 절단 시
+    // patch nearest search 의 lower bound 로 사용된다.
+    connector_offset_idx_ = (selected_path_.poses.size() > cached_path_.poses.size())
+                              ? (selected_path_.poses.size() - cached_path_.poses.size())
+                              : 0;
     return true;
   }
 
@@ -1978,7 +2168,15 @@ private:
       first_default.header = direct_connector.header;
       direct_connector.poses.push_back(first_default);
 
-      if (!combine_entry_path_with_default(start_pose, direct_connector)) {
+      // direct_connector 는 cached_path_ 의 첫 점만 1 개 담음 → node_id 도 cached_node_ids_[0].
+      std::vector<int> direct_connector_node_ids;
+      if (!cached_node_ids_.empty()) {
+        direct_connector_node_ids.push_back(cached_node_ids_.front());
+      } else {
+        direct_connector_node_ids.push_back(-1);
+      }
+
+      if (!combine_entry_path_with_default(start_pose, direct_connector, direct_connector_node_ids)) {
         RCLCPP_WARN(
           get_logger(),
           "default mode: failed to build direct connector to default path start. fallback to default path.");
@@ -1996,7 +2194,7 @@ private:
       return true;
     }
 
-    if (!combine_entry_path_with_default(start_pose, connector_path)) {
+    if (!combine_entry_path_with_default(start_pose, connector_path, connector_node_ids)) {
       RCLCPP_WARN(
         get_logger(),
         "default mode: failed to combine connector path with default path. fallback to default path.");
@@ -2046,11 +2244,19 @@ private:
       return;
     }
 
-    set_active_path_from_global();
+    // selected_path_ 통째 교체하지 않음 — control 측 size_changed reseed 회피.
+    // selected_path_ = [connector + cached] 그대로 유지하면 control_path size 가
+    // 불변이라 last_nearest_idx_/last_target_idx_ 가 연속 갱신되어 lookahead 끊김
+    // 없음. connector 부분 (selected_path_[0..connector_offset_idx_-1]) 은 차량이
+    // 이미 통과 → windowed forward search 영향 0. patch nearest search 만
+    // connector_offset_idx_ 로 lower bound 적용 (build_local_patch_from_locked).
+    default_connector_active_ = false;
+    default_connector_activation_stamp_valid_ = false;
+    default_connector_fresh_pose_updates_ = 0;
     RCLCPP_INFO(
       get_logger(),
-      "default mode: switched from connector path back to default path near path start dist=%.3f",
-      d);
+      "default mode: connector merge confirmed (size unchanged, connector_offset=%zu) dist=%.3f",
+      connector_offset_idx_, d);
   }
 
   void prepare_default_mode_entry_resolution()
@@ -2062,6 +2268,7 @@ private:
     default_connector_resolved_ = false;
     default_connector_active_ = false;
     default_path_start_node_id_.clear();
+    connector_offset_idx_ = 0;
 
     geometry_msgs::msg::PoseStamped start_pose;
     if (!resolve_default_entry_start_pose(start_pose)) {
@@ -2104,9 +2311,7 @@ private:
     cached_edge_ids_ = std::move(edge_ids);
     cached_node_ids_ = std::move(node_ids_dense);
     graph_loaded_ = true;
-    if (!local_active_) {
-      set_active_path_from_global();
-    }
+    set_active_path_from_global();
 
     path_start_ = start_raw;
     path_start_valid_ = true;
@@ -2317,10 +2522,11 @@ private:
     selected_path_ = cached_path_;
     selected_edge_ids_ = cached_edge_ids_;
     selected_node_ids_ = cached_node_ids_;
-    local_active_ = false;
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
+    // selected_path_ 가 cached 만이라 connector 영역 없음.
+    connector_offset_idx_ = 0;
   }
 
   bool nearest_path_index_from_pose(const nav_msgs::msg::Path& path,
@@ -2419,55 +2625,12 @@ private:
     } else {
       selected_node_ids_.clear();
     }
-    local_active_ = false;
     default_connector_active_ = false;
     default_connector_activation_stamp_valid_ = false;
     default_connector_fresh_pose_updates_ = 0;
+    connector_offset_idx_ = 0;
     RCLCPP_INFO(get_logger(), "Switched to global path from nearest index=%zu/%zu",
                 idx, cached_path_.poses.size());
-  }
-
-  void set_active_path_from_local()
-  {
-    if (!local_path_valid_ || local_path_cache_.poses.size() < 2) {
-      RCLCPP_WARN(get_logger(), "Local path is not ready. keep global path.");
-      return;
-    }
-    selected_path_ = local_path_cache_;
-    selected_edge_ids_ = local_edge_ids_;
-    selected_node_ids_ = local_node_ids_;
-    local_active_ = true;
-    default_connector_active_ = false;
-    RCLCPP_INFO(get_logger(), "Switched to local path. poses=%zu", selected_path_.poses.size());
-  }
-
-  void on_local_path(const nav_msgs::msg::Path::SharedPtr msg)
-  {
-    if (!msg || msg->poses.size() < 2) {
-      return;
-    }
-    local_path_cache_ = *msg;
-    local_path_valid_ = true;
-
-    local_edge_ids_.clear();
-    local_node_ids_.clear();
-    std::vector<NodeXY> pts;
-    pts.reserve(local_path_cache_.poses.size());
-    for (const auto& ps : local_path_cache_.poses) {
-      pts.push_back(NodeXY{ps.pose.position.x, ps.pose.position.y});
-    }
-    if (load_graph_index_only_safe(graphml_path_)) {
-      std::vector<int> raw_edge_ids;
-      std::vector<int> raw_node_ids;
-      if (infer_raw_ids_from_graph(pts, raw_edge_ids, raw_node_ids)) {
-        local_edge_ids_ = std::move(raw_edge_ids);
-        local_node_ids_ = std::move(raw_node_ids);
-      }
-    }
-
-    if (enable_lane_change_switch_ && lane_change_active_) {
-      set_active_path_from_local();
-    }
   }
 
   // 즉시 /control_path 발행 (on_timer 2Hz 주기 대기 없이). on_patch_path 콜백과
@@ -2640,17 +2803,6 @@ private:
     return h;
   }
 
-  void on_in_lane_change_zone(const std_msgs::msg::Bool::SharedPtr msg)
-  {
-    if (!msg) return;
-    in_lane_change_zone_ = msg->data;
-    // Zone 상태는 "새 patch 생성 여부"에만 영향. 이미 활성 중인 patch는
-    // patch_completed / lock_lost / min_hold로 자연 완료까지 유지.
-    // 이전에 zone_exited 즉시 clear를 넣었는데, BFMC 좁은 zone 구간에서
-    // 감지 직후 zone을 빠르게 통과하면 patch가 수 십 ms 만에 꺼지는
-    // 회귀를 만들어 제거. 기존 obstacle_path_patcher.py도 동일 정책.
-  }
-
   void on_locked_obstacle(const seame_msgs::msg::ObstacleState::SharedPtr msg)
   {
     if (!msg) return;
@@ -2714,8 +2866,13 @@ private:
     const auto& base = selected_path_;  // connector/cached 반영된 active 경로
     if (base.poses.size() < 2) return false;
 
-    size_t ego_idx = 0;
-    if (!nearest_path_index_from_pose(base, latest_start_pose_.value(), 0, ego_idx)) {
+    // connector 절단 후엔 nearest search 가 connector 영역 (0..connector_offset_idx_-1)
+    // 로 점프하는 것을 차단. closed loop 트랙에서 path_start ≈ path_end 라 차량이
+    // cached 끝쯤일 때 nearest 가 connector 시작 인덱스로 떨어질 수 있음.
+    const size_t patch_search_min =
+      default_connector_active_ ? 0 : connector_offset_idx_;
+    size_t ego_idx = patch_search_min;
+    if (!nearest_path_index_from_pose(base, latest_start_pose_.value(), patch_search_min, ego_idx)) {
       return false;
     }
 
@@ -2961,36 +3118,6 @@ private:
     publish_control_path_now();
   }
 
-  void on_lane_change_started(const std_msgs::msg::Bool::SharedPtr msg)
-  {
-    if (!msg || !msg->data) return;
-    if (!enable_lane_change_switch_) return;
-    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) return;
-    if (planning_mode_ != PlanningMode::Local) {
-      pre_lane_change_mode_ = planning_mode_;
-      set_runtime_planning_mode(PlanningMode::Local);
-      RCLCPP_INFO(get_logger(), "lane_change_started=true -> runtime planning_mode switched to local");
-    }
-    lane_change_active_ = true;
-    set_active_path_from_local();
-  }
-
-  void on_lane_return_completed(const std_msgs::msg::Bool::SharedPtr msg)
-  {
-    if (!msg || !msg->data) return;
-    if (!enable_lane_change_switch_) return;
-    if (planning_mode_ == PlanningMode::ClickNode || planning_mode_ == PlanningMode::Parking) return;
-    lane_change_active_ = false;
-    set_active_path_global_trimmed_from_pose();
-    if (pre_lane_change_mode_.has_value()) {
-      set_runtime_planning_mode(pre_lane_change_mode_.value());
-      RCLCPP_INFO(get_logger(),
-                  "lane_return_completed=true -> runtime planning_mode restored to %s",
-                  planning_mode_str_.c_str());
-      pre_lane_change_mode_.reset();
-    }
-  }
-
   void on_parking_mode_enter(const std_msgs::msg::Bool::SharedPtr msg)
   {
     if (!msg || !msg->data) return;
@@ -2998,7 +3125,6 @@ private:
 
     pre_parking_mode_ = planning_mode_;
     set_runtime_planning_mode(PlanningMode::Parking);
-    lane_change_active_ = false;
     const std::string& parking_path = path_file_for_mode(PlanningMode::Parking);
     if (!load_default_path_safe(parking_path)) {
       RCLCPP_WARN(get_logger(),
@@ -3021,7 +3147,6 @@ private:
       return;
     }
 
-    lane_change_active_ = false;
     const PlanningMode restore_mode =
       pre_parking_mode_.has_value() ? pre_parking_mode_.value() : PlanningMode::Default;
     if (restore_mode == PlanningMode::ClickNode) {
@@ -3059,6 +3184,31 @@ private:
                 planning_mode_str_.c_str());
   }
 
+  // "151 163 165 176 ..." (whitespace/comma 구분, pair 단위) → vector<pair<int,int>>
+  static std::vector<std::pair<int, int>> parse_node_ranges(const std::string& s)
+  {
+    std::vector<std::pair<int, int>> ranges;
+    std::vector<int> tokens;
+    std::string buf;
+    buf.reserve(s.size());
+    for (char c : s) {
+      if (c == ',' || c == '\n' || c == '\t' || c == '\r') buf.push_back(' ');
+      else buf.push_back(c);
+    }
+    std::istringstream iss(buf);
+    int v;
+    while (iss >> v) tokens.push_back(v);
+    if (tokens.size() % 2 != 0) {
+      tokens.pop_back();  // trailing odd token discarded
+    }
+    for (size_t i = 0; i + 1 < tokens.size(); i += 2) {
+      int a = tokens[i], b = tokens[i + 1];
+      if (a > b) std::swap(a, b);
+      ranges.emplace_back(a, b);
+    }
+    return ranges;
+  }
+
   void on_start_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
   {
     if (!msg) return;
@@ -3077,6 +3227,28 @@ private:
         prepare_default_mode_entry_resolution();
       }
       maybe_finish_default_entry_connector();
+    }
+
+    // Zone 계산 + 발행 (edge_tracker 흡수). on_timer 가 cached_path_ 변경 시
+    // path_progress_tracker_.set_path 를 호출해 둠.
+    if (!path_progress_tracker_.empty()) {
+      const auto res = path_progress_tracker_.on_pose(
+        msg->pose.position.x, msg->pose.position.y);
+      in_lane_change_zone_ = res.in_lane_change_zone;
+      in_highway_zone_ = res.in_highway_zone;
+      in_tunnel_zone_ = res.in_tunnel_zone;
+      in_fog_zone_ = res.in_fog_zone;
+      in_ramp_zone_ = res.in_ramp_zone;
+
+      seame_msgs::msg::ZoneStates zs;
+      zs.header.stamp = msg->header.stamp;
+      zs.header.frame_id = "map";
+      zs.in_lane_change_zone = res.in_lane_change_zone;
+      zs.in_highway_zone     = res.in_highway_zone;
+      zs.in_tunnel_zone      = res.in_tunnel_zone;
+      zs.in_fog_zone         = res.in_fog_zone;
+      zs.in_ramp_zone        = res.in_ramp_zone;
+      zone_states_pub_->publish(zs);
     }
   }
 
@@ -3314,16 +3486,40 @@ private:
     //     stamp refresh + late subscriber 대응용 안전망.
     publish_control_path_now();
 
-    // ─── 3) edge/node ids — cached_path_ 기준 (/global_path와 index 정합성) ───
-    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
-      std_msgs::msg::Int32MultiArray edge_ids_msg;
-      edge_ids_msg.data = cached_edge_ids_;
-      edge_ids_pub_->publish(edge_ids_msg);
+    // ─── 3) PathProgressTracker 갱신 — selected_path_ 우선, cached fallback ───
+    //     selected_path_ 가 connector + cached 합쳐진 경우, selected_node_ids_ 도
+    //     동기화되어 있으면 selected 사용 → connector 위에서 ego 의 실제 위치
+    //     기준으로 zone 판정. 그렇지 않으면 cached 로 fallback.
+    const bool selected_usable =
+      (!selected_path_.poses.empty() &&
+       !selected_node_ids_.empty() &&
+       selected_node_ids_.size() == selected_path_.poses.size());
+    const bool cached_usable =
+      (!cached_path_.poses.empty() &&
+       !cached_node_ids_.empty() &&
+       cached_node_ids_.size() == cached_path_.poses.size());
+
+    const nav_msgs::msg::Path* src_path = nullptr;
+    const std::vector<int>* src_node_ids = nullptr;
+    if (selected_usable) {
+      src_path = &selected_path_;
+      src_node_ids = &selected_node_ids_;
+    } else if (cached_usable) {
+      src_path = &cached_path_;
+      src_node_ids = &cached_node_ids_;
     }
-    if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
-      std_msgs::msg::Int32MultiArray node_ids_msg;
-      node_ids_msg.data = cached_node_ids_;
-      node_ids_pub_->publish(node_ids_msg);
+
+    if (src_path != nullptr) {
+      const uint64_t src_uid = compute_path_uid(*src_path);
+      if (src_uid != path_progress_tracker_uid_) {
+        path_progress_tracker_uid_ = src_uid;
+        std::vector<geometry_msgs::msg::Point> pts;
+        pts.reserve(src_path->poses.size());
+        for (const auto& ps : src_path->poses) {
+          pts.push_back(ps.pose.position);
+        }
+        path_progress_tracker_.set_path(pts, *src_node_ids);
+      }
     }
   }
 
@@ -3375,13 +3571,13 @@ private:
   nav_msgs::msg::Path selected_path_;
   std::vector<int> selected_edge_ids_;
   std::vector<int> selected_node_ids_;
-  nav_msgs::msg::Path local_path_cache_;
-  std::vector<int> local_edge_ids_;
-  std::vector<int> local_node_ids_;
-  bool local_path_valid_{false};
-  bool lane_change_active_{false};
-  bool local_active_{false};
   size_t global_resume_min_index_{0};
+
+  // selected_path_ 안에서 cached_path_ 가 시작되는 인덱스 (connector merge 후 갱신).
+  // connector 절단 시 selected_path_ 를 통째 교체하는 대신 size 를 유지하기 위해
+  // 이 offset 으로 patch nearest search 의 lower bound 를 잡는다. closed loop 트랙
+  // (path_start ≈ path_end) 에서 nearest 가 connector 영역으로 점프하는 것을 차단.
+  size_t connector_offset_idx_{0};
 
   // patch path state — in-process patch 생성 (obstacle_path_patcher.py에서 이전됨).
   // locked_obstacle_state를 직접 구독해 selected_path_ 위에 window shift 적용.
@@ -3422,17 +3618,24 @@ private:
   std::string patch_clear_reason_;
   std::optional<std::pair<size_t, size_t>> prev_patched_range_;
 
-  // locked_obstacle + zone 구독 (in-process patch용)
+  // locked_obstacle + zone (in-process patch용). zone 은 path_progress_tracker_
+  // 가 매 pose 마다 갱신.
   seame_msgs::msg::ObstacleState::SharedPtr latest_locked_obstacle_;
   rclcpp::Time last_locked_obstacle_stamp_{0, 0, RCL_ROS_TIME};
   bool in_lane_change_zone_{false};
+  bool in_highway_zone_{false};
+  bool in_tunnel_zone_{false};
+  bool in_fog_zone_{false};
+  bool in_ramp_zone_{false};
+
+  // PathProgressTracker (edge_tracker 흡수)
+  PathProgressTracker path_progress_tracker_;
+  uint64_t path_progress_tracker_uid_{0};
 
   // selected_path_ uid (교체 감지)
   uint64_t selected_path_uid_{0};
 
-  std::optional<PlanningMode> pre_lane_change_mode_;
   std::optional<PlanningMode> pre_parking_mode_;
-  bool enable_lane_change_switch_{false};
   bool map_tf_initialized_{false};
   double map_tf_x_{0.0};
   double map_tf_y_{0.0};
@@ -3471,9 +3674,6 @@ private:
   bool publish_start_goal_markers_{true};
   std::string start_pose_topic_{"/global_pose"};
   std::string goal_topic_{"/global_planning/goal_node_id"};
-  std::string local_path_topic_{"/local_path"};
-  std::string lane_change_started_topic_{"/lane_change_started"};
-  std::string lane_return_completed_topic_{"/lane_return_completed"};
   std::string parking_mode_enter_topic_{"/parking/mode_enter"};
   std::string parking_mode_exit_topic_{"/parking/mode_exit"};
   double replan_rate_hz_{0.0};
@@ -3504,23 +3704,18 @@ private:
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
-  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr edge_ids_pub_;
-  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr node_ids_pub_;
+  rclcpp::Publisher<seame_msgs::msg::ZoneStates>::SharedPtr zone_states_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr start_pose_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr gps_pose_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr goal_sub_;
-  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr local_path_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_change_started_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr lane_return_completed_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_mode_exit_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   // /planning/patch_path 구독은 제거됨. global_planning이 locked_obstacle을 직접 구독해
   // in-process로 patch를 생성하므로 외부 patcher 노드가 더 이상 필요 없음.
   rclcpp::Subscription<seame_msgs::msg::ObstacleState>::SharedPtr locked_obstacle_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr in_lane_change_zone_sub_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;

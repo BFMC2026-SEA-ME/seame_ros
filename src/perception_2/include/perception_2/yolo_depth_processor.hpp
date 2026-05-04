@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +30,8 @@ public:
     std::string repr_mode_used{"median"};
     cv::Rect roi;
     size_t samples{0};
+    size_t masked_pixels{0};
+    float rough_z{std::numeric_limits<float>::quiet_NaN()};
   };
 
   explicit YoloDepthProcessor(const YoloFusionConfig & cfg);
@@ -38,7 +41,15 @@ public:
     const cv::Mat & depth,
     const cv::Rect & box,
     int min_samples,
-    double fx, double fy, double cx, double cy);
+    double fx, double fy, double cx, double cy,
+    const cv::Mat * owner_z = nullptr,
+    float my_rough_z = std::numeric_limits<float>::quiet_NaN(),
+    float margin_m = 0.0f);
+  float estimate_rough_depth(
+    const cv::Mat & depth,
+    const cv::Rect & box,
+    float center_roi_ratio = 0.5f,
+    float lower_percentile = 0.30f) const;
   int min_samples_for_class(int class_id) const;
 
 private:

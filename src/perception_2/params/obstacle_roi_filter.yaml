@@ -37,32 +37,28 @@ obstacle_roi_filter:
     # legacy aliases (kept for backward compatibility)
     path_topic: ""
     fallback_path_topic: /global_path
-    path_tracking_state_topic: /path_tracking_state
-    # Zone SSOT: edge_tracker가 발행하는 /in_lane_change_zone (Bool)을 우선 사용.
-    # 빈 문자열로 설정하면 PathTrackingState.in_lane_change_zone fallback.
-    lane_change_zone_bool_topic: /in_lane_change_zone
-    lane_change_zone_bool_timeout_sec: 0.5
+    # Zone SSOT: global_planning 이 발행하는 /zone_states (seame_msgs/ZoneStates).
+    # 5 zone (lane_change/highway/tunnel/fog/ramp) 통합 메시지 단일 source.
+    zone_states_topic: /zone_states
+    zone_states_timeout_sec: 0.5
     control_lookahead_state_topic: /control/lookahead_state
     pf_pose_topic: /global_pose
     traffic_color_topic: /traffic_color_nearest
 
     # behavior / timing
+    # projection 하는 길이
     use_path_roi: true
     near_path_enabled: true
     near_path_backtrack_m: 0.5
-    near_path_forward_m: 6.0
+    near_path_forward_m: 4.0
     near_path_resample_ds: 0.05
     near_path_min_span_m: 0.8
-    use_path_state_progress: false
-    use_control_lookahead_reference: true
+    # /control/lookahead_state publisher 부재 (global_control이 발행 안 함). 활성화 시 dead sub.
+    use_control_lookahead_reference: false
     control_lookahead_state_timeout_sec: 0.15
     control_lookahead_require_tracking_mode: true
     control_target_corridor_enable: false
     control_target_corridor_margin_m: 0.25
-    path_state_timeout_sec: 0.50
-    path_state_max_distance_to_path_m: 0.35
-    path_state_max_s_deviation_m: 2.0
-    path_state_force_path_index_progress: false
     progress_regression_reset_m: 0.30
     detections_timeout_sec: 0.8
     publish_rate_hz: 20.0
@@ -109,14 +105,14 @@ obstacle_roi_filter:
     car_min_s_ahead_m: 0.15
     car_blocking_s_max_m: 1.2
     # stop 트리거 거리. ego 기준 이 거리 이내일 때만 정지. blocking(lane_change) 창의 부분집합.
-    car_stop_s_max_m: 0.8
+    car_stop_s_max_m: 0.6
     car_require_forward_detection: true
     car_min_forward_x_m: 0.05
     car_current_lane_half_width_m: 0.14
     car_blocking_confirm_frames: 1
     car_projection_use_path_order: true
     car_projection_backtrack_m: 0.20
-    car_projection_forward_m: 6.00
+    car_projection_forward_m: 4.00
     car_lane_hysteresis_m: 0.01
 
     # confirmation / holding
@@ -136,8 +132,8 @@ obstacle_roi_filter:
     blocking_count_hold_sec: 0.40
     # Point-ROI Trigger: 감지 miss 시 locked_obstacle 상태를 유지할 시간(초).
     # 이 시간 동안은 ID 끊김 없이 Patch/Stop을 유지한다.
-    obstacle_hold_sec: 4.0
-    # lane_change_started 이후 이 시간 동안 car_blocking_window 기반 blocking 판정을 억제
+    obstacle_hold_sec: 1.0
+    # lane_change 발생 직후 이 시간 동안 car_blocking_window 기반 blocking 판정을 억제
     blocking_suppress_after_lane_change_sec: 8.0
     blocking_vehicle_stop_outside_zone_enabled: true
     locked_obstacle_candidate_s_max: 1.0
@@ -149,8 +145,10 @@ obstacle_roi_filter:
 
     # target speeds cm/s
     cruise_target_speed: 35.0
-    crosswalk_target_speed: 20.0
+    crosswalk_target_speed: 15.0
     highway_target_speed: 45.0
+    follow_target_speed: 15.0
+    car_follow_enabled: true
 
     # /parking/sign (std_msgs/Bool) oneshot 발행. 미션 노드 트리거용.
     # subscriber QoS: TRANSIENT_LOCAL + RELIABLE + depth=1 (latched)
@@ -160,7 +158,7 @@ obstacle_roi_filter:
 
     # roi event publish
     detection_event_cooldown_sec: 6.0
-    detection_event_pos_quant_m: 0.12
+    detection_event_pos_quant_m: 0.18
     detection_event_neighbor_cells: 1
 
     # pose sync for detection stamp

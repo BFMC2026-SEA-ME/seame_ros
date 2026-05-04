@@ -158,15 +158,27 @@ YoloDepthProcessor::DepthResult YoloDepthProcessor::estimate(
   const cv::Mat & depth,
   const cv::Rect & box,
   int min_samples,
-  double fx, double fy, double cx, double cy)
+  double fx, double fy, double cx, double cy,
+  const cv::Mat * owner_z,
+  float my_rough_z,
+  float margin_m)
 {
   DepthResult result;
+  result.rough_z = my_rough_z;
   if (depth.empty()) {
     return result;
   }
   if (fx <= 1e-6 || fy <= 1e-6) {
     return result;
   }
+
+  const bool occlusion_active =
+    owner_z != nullptr &&
+    !owner_z->empty() &&
+    owner_z->type() == CV_32FC1 &&
+    owner_z->cols == depth.cols &&
+    owner_z->rows == depth.rows &&
+    std::isfinite(my_rough_z);
 
   const cv::Rect clipped = box & cv::Rect(0, 0, depth.cols, depth.rows);
   if (clipped.area() <= 0) {
@@ -245,6 +257,14 @@ YoloDepthProcessor::DepthResult YoloDepthProcessor::estimate(
       candidate_sample_indices_.push_back(static_cast<int>(depths_.size() - 1));
     };
 
+  auto skip_by_occlusion = [&](int u, int v) -> bool {
+      if (!occlusion_active) {
+        return false;
+      }
+      const float owner = owner_z->at<float>(v, u);
+      return (owner + margin_m) < my_rough_z;
+    };
+
   if (depth.type() == CV_16UC1) {
     for (int v = roi.y; v < roi.y + roi.height; v += step) {
       const uint16_t * row = depth.ptr<uint16_t>(v);
@@ -254,9 +274,14 @@ YoloDepthProcessor::DepthResult YoloDepthProcessor::estimate(
           continue;
         }
         const float z = raw * depth_scale_;
-        if (z >= min_depth_m_ && z <= max_depth_m_) {
-          process_sample(u, v, z);
+        if (z < min_depth_m_ || z > max_depth_m_) {
+          continue;
         }
+        if (skip_by_occlusion(u, v)) {
+          ++result.masked_pixels;
+          continue;
+        }
+        process_sample(u, v, z);
       }
     }
   } else if (depth.type() == CV_32FC1) {
@@ -264,9 +289,14 @@ YoloDepthProcessor::DepthResult YoloDepthProcessor::estimate(
       const float * row = depth.ptr<float>(v);
       for (int u = roi.x; u < roi.x + roi.width; u += step) {
         const float z = row[u];
-        if (z >= min_depth_m_ && z <= max_depth_m_) {
-          process_sample(u, v, z);
+        if (z < min_depth_m_ || z > max_depth_m_) {
+          continue;
         }
+        if (skip_by_occlusion(u, v)) {
+          ++result.masked_pixels;
+          continue;
+        }
+        process_sample(u, v, z);
       }
     }
   }
@@ -337,4 +367,75 @@ YoloDepthProcessor::DepthResult YoloDepthProcessor::estimate(
   result.repr_mode_used = "base_x_repeated_min";
   result.valid = true;
   return result;
+}
+
+float YoloDepthProcessor::estimate_rough_depth(
+  const cv::Mat & depth,
+  const cv::Rect & box,
+  float center_roi_ratio,
+  float lower_percentile) const
+{
+  const float NaN = std::numeric_limits<float>::quiet_NaN();
+  if (depth.empty()) {
+    return NaN;
+  }
+  const cv::Rect clipped = box & cv::Rect(0, 0, depth.cols, depth.rows);
+  if (clipped.area() <= 0) {
+    return NaN;
+  }
+
+  const float c = std::clamp(center_roi_ratio, 0.1f, 1.0f);
+  const int rw = std::max(2, static_cast<int>(clipped.width * c));
+  const int rh = std::max(2, static_cast<int>(clipped.height * c));
+  const int rx = clipped.x + clipped.width / 2 - rw / 2;
+  const int ry = clipped.y + clipped.height / 2 - rh / 2;
+  const cv::Rect roi =
+    cv::Rect(rx, ry, rw, rh) & cv::Rect(0, 0, depth.cols, depth.rows);
+  if (roi.area() <= 0) {
+    return NaN;
+  }
+
+  const int step = std::max(1, std::min(roi.width, roi.height) / 12);
+  std::vector<float> values;
+  values.reserve(256);
+
+  if (depth.type() == CV_16UC1) {
+    for (int v = roi.y; v < roi.y + roi.height; v += step) {
+      const uint16_t * row = depth.ptr<uint16_t>(v);
+      for (int u = roi.x; u < roi.x + roi.width; u += step) {
+        const uint16_t raw = row[u];
+        if (raw == 0U) {
+          continue;
+        }
+        const float z = raw * depth_scale_;
+        if (z >= min_depth_m_ && z <= max_depth_m_) {
+          values.push_back(z);
+        }
+      }
+    }
+  } else if (depth.type() == CV_32FC1) {
+    for (int v = roi.y; v < roi.y + roi.height; v += step) {
+      const float * row = depth.ptr<float>(v);
+      for (int u = roi.x; u < roi.x + roi.width; u += step) {
+        const float z = row[u];
+        if (z >= min_depth_m_ && z <= max_depth_m_) {
+          values.push_back(z);
+        }
+      }
+    }
+  } else {
+    return NaN;
+  }
+
+  constexpr size_t kMinRoughSamples = 8;
+  if (values.size() < kMinRoughSamples) {
+    return NaN;
+  }
+
+  const float p = std::clamp(lower_percentile, 0.05f, 0.95f);
+  const size_t k = std::min(
+    values.size() - 1,
+    static_cast<size_t>(static_cast<float>(values.size()) * p));
+  std::nth_element(values.begin(), values.begin() + k, values.end());
+  return values[k];
 }

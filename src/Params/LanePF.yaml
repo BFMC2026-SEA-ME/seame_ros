@@ -20,20 +20,20 @@ LanePFLocalizer:
   # GPS 절대 위치를 PF 초기화/relocalization과 XY prior에 사용할지 여부와 관련 설정.
   use_gps: false
   gps_topic: "/gps"
-  gps_position_sigma_m: 0.25
-  gps_position_mix: 0.45
+  gps_position_sigma_m: 0.20
+  gps_position_mix: 0.50
   gps_future_tolerance_s: 0.10
-  gps_replay_lag_s: 0.75
-  gps_relocalize_dist_m: 0.80
+  gps_replay_lag_s: 0.55
+  gps_relocalize_dist_m: 0.40
   gps_relocalize_required_updates: 2
-  gps_relocalize_cooldown_s: 1.0
-  gps_drift_guard_dist_m: 0.60
-  gps_drift_guard_required_updates: 2
-  gps_drift_guard_cooldown_s: 0.25
-  gps_lane_hop_lateral_dist_m: 0.22
+  gps_relocalize_cooldown_s: 3.0
+  gps_drift_guard_dist_m: 0.30
+  gps_drift_guard_required_updates: 3
+  gps_drift_guard_cooldown_s: 1.5
+  gps_lane_hop_lateral_dist_m: 0.20
   gps_lane_hop_longitudinal_gate_m: 0.45
   gps_lane_hop_required_updates: 2
-  gps_lane_hop_cooldown_s: 0.20
+  gps_lane_hop_cooldown_s: 1.0
   gps_lane_hop_soft_reseed_fraction: 0.05
   gps_lane_hop_soft_reseed_sigma_m: 0.09
   gps_lane_hop_soft_reseed_yaw_sigma_deg: 8.0
@@ -43,8 +43,8 @@ LanePFLocalizer:
   gps_soft_reseed_sigma_m: 0.14
   gps_soft_reseed_yaw_sigma_deg: 9.0
   gps_soft_reseed_prior_mix: 0.92
-  gps_recovery_hold_s: 1.00
-  gps_recovery_prior_sigma_m: 0.18
+  gps_recovery_hold_s: 1.50
+  gps_recovery_prior_sigma_m: 0.20
   gps_recovery_prior_mix: 0.90
 
   # motion_*:
@@ -69,7 +69,7 @@ LanePFLocalizer:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
   lane_point_min_forward_x: 0.15
   lane_point_max_forward_x: 1.80
-  lane_point_max_abs_lateral_y: 0.40
+  lane_point_max_abs_lateral_y: 0.25
 
   # occ_high / occ_mid:
   # map occupancy를 해석할 때 사용할 임계값.
@@ -167,8 +167,8 @@ LanePFLocalizer:
   # use_odom_yaw_prior / odom_yaw_prior_*:
   # odom yaw를 보조 prior로 사용할지 여부와 강도.
   use_odom_yaw_prior: true
-  odom_yaw_prior_sigma_deg: 6.0
-  odom_yaw_prior_mix: 0.45
+  odom_yaw_prior_sigma_deg: 3.0
+  odom_yaw_prior_mix: 0.70
 
   # use_path_start_init_map_odom:
   # 시작 시 path 시작점을 기준으로 map->odom 초기 정렬을 할지 여부.
