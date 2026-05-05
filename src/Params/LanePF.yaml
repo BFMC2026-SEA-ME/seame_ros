@@ -2,7 +2,7 @@ LanePFLocalizer:
   # num_particles:
   # particle filter에서 유지할 particle 개수.
   # 값이 크면 안정적이지만 계산량이 늘어난다.
-  num_particles: 600
+  num_particles: 700
 
   # odom_topic:
   # 예측 단계에 사용할 odometry 입력 토픽.
