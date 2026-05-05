@@ -3803,8 +3803,8 @@ private:
         dominance = std::clamp((best_weight - second_weight) / best_weight, 0.0, 1.0);
       }
       const bool pf_confident = cluster_compact &&
-        (dominance >= cfg_.dominance_thresh) &&
-        (has_cluster_stats && cluster_mass >= cfg_.cluster_mass_thresh);
+        ((dominance >= cfg_.dominance_thresh) ||
+         (has_cluster_stats && cluster_mass >= cfg_.cluster_mass_thresh));
       const bool pf_bootstrap_ready = cluster_bootstrap_compact && (
         (dominance >= std::min(cfg_.dominance_thresh, 0.06)) ||
         (has_cluster_stats && cluster_mass >= std::min(cfg_.cluster_mass_thresh, 0.55)));
