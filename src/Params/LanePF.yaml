@@ -69,7 +69,7 @@ LanePFLocalizer:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
   lane_point_min_forward_x: 0.15
   lane_point_max_forward_x: 1.80
-  lane_point_max_abs_lateral_y: 0.25
+  lane_point_max_abs_lateral_y: 0.35
 
   # occ_high / occ_mid:
   # map occupancy를 해석할 때 사용할 임계값.
@@ -82,11 +82,11 @@ LanePFLocalizer:
 
   # likelihood_sigma:
   # lane point와 map이 얼마나 떨어져도 "맞는 편"으로 볼지 정하는 sigma.
-  likelihood_sigma: 0.050
+  likelihood_sigma: 0.025
 
   # likelihood_gain:
   # 점수 차이를 PF weight에 얼마나 강하게 반영할지 정하는 gain.
-  likelihood_gain: 5.0
+  likelihood_gain: 15.0
 
   # reset_on_weight_collapse:
   # particle weight가 완전히 붕괴했을 때 filter를 초기화할지 여부.
@@ -176,11 +176,9 @@ LanePFLocalizer:
 
   # path_start_init_*_offset:
   # path 시작점과 실제 차량 시작점 사이의 초기 오차를 수동 보정하는 값.
-  # bag 재생 시 실제 차량 heading이 path 시작 yaw(≈0°)에서 ~69° 차이나므로 보정.
-  # 실제 차량에서는 0.0으로 복원할 것.
   path_start_init_x_offset: 0.0
   path_start_init_y_offset: 0.0
-  path_start_init_yaw_offset: 1.204
+  path_start_init_yaw_offset: 0.0
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.
