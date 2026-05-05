@@ -102,7 +102,7 @@ planning_turn_penalty: 0.0
 # min_lookahead: 최저속도(min_speed)일 때 적용되는 lookahead [m]
 #   값 ↓ → 저속에서 경로를 가까이 보며 정밀 추종 (주차, 교차로)
 #   값 ↑ → 저속에서도 부드럽게 (과민 조향 방지)
-min_lookahead: 0.5
+min_lookahead: 0.47
 
 # max_lookahead: 최고속도(max_speed)일 때 적용되는 lookahead [m]
 #   값 ↑ → 고속에서 멀리 보며 안정적 추종
