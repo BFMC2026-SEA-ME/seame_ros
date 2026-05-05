@@ -2751,142 +2751,472 @@ private:
   
   void lane_callback(const LaneMsg::SharedPtr lane_msg)
   {
-    std::lock_guard<std::mutex> lock(pf_mutex_);
-
-    if (!particle_filter_.initialized() || !map_model_.has_map()) {
-      return;
-    }
-
-    if (!warned_lane_frame_ &&
-        !lane_msg->header.frame_id.empty() &&
-        lane_msg->header.frame_id != "base_link")
-    {
-      RCLCPP_WARN(
-        this->get_logger(),
-        "lane pointcloud frame is '%s' (expected 'base_link')",
-        lane_msg->header.frame_id.c_str());
-      warned_lane_frame_ = true;
-    }
-
-    if (!lane_buffer_.update(
-          *lane_msg,
-          cfg_.max_lane_points,
-          cfg_.lane_point_min_forward_x,
-          cfg_.lane_point_max_forward_x,
-          cfg_.lane_point_max_abs_lateral_y))
-    {
-      return;
-    }
-
     const rclcpp::Time lane_stamp(lane_msg->header.stamp);
     rclcpp::Time effective_lane_stamp = lane_stamp;
-    if (last_odom_valid_) {
-      const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
-      const double future_dt = (lane_stamp - latest_odom_stamp).seconds();
-      if (future_dt > 0.0 && future_dt <= lane_future_tolerance_s_) {
-        effective_lane_stamp = latest_odom_stamp;
-        if (cfg_.debug) {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(),
-            *this->get_clock(),
-            2000,
-            "Lane stamp is %.1f ms ahead of latest odom; clamping to odom time",
-            future_dt * 1000.0);
-        }
-      }
-    }
+    LaneParticleFilter measurement_filter;
+    rclcpp::Time measurement_stamp;
+    rclcpp::Time target_pf_stamp;
+    LanePFMapModel local_map_model;
+    std::vector<LanePointView::Point> local_lane_points;
+    LanePointView local_lane_view;
+    std::vector<LanePFPoseEstimate> local_path_points;
+    int local_last_path_nearest_idx = 0;
+    bool local_last_path_nearest_idx_valid = false;
+    bool local_last_odom_valid = false;
+    OdomMsg local_last_odom;
+    std::deque<OdomMsg> local_odom_buffer;
+    bool local_map_odom_valid = false;
+    double local_map_odom_yaw = 0.0;
+    bool local_last_gps_valid = false;
+    GpsMeasurement local_last_gps;
+    rclcpp::Time local_last_gps_relocalize_stamp;
+    bool local_last_gps_relocalize_stamp_valid = false;
+    int local_low_confidence_path_recovery_count = 0;
+    std::mt19937 local_rng;
 
-    LaneParticleFilter measurement_filter = particle_filter_;
-    rclcpp::Time measurement_stamp = pf_state_stamp_;
-    rclcpp::Time target_pf_stamp = pf_state_stamp_;
+    {
+      std::lock_guard<std::mutex> lock(pf_mutex_);
 
-    if (pf_state_stamp_valid_ && effective_lane_stamp < pf_state_stamp_) {
-      const double late_dt = (pf_state_stamp_ - effective_lane_stamp).seconds();
-      if (late_dt > max_lane_replay_lag_s_) {
-        if (cfg_.debug) {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(),
-            *this->get_clock(),
-            2000,
-            "Skipping stale lane update: lag=%.3f s exceeds replay limit %.3f s",
-            late_dt,
-            max_lane_replay_lag_s_);
-        }
+      if (!particle_filter_.initialized() || !map_model_.has_map()) {
         return;
       }
 
-      if (!lookup_pf_snapshot(effective_lane_stamp, measurement_filter, measurement_stamp)) {
-        if (cfg_.debug) {
-          RCLCPP_WARN_THROTTLE(
-            this->get_logger(),
-            *this->get_clock(),
-            2000,
-            "Skipping late lane update: no PF snapshot for lane_stamp=%.3f (pf_stamp=%.3f)",
-            effective_lane_stamp.seconds(),
-            pf_state_stamp_.seconds());
-        }
+      if (!warned_lane_frame_ &&
+          !lane_msg->header.frame_id.empty() &&
+          lane_msg->header.frame_id != "base_link")
+      {
+        RCLCPP_WARN(
+          this->get_logger(),
+          "lane pointcloud frame is '%s' (expected 'base_link')",
+          lane_msg->header.frame_id.c_str());
+        warned_lane_frame_ = true;
+      }
+
+      if (!lane_buffer_.update(
+            *lane_msg,
+            cfg_.max_lane_points,
+            cfg_.lane_point_min_forward_x,
+            cfg_.lane_point_max_forward_x,
+            cfg_.lane_point_max_abs_lateral_y))
+      {
         return;
       }
 
-      if (effective_lane_stamp > measurement_stamp) {
-        if (!predict_filter_to_stamp(
-              measurement_filter, measurement_stamp, effective_lane_stamp))
-        {
+      if (last_odom_valid_) {
+        const rclcpp::Time latest_odom_stamp(last_odom_.header.stamp);
+        const double future_dt = (lane_stamp - latest_odom_stamp).seconds();
+        if (future_dt > 0.0 && future_dt <= lane_future_tolerance_s_) {
+          effective_lane_stamp = latest_odom_stamp;
           if (cfg_.debug) {
             RCLCPP_WARN_THROTTLE(
               this->get_logger(),
               *this->get_clock(),
               2000,
-              "Skipping late lane update: missing odom replay from %.3f to %.3f",
-              measurement_stamp.seconds(),
-              effective_lane_stamp.seconds());
+              "Lane stamp is %.1f ms ahead of latest odom; clamping to odom time",
+              future_dt * 1000.0);
+          }
+        }
+      }
+
+      measurement_filter = particle_filter_;
+      measurement_stamp = pf_state_stamp_;
+      target_pf_stamp = pf_state_stamp_;
+
+      if (pf_state_stamp_valid_ && effective_lane_stamp < pf_state_stamp_) {
+        const double late_dt = (pf_state_stamp_ - effective_lane_stamp).seconds();
+        if (late_dt > max_lane_replay_lag_s_) {
+          if (cfg_.debug) {
+            RCLCPP_WARN_THROTTLE(
+              this->get_logger(),
+              *this->get_clock(),
+              2000,
+              "Skipping stale lane update: lag=%.3f s exceeds replay limit %.3f s",
+              late_dt,
+              max_lane_replay_lag_s_);
           }
           return;
         }
+
+        if (!lookup_pf_snapshot(effective_lane_stamp, measurement_filter, measurement_stamp)) {
+          if (cfg_.debug) {
+            RCLCPP_WARN_THROTTLE(
+              this->get_logger(),
+              *this->get_clock(),
+              2000,
+              "Skipping late lane update: no PF snapshot for lane_stamp=%.3f (pf_stamp=%.3f)",
+              effective_lane_stamp.seconds(),
+              pf_state_stamp_.seconds());
+          }
+          return;
+        }
+      } else if (pf_state_stamp_valid_ && effective_lane_stamp > pf_state_stamp_) {
+        target_pf_stamp = effective_lane_stamp;
       }
-      measurement_stamp = effective_lane_stamp;
-    } else if (pf_state_stamp_valid_ && effective_lane_stamp > pf_state_stamp_) {
-      if (!predict_filter_to_stamp(
-            measurement_filter, pf_state_stamp_, effective_lane_stamp))
+
+      const auto &lane_view = lane_buffer_.view();
+      if (lane_view.points == nullptr || lane_view.points->empty()) {
+        return;
+      }
+      local_lane_points = *lane_view.points;
+      local_lane_view.points = &local_lane_points;
+      local_lane_view.step = lane_view.step;
+      local_lane_view.points_to_use = lane_view.points_to_use;
+      local_lane_view.total = lane_view.total;
+
+      local_map_model = map_model_;
+      local_path_points = path_points_;
+      local_last_path_nearest_idx = last_path_nearest_idx_;
+      local_last_path_nearest_idx_valid = last_path_nearest_idx_valid_;
+      local_last_odom_valid = last_odom_valid_;
+      local_last_odom = last_odom_;
+      local_odom_buffer = odom_buffer_;
+      local_map_odom_valid = map_odom_valid_;
+      local_map_odom_yaw = map_odom_yaw_;
+      local_last_gps_valid = last_gps_valid_;
+      local_last_gps = last_gps_;
+      local_last_gps_relocalize_stamp = last_gps_relocalize_stamp_;
+      local_last_gps_relocalize_stamp_valid = last_gps_relocalize_stamp_valid_;
+      local_low_confidence_path_recovery_count = low_confidence_path_recovery_count_;
+      local_rng = rng_;
+    }
+
+    auto lookup_local_odom_pose =
+      [&](const rclcpp::Time &stamp, OdomPoseSample &sample) -> bool {
+        if (local_odom_buffer.empty()) {
+          return false;
+        }
+
+        auto fill_from_msg = [&](const OdomMsg &msg, OdomPoseSample &out) {
+          out.stamp = rclcpp::Time(msg.header.stamp);
+          out.x = msg.pose.pose.position.x;
+          out.y = msg.pose.pose.position.y;
+          out.yaw = quat_to_yaw(msg.pose.pose.orientation);
+        };
+
+        const rclcpp::Time first_stamp(local_odom_buffer.front().header.stamp);
+        const rclcpp::Time last_stamp(local_odom_buffer.back().header.stamp);
+        if (stamp < first_stamp || stamp > last_stamp) {
+          return false;
+        }
+
+        for (std::size_t i = 0; i < local_odom_buffer.size(); ++i) {
+          const OdomMsg &curr = local_odom_buffer[i];
+          const rclcpp::Time curr_stamp(curr.header.stamp);
+          if (curr_stamp == stamp) {
+            fill_from_msg(curr, sample);
+            return true;
+          }
+          if (curr_stamp > stamp) {
+            if (i == 0) {
+              return false;
+            }
+            const OdomMsg &prev = local_odom_buffer[i - 1];
+            const rclcpp::Time prev_stamp(prev.header.stamp);
+            const double span = (curr_stamp - prev_stamp).seconds();
+            if (span <= 1e-9) {
+              fill_from_msg(curr, sample);
+              sample.stamp = stamp;
+              return true;
+            }
+
+            const double ratio = std::clamp((stamp - prev_stamp).seconds() / span, 0.0, 1.0);
+            const double prev_yaw = quat_to_yaw(prev.pose.pose.orientation);
+            const double curr_yaw = quat_to_yaw(curr.pose.pose.orientation);
+            sample.stamp = stamp;
+            sample.x = prev.pose.pose.position.x +
+              ratio * (curr.pose.pose.position.x - prev.pose.pose.position.x);
+            sample.y = prev.pose.pose.position.y +
+              ratio * (curr.pose.pose.position.y - prev.pose.pose.position.y);
+            sample.yaw = normalize_angle(
+              prev_yaw + ratio * normalize_angle(curr_yaw - prev_yaw));
+            return true;
+          }
+        }
+
+        fill_from_msg(local_odom_buffer.back(), sample);
+        sample.stamp = stamp;
+        return true;
+      };
+
+    auto predict_local_filter_to_stamp =
+      [&](LaneParticleFilter &filter,
+          const rclcpp::Time &from_stamp,
+          const rclcpp::Time &to_stamp) -> bool {
+        if (to_stamp <= from_stamp) {
+          return true;
+        }
+
+        OdomPoseSample prev_pose;
+        OdomPoseSample next_pose;
+        if (!lookup_local_odom_pose(from_stamp, prev_pose) ||
+            !lookup_local_odom_pose(to_stamp, next_pose))
+        {
+          return false;
+        }
+
+        std::vector<OdomPoseSample> poses;
+        poses.reserve(local_odom_buffer.size() + 2);
+        poses.push_back(prev_pose);
+        for (const auto &odom_msg : local_odom_buffer) {
+          const rclcpp::Time stamp(odom_msg.header.stamp);
+          if (stamp <= from_stamp || stamp >= to_stamp) {
+            continue;
+          }
+          poses.push_back(OdomPoseSample{
+              stamp,
+              odom_msg.pose.pose.position.x,
+              odom_msg.pose.pose.position.y,
+              quat_to_yaw(odom_msg.pose.pose.orientation)});
+        }
+        poses.push_back(next_pose);
+
+        for (std::size_t i = 1; i < poses.size(); ++i) {
+          const auto &prev = poses[i - 1];
+          const auto &curr = poses[i];
+          if (curr.stamp <= prev.stamp) {
+            continue;
+          }
+
+          const double dx_world = curr.x - prev.x;
+          const double dy_world = curr.y - prev.y;
+          const double dyaw = normalize_angle(curr.yaw - prev.yaw);
+          const double c_prev = std::cos(prev.yaw);
+          const double s_prev = std::sin(prev.yaw);
+          const double dx_local = c_prev * dx_world + s_prev * dy_world;
+          const double dy_local = -s_prev * dx_world + c_prev * dy_world;
+          filter.predict(dx_local, dy_local, dyaw, local_rng);
+        }
+
+        return true;
+      };
+
+    if (measurement_stamp < effective_lane_stamp) {
+      if (!predict_local_filter_to_stamp(
+            measurement_filter, measurement_stamp, effective_lane_stamp))
       {
         if (cfg_.debug) {
           RCLCPP_WARN_THROTTLE(
             this->get_logger(),
             *this->get_clock(),
             2000,
-            "Skipping lane update: missing odom replay from %.3f to %.3f",
-            pf_state_stamp_.seconds(),
+            "Skipping late lane update: missing odom replay from %.3f to %.3f",
+            measurement_stamp.seconds(),
             effective_lane_stamp.seconds());
         }
         return;
       }
       measurement_stamp = effective_lane_stamp;
-      target_pf_stamp = effective_lane_stamp;
     }
 
-    const LaneParticleFilter predicted_filter = measurement_filter;
+    {
+      std::lock_guard<std::mutex> lock(pf_mutex_);
+      last_lane_stamp_ = effective_lane_stamp;
+      last_lane_stamp_valid_ = true;
+      last_lane_point_count_ = local_lane_view.points_to_use; // 실제 사용된 포인트 개수
+    }
 
-    // lane 측정 메타 저장
-    last_lane_stamp_ = effective_lane_stamp;
-    last_lane_stamp_valid_ = true;
-    last_lane_point_count_ = lane_buffer_.view().points_to_use; // 실제 사용된 포인트 개수
+    auto scan_local_path_range =
+      [&](int begin_idx,
+          int end_idx,
+          double x,
+          double y,
+          int &best_idx,
+          double &best_dist_sq) -> bool {
+        if (begin_idx >= end_idx) {
+          return false;
+        }
+
+        bool found = false;
+        for (int i = begin_idx; i < end_idx; ++i) {
+          const auto &pt = local_path_points[static_cast<std::size_t>(i)];
+          const double dx = pt.x - x;
+          const double dy = pt.y - y;
+          const double d2 = dx * dx + dy * dy;
+          if (d2 < best_dist_sq) {
+            best_dist_sq = d2;
+            best_idx = i;
+            found = true;
+          }
+        }
+        return found;
+      };
+
+    auto compute_local_path_distance_for_pose =
+      [&](double x, double y, double &dist) -> bool {
+        if (local_path_points.empty()) {
+          return false;
+        }
+
+        int best_idx = -1;
+        double best_dist_sq = std::numeric_limits<double>::infinity();
+        const int path_size = static_cast<int>(local_path_points.size());
+        bool found = false;
+
+        if (local_last_path_nearest_idx_valid && cfg_.path_local_search_window > 0) {
+          const int window = cfg_.path_local_search_window;
+          const int begin_idx = std::max(0, local_last_path_nearest_idx - window);
+          const int end_idx = std::min(path_size, local_last_path_nearest_idx + window + 1);
+          found = scan_local_path_range(begin_idx, end_idx, x, y, best_idx, best_dist_sq);
+
+          const double local_failover_sq =
+            cfg_.path_local_failover_dist_m * cfg_.path_local_failover_dist_m;
+          if (!found || best_dist_sq > local_failover_sq) {
+            found = scan_local_path_range(0, path_size, x, y, best_idx, best_dist_sq);
+          }
+        } else {
+          found = scan_local_path_range(0, path_size, x, y, best_idx, best_dist_sq);
+        }
+
+        if (!found || !std::isfinite(best_dist_sq)) {
+          return false;
+        }
+
+        dist = std::sqrt(std::max(0.0, best_dist_sq));
+        return true;
+      };
+
+    auto compute_local_lane_match_metrics_for_pose =
+      [&](const LanePFPoseEstimate &pose, LaneMatchMetrics &metrics) -> bool {
+        metrics = LaneMatchMetrics{};
+
+        if (!local_map_model.has_map()) {
+          return false;
+        }
+
+        const auto *pts = local_lane_view.points;
+        if (pts == nullptr || pts->empty() || local_lane_view.points_to_use <= 0) {
+          return false;
+        }
+
+        const double c = std::cos(pose.yaw);
+        const double s = std::sin(pose.yaw);
+        double weighted_score_sum = 0.0;
+        double weighted_inlier_sum = 0.0;
+        const int forward_bins = std::max(1, cfg_.match_forward_bins);
+        std::vector<double> bin_weight(static_cast<std::size_t>(forward_bins), 0.0);
+        std::vector<double> bin_score_sum(static_cast<std::size_t>(forward_bins), 0.0);
+        const double forward_min_x = std::max(0.0, cfg_.lane_point_min_forward_x);
+        const double configured_forward_span = std::max(
+          0.10,
+          cfg_.lane_point_max_forward_x - forward_min_x);
+        double observed_max_x = forward_min_x;
+
+        for (int k = 0; k < local_lane_view.points_to_use; ++k) {
+          const int idx = k * local_lane_view.step;
+          if (idx >= static_cast<int>(pts->size())) {
+            break;
+          }
+
+          const auto &pt = (*pts)[static_cast<std::size_t>(idx)];
+          observed_max_x = std::max(observed_max_x, static_cast<double>(pt.x));
+          const double forward_ratio = std::clamp(
+            (static_cast<double>(pt.x) - forward_min_x) / configured_forward_span,
+            0.0,
+            1.0);
+          const double directional_weight = 1.0 + cfg_.match_forward_weight_gain * forward_ratio;
+          const double point_weight =
+            std::max(1e-3, static_cast<double>(pt.distance_weight) * directional_weight);
+          const double world_x =
+            pose.x + c * static_cast<double>(pt.x) - s * static_cast<double>(pt.y);
+          const double world_y =
+            pose.y + s * static_cast<double>(pt.x) + c * static_cast<double>(pt.y);
+
+          double score = 0.0;
+          if (!local_map_model.score_at_world(world_x, world_y, score)) {
+            score = 0.0;
+          }
+
+          weighted_score_sum += point_weight * score;
+          if (score >= cfg_.match_inlier_score_thresh) {
+            weighted_inlier_sum += point_weight;
+          }
+          metrics.total_weight += point_weight;
+
+          const int bin_idx = std::clamp(
+            static_cast<int>(std::floor(forward_ratio * static_cast<double>(forward_bins))),
+            0,
+            forward_bins - 1);
+          bin_weight[static_cast<std::size_t>(bin_idx)] += point_weight;
+          bin_score_sum[static_cast<std::size_t>(bin_idx)] += point_weight * score;
+        }
+
+        if (metrics.total_weight <= 1e-6) {
+          return false;
+        }
+
+        metrics.weighted_score = weighted_score_sum / metrics.total_weight;
+        metrics.inlier_ratio = weighted_inlier_sum / metrics.total_weight;
+        int good_bins = 0;
+        for (int i = 0; i < forward_bins; ++i) {
+          const double w = bin_weight[static_cast<std::size_t>(i)];
+          if (w <= 1e-6) {
+            continue;
+          }
+          const double bin_score = bin_score_sum[static_cast<std::size_t>(i)] / w;
+          if (bin_score >= cfg_.match_inlier_score_thresh) {
+            ++good_bins;
+          }
+        }
+        const double span_ratio = std::clamp(
+          (observed_max_x - forward_min_x) / configured_forward_span,
+          0.0,
+          1.0);
+        metrics.forward_coverage =
+          (static_cast<double>(good_bins) / static_cast<double>(forward_bins)) * span_ratio;
+        return true;
+      };
+
+    auto local_gps_recovery_hold_active =
+      [&](const rclcpp::Time &stamp) -> bool {
+        if (!cfg_.use_gps || !local_last_gps_valid || !local_last_gps_relocalize_stamp_valid) {
+          return false;
+        }
+        if (cfg_.gps_recovery_hold_s <= 1e-6) {
+          return false;
+        }
+
+        const double since_recovery = (stamp - local_last_gps_relocalize_stamp).seconds();
+        if (since_recovery < 0.0 || since_recovery > cfg_.gps_recovery_hold_s) {
+          return false;
+        }
+        const double gps_age = (stamp - local_last_gps.stamp).seconds();
+        if (gps_age < -cfg_.gps_future_tolerance_s || gps_age > cfg_.gps_replay_lag_s) {
+          return false;
+        }
+        return true;
+      };
+
+    auto apply_local_recent_gps_hold_prior =
+      [&](LaneParticleFilter &filter, const rclcpp::Time &stamp) {
+        if (!local_gps_recovery_hold_active(stamp)) {
+          return;
+        }
+
+        filter.apply_position_prior(
+          local_last_gps.x,
+          local_last_gps.y,
+          std::min(local_last_gps.position_sigma, cfg_.gps_recovery_prior_sigma_m),
+          cfg_.gps_recovery_prior_mix);
+      };
+
+    const LaneParticleFilter predicted_filter = measurement_filter;
 
     const LanePFPoseEstimate pre_update_pose = measurement_filter.estimate_pose();
     LaneMatchMetrics pre_update_match_metrics;
     const bool has_pre_update_match =
-      compute_lane_match_metrics_for_pose(pre_update_pose, pre_update_match_metrics);
+      compute_local_lane_match_metrics_for_pose(pre_update_pose, pre_update_match_metrics);
     const double pre_update_match_confidence =
       has_pre_update_match ? lane_match_confidence(pre_update_match_metrics) : 0.0;
     double pre_update_path_dist = std::numeric_limits<double>::infinity();
     const bool has_pre_update_path_dist =
-      compute_path_distance_for_pose(pre_update_pose.x, pre_update_pose.y, pre_update_path_dist);
+      compute_local_path_distance_for_pose(pre_update_pose.x, pre_update_pose.y, pre_update_path_dist);
 
-    measurement_filter.update_weights(lane_buffer_.view(), map_model_);
-    if (cfg_.use_path_prior && !path_points_.empty()) {
+    measurement_filter.update_weights(local_lane_view, local_map_model);
+    if (cfg_.use_path_prior && !local_path_points.empty()) {
       measurement_filter.apply_path_prior(
-        path_points_,
-        last_path_nearest_idx_valid_,
-        last_path_nearest_idx_,
+        local_path_points,
+        local_last_path_nearest_idx_valid,
+        local_last_path_nearest_idx,
         cfg_.path_local_search_window,
         cfg_.path_local_failover_dist_m,
         cfg_.path_prior_sigma_m,
@@ -2894,43 +3224,43 @@ private:
         cfg_.path_prior_uncertainty_gain);
     }
     if (cfg_.use_gps) {
-      apply_recent_gps_hold_prior(measurement_filter, measurement_stamp);
+      apply_local_recent_gps_hold_prior(measurement_filter, measurement_stamp);
     }
-    if (cfg_.use_odom_yaw_prior && map_odom_valid_) {
+    if (cfg_.use_odom_yaw_prior && local_map_odom_valid) {
       OdomPoseSample odom_pose;
       double odom_yaw = 0.0;
-      bool has_odom_pose = lookup_odom_pose(measurement_stamp, odom_pose);
+      bool has_odom_pose = lookup_local_odom_pose(measurement_stamp, odom_pose);
       if (has_odom_pose) {
         odom_yaw = odom_pose.yaw;
-      } else if (last_odom_valid_) {
-        odom_yaw = quat_to_yaw(last_odom_.pose.pose.orientation);
+      } else if (local_last_odom_valid) {
+        odom_yaw = quat_to_yaw(local_last_odom.pose.pose.orientation);
         has_odom_pose = true;
       }
 
       if (has_odom_pose) {
-        const double map_yaw_prior = normalize_angle(odom_yaw + map_odom_yaw_);
+        const double map_yaw_prior = normalize_angle(odom_yaw + local_map_odom_yaw);
         const double sigma = cfg_.odom_yaw_prior_sigma_deg * M_PI / 180.0;
         measurement_filter.apply_yaw_prior(map_yaw_prior, sigma, cfg_.odom_yaw_prior_mix);
       }
     }
     bool low_confidence_path_recovery_active = false;
     if (cfg_.use_low_confidence_path_recovery &&
-        !path_points_.empty() &&
+        !local_path_points.empty() &&
         has_pre_update_match &&
         has_pre_update_path_dist &&
         pre_update_match_confidence <= cfg_.low_confidence_path_recovery_match_confidence_max &&
         pre_update_path_dist >= cfg_.low_confidence_path_recovery_min_path_dist_m)
     {
-      low_confidence_path_recovery_count_ = std::min(
-        low_confidence_path_recovery_count_ + 1,
+      local_low_confidence_path_recovery_count = std::min(
+        local_low_confidence_path_recovery_count + 1,
         cfg_.low_confidence_path_recovery_required_frames);
-      if (low_confidence_path_recovery_count_ >=
+      if (local_low_confidence_path_recovery_count >=
           cfg_.low_confidence_path_recovery_required_frames)
       {
         measurement_filter.apply_path_prior(
-          path_points_,
-          last_path_nearest_idx_valid_,
-          last_path_nearest_idx_,
+          local_path_points,
+          local_last_path_nearest_idx_valid,
+          local_last_path_nearest_idx,
           cfg_.path_local_search_window,
           cfg_.path_local_failover_dist_m,
           cfg_.low_confidence_path_recovery_prior_sigma_m,
@@ -2939,7 +3269,7 @@ private:
         low_confidence_path_recovery_active = true;
       }
     } else {
-      low_confidence_path_recovery_count_ = 0;
+      local_low_confidence_path_recovery_count = 0;
     }
 
     if (cfg_.debug && low_confidence_path_recovery_active) {
@@ -2955,16 +3285,16 @@ private:
         has_pre_update_match ? pre_update_match_metrics.forward_coverage : -1.0,
         has_pre_update_path_dist ? pre_update_path_dist : -1.0,
         cfg_.low_confidence_path_recovery_min_path_dist_m,
-        low_confidence_path_recovery_count_,
+        local_low_confidence_path_recovery_count,
         cfg_.low_confidence_path_recovery_required_frames,
         cfg_.low_confidence_path_recovery_prior_mix,
         cfg_.low_confidence_path_recovery_prior_sigma_m);
     }
     measurement_filter.normalize_weights(
       cfg_.reset_on_weight_collapse,
-      last_odom_valid_,
-      last_odom_,
-      rng_);
+      local_last_odom_valid,
+      local_last_odom,
+      local_rng);
 
     bool reject_lane_update = false;
     LaneMatchMetrics post_update_match_metrics;
@@ -2976,10 +3306,10 @@ private:
     if (cfg_.reject_bad_lane_updates) {
       post_update_pose = measurement_filter.estimate_pose();
       has_post_update_match =
-        compute_lane_match_metrics_for_pose(post_update_pose, post_update_match_metrics);
+        compute_local_lane_match_metrics_for_pose(post_update_pose, post_update_match_metrics);
       post_update_match_confidence =
         has_post_update_match ? lane_match_confidence(post_update_match_metrics) : 0.0;
-      has_post_update_path_dist = compute_path_distance_for_pose(
+      has_post_update_path_dist = compute_local_path_distance_for_pose(
         post_update_pose.x,
         post_update_pose.y,
         post_update_path_dist);
@@ -3022,11 +3352,16 @@ private:
     }
 
     if (!reject_lane_update) {
-      measurement_filter.resample_if_needed(rng_);
+      measurement_filter.resample_if_needed(local_rng);
     }
 
     if (target_pf_stamp > measurement_stamp) {
-      if (!predict_filter_to_stamp(measurement_filter, measurement_stamp, target_pf_stamp)) {
+      if (!predict_local_filter_to_stamp(measurement_filter, measurement_stamp, target_pf_stamp)) {
+        {
+          std::lock_guard<std::mutex> lock(pf_mutex_);
+          low_confidence_path_recovery_count_ = local_low_confidence_path_recovery_count;
+          rng_ = local_rng;
+        }
         if (cfg_.debug) {
           RCLCPP_WARN_THROTTLE(
             this->get_logger(),
@@ -3040,12 +3375,34 @@ private:
       }
     }
 
-    particle_filter_ = std::move(measurement_filter);
-    pf_state_stamp_ = target_pf_stamp;
-    pf_state_stamp_valid_ = true;
-    pf_history_.clear();
-    push_pf_snapshot(pf_state_stamp_);
-    reset_publish_filter_to_pf_state();
+    {
+      std::lock_guard<std::mutex> lock(pf_mutex_);
+      rng_ = local_rng;
+      if (pf_state_stamp_valid_ && pf_state_stamp_ > target_pf_stamp) {
+        const rclcpp::Time current_pf_stamp = pf_state_stamp_;
+        if (!predict_filter_to_stamp(measurement_filter, target_pf_stamp, current_pf_stamp)) {
+          low_confidence_path_recovery_count_ = local_low_confidence_path_recovery_count;
+          if (cfg_.debug) {
+            RCLCPP_WARN_THROTTLE(
+              this->get_logger(),
+              *this->get_clock(),
+              2000,
+              "Skipping lane update commit replay from %.3f to %.3f",
+              target_pf_stamp.seconds(),
+              current_pf_stamp.seconds());
+          }
+          return;
+        }
+        target_pf_stamp = current_pf_stamp;
+      }
+      particle_filter_ = std::move(measurement_filter);
+      pf_state_stamp_ = target_pf_stamp;
+      pf_state_stamp_valid_ = true;
+      pf_history_.clear();
+      low_confidence_path_recovery_count_ = local_low_confidence_path_recovery_count;
+      push_pf_snapshot(pf_state_stamp_);
+      reset_publish_filter_to_pf_state();
+    }
   }
 
   void path_callback(const PathMsg::SharedPtr path_msg)
