@@ -3851,8 +3851,8 @@ private:
       const bool weak_match_for_jump_hold =
         !has_pose_match ||
         (pose_match_confidence < 0.65) ||
-        (has_pose_match && pose_match_metrics.weighted_score < 0.60) ||
-        (has_pose_match && pose_match_metrics.inlier_ratio < 0.70);
+        (has_pose_match && pose_match_metrics.weighted_score < 0.45) ||
+        (has_pose_match && pose_match_metrics.inlier_ratio < 0.55);
       const bool strong_match_for_release =
         has_pose_match &&
         (pose_match_confidence >= 0.75) &&
@@ -3903,8 +3903,8 @@ private:
       const bool final_weak_block =
         !has_pose_match ||
         pose_match_confidence < 0.65 ||
-        pose_match_metrics.weighted_score < 0.60 ||
-        pose_match_metrics.inlier_ratio < 0.70;
+        pose_match_metrics.weighted_score < 0.45 ||
+        pose_match_metrics.inlier_ratio < 0.55;
       if (final_weak_block) {
         allow_yaw_update = false;
         allow_xy_update = false;
