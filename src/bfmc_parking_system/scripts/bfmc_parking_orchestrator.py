@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import rclpy
 from geometry_msgs.msg import Pose, PoseStamped
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import Odometry, Path as NavPath
 from rclpy.node import Node
 from seame_msgs.msg import LongitudinalCommand
 from std_msgs.msg import Bool, String
@@ -40,6 +40,7 @@ class BfmcParkingOrchestrator(Node):
         )
         self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
         self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
+        self.park_in_target_points = self._build_park_in_target_points()
 
         self.state = State.IDLE
         self.current_map_pose: Optional[Pose] = None
@@ -53,6 +54,12 @@ class BfmcParkingOrchestrator(Node):
         self.sign_stop_start_time = None
         self.detection_result: Optional[str] = None
         self.parking_side = "right"
+        self.park_in_goal_abs: Optional[Tuple[float, float]] = None
+        self.park_out_goal_abs: Optional[Tuple[float, float]] = None
+        self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
+        self._active_maneuver_yaws: Optional[List[float]] = None
+        self._last_park_in_path: Optional[List[Tuple[float, float]]] = None
+        self._last_park_in_yaws: Optional[List[float]] = None
         self.mission_started = False
         self.mission_done = False
         self.parking_mode_active = False
@@ -73,6 +80,8 @@ class BfmcParkingOrchestrator(Node):
         self.mode_exit_pub = self.create_publisher(Bool, self.parking_mode_exit_topic, 10)
         self.succeeded_pub = self.create_publisher(Bool, self.succeeded_topic, 10)
         self.auto_cmd_pub = self.create_publisher(String, self.command_topic, 10)
+        self.global_path_pub = self.create_publisher(NavPath, "/global_path", 1)
+        self.control_path_pub = self.create_publisher(NavPath, "/control_path", 1)
 
         self.timer = self.create_timer(0.1, self.on_timer)
         self.speed_timer = self.create_timer(
@@ -108,6 +117,17 @@ class BfmcParkingOrchestrator(Node):
             # Do not use [] as default due to ROS 2 array type inference.
             "checkpoint_x_values": [-1.0],
             "forward_x_values": [-1.0],
+            # CSV row numbers including the header row, matching `nl -ba` output.
+            "park_in_target_rows": [-1],
+            # Target y by free parking side. Existing side naming means
+            # detection=right/none -> left slot, detection=left -> right slot.
+            "park_in_left_target_y": 1.25,
+            "park_in_right_target_y": 0.55,
+            "park_in_bridge_samples": 16,
+            "parking_goal_stop_dist": 0.08,
+            "use_path_based_park_in": True,
+            "use_hardcoded_park_in": False,
+            "use_hardcoded_park_out": True,
             "sign_topic": "/parking/sign",
             "map_pose_topic": "/global_pose",
             "odom_topic": "/odometry/filtered",
@@ -271,6 +291,9 @@ class BfmcParkingOrchestrator(Node):
         self.forward_x_values_raw = self._parse_nonnegative_float_list(
             list(self.get_parameter("forward_x_values").value)
         )
+        self.park_in_target_rows_raw = self._parse_nonnegative_int_list(
+            list(self.get_parameter("park_in_target_rows").value)
+        )
 
         self.sign_topic = str(self.get_parameter("sign_topic").value)
         self.map_pose_topic = str(self.get_parameter("map_pose_topic").value)
@@ -300,6 +323,13 @@ class BfmcParkingOrchestrator(Node):
                 f"Unknown checkpoint_cruise_reason='{checkpoint_reason_raw}'. Fallback to 'none'."
             )
         self.parking_speed_publish_hz = float(self.get_parameter("parking_speed_publish_hz").value)
+        self.park_in_left_target_y = float(self.get_parameter("park_in_left_target_y").value)
+        self.park_in_right_target_y = float(self.get_parameter("park_in_right_target_y").value)
+        self.park_in_bridge_samples = int(self.get_parameter("park_in_bridge_samples").value)
+        self.parking_goal_stop_dist = float(self.get_parameter("parking_goal_stop_dist").value)
+        self.use_path_based_park_in = bool(self.get_parameter("use_path_based_park_in").value)
+        self.use_hardcoded_park_in = bool(self.get_parameter("use_hardcoded_park_in").value)
+        self.use_hardcoded_park_out = bool(self.get_parameter("use_hardcoded_park_out").value)
         self.sign_stop_sec = float(self.get_parameter("sign_stop_sec").value)
         self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
         self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
@@ -599,6 +629,29 @@ class BfmcParkingOrchestrator(Node):
         targets_xy: List[Tuple[float, float]] = [self.parking_path_points[i] for i in targets_idx]
         return targets_xy, targets_idx
 
+    def _build_park_in_target_points(self) -> List[Tuple[float, float]]:
+        if not self.park_in_target_rows_raw or not self.parking_path_points:
+            return []
+        out: List[Tuple[float, float]] = []
+        for row in self.park_in_target_rows_raw:
+            path_idx = row - 2
+            if path_idx < 0 or path_idx >= len(self.parking_path_points):
+                self.get_logger().warn(
+                    f"park_in_target_rows: row {row} is out of range "
+                    f"(path_points={len(self.parking_path_points)})"
+                )
+                continue
+            out.append(self.parking_path_points[path_idx])
+        return out
+
+    def _select_park_in_target_point(self) -> Optional[Tuple[int, Tuple[float, float]]]:
+        if not self.park_in_target_points:
+            return None
+        if 0 <= self.current_idx < len(self.park_in_target_points):
+            return self.current_idx, self.park_in_target_points[self.current_idx]
+        target_idx = min(max(self.current_idx, 0), len(self.park_in_target_points) - 1)
+        return target_idx, self.park_in_target_points[target_idx]
+
     def on_map_pose(self, msg: PoseStamped):
         self.current_map_pose = msg.pose
 
@@ -651,6 +704,12 @@ class BfmcParkingOrchestrator(Node):
         self.sign_stop_start_time = None
         self.detection_result = None
         self.parking_side = "right"
+        self.park_in_goal_abs = None
+        self.park_out_goal_abs = None
+        self._active_maneuver_path = None
+        self._active_maneuver_yaws = None
+        self._last_park_in_path = None
+        self._last_park_in_yaws = None
 
         if self.current_idx >= len(self.checkpoints_xy):
             self.get_logger().info("All checkpoints are already behind current position. Mission done.")
@@ -685,6 +744,12 @@ class BfmcParkingOrchestrator(Node):
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.parking_side = "right"
+        self.park_in_goal_abs = None
+        self.park_out_goal_abs = None
+        self._active_maneuver_path = None
+        self._active_maneuver_yaws = None
+        self._last_park_in_path = None
+        self._last_park_in_yaws = None
         self.get_logger().info("Mission complete.")
 
     def on_speed_timer(self):
@@ -695,6 +760,16 @@ class BfmcParkingOrchestrator(Node):
             return
         if self.state in (State.WAIT_SIGN_STOP, State.WAIT_STOP, State.WAIT_FORWARD_STOP):
             self.publish_stop_speed()
+            return
+        if self.state == State.PARK_IN and self._active_maneuver_path:
+            path_msg = self._build_path_msg(self._active_maneuver_path, self._active_maneuver_yaws)
+            self._publish_maneuver_path(path_msg)
+            self._publish_longitudinal(float(-abs(self.parking_target_speed)))
+            return
+        if self.state == State.PARK_OUT and self._active_maneuver_path:
+            path_msg = self._build_path_msg(self._active_maneuver_path, self._active_maneuver_yaws)
+            self._publish_maneuver_path(path_msg)
+            self._publish_longitudinal(float(abs(self.parking_target_speed)))
 
     def on_timer(self):
         if not self.mission_started:
@@ -769,8 +844,8 @@ class BfmcParkingOrchestrator(Node):
             elapsed = (self.get_clock().now() - self.forward_stop_start_time).nanoseconds / 1e9
             if elapsed < self.forward_stop_sec:
                 return
-            self.get_logger().info("Forward stop complete -> start hardcoded parking")
-            self._start_hardcoded_parking()
+            self.get_logger().info("Forward stop complete -> start parking")
+            self._start_parking()
             return
 
         if self.state == State.WAIT_STOP:
@@ -789,9 +864,9 @@ class BfmcParkingOrchestrator(Node):
                 self._advance_to_next_checkpoint("both")
                 return
 
-            if det == "right":
+            if det in ("none", "right"):
                 self.parking_side = "left"
-            elif det in ("left", "none"):
+            elif det == "left":
                 self.parking_side = "right"
             else:
                 reason = det if det is not None else "unknown"
@@ -810,6 +885,22 @@ class BfmcParkingOrchestrator(Node):
                     "No valid forward target for this checkpoint. Skip this checkpoint without parking."
                 )
                 self._advance_to_next_checkpoint("forward_target_missing")
+            return
+
+        if self.state == State.PARK_IN and self.park_in_goal_abs is not None:
+            goal_x, goal_y = self.park_in_goal_abs
+            dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
+            if dist is not None and dist <= self.parking_goal_stop_dist:
+                self.get_logger().info(f"Park-in path goal reached (dist={dist:.3f})")
+                self._on_park_in_complete()
+            return
+
+        if self.state == State.PARK_OUT and self.park_out_goal_abs is not None:
+            goal_x, goal_y = self.park_out_goal_abs
+            dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
+            if dist is not None and dist <= self.parking_goal_stop_dist:
+                self.get_logger().info(f"Park-out path goal reached (dist={dist:.3f})")
+                self._complete_park_out()
             return
 
     def _advance_to_next_checkpoint(self, reason: str):
@@ -834,6 +925,15 @@ class BfmcParkingOrchestrator(Node):
             f"= ({tx:.4f}, {ty:.4f})"
         )
 
+    def _start_parking(self):
+        if self.use_hardcoded_park_in:
+            self._start_hardcoded_parking()
+            return
+        if self.use_path_based_park_in and self._start_path_based_park_in():
+            return
+        self.get_logger().warn("Path-based park-in failed. Stop instead of falling back to hardcoded park-in.")
+        self.finish_mission(publish_stop=True)
+
     def _start_hardcoded_parking(self):
         park_in_steps = self._park_in_steps_for_side()
         park_out_steps = self._park_out_steps_for_side()
@@ -845,10 +945,195 @@ class BfmcParkingOrchestrator(Node):
         self._clear_forward_target()
         self.forward_stop_start_time = None
         self.state = State.PARK_IN
+        self.park_in_goal_abs = None
+        self.park_out_goal_abs = None
+        self._active_maneuver_path = None
+        self._active_maneuver_yaws = None
         self.control_pause_pub.publish(Bool(data=True))
         self.publish_stop_speed()
         self.get_logger().info(f"Start hardcoded parking: side={self.parking_side}")
         self._run_sequence(park_in_steps, on_complete=self._on_park_in_complete)
+
+    def _start_path_based_park_in(self) -> bool:
+        built_path = self._build_path_based_park_in()
+        if built_path is None:
+            return False
+        abs_points, abs_yaws = built_path
+        if not abs_points:
+            return False
+
+        self._clear_forward_target()
+        self.forward_stop_start_time = None
+        self.state = State.PARK_IN
+        self.park_in_goal_abs = abs_points[-1]
+        self.park_out_goal_abs = abs_points[0]
+        self._active_maneuver_path = abs_points
+        self._active_maneuver_yaws = abs_yaws
+        self._last_park_in_path = list(abs_points)
+        self._last_park_in_yaws = list(abs_yaws)
+
+        path_msg = self._build_path_msg(abs_points, abs_yaws)
+        self._publish_maneuver_path(path_msg)
+        self.control_pause_pub.publish(Bool(data=False))
+        self._publish_longitudinal(float(-abs(self.parking_target_speed)))
+        gx, gy = self.park_in_goal_abs
+        self.get_logger().info(
+            f"Start path-based park IN: side={self.parking_side}, "
+            f"goal=({gx:.4f}, {gy:.4f}), points={len(abs_points)}"
+        )
+        return True
+
+    def _build_path_based_park_in(self) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
+        if not self.parking_path_points:
+            self.get_logger().warn("No parking_path_points. Cannot build park-in path.")
+            return None
+        if self.current_forward_path_idx < 0:
+            self.get_logger().warn("No current forward path index. Cannot build park-in path.")
+            return None
+        selected_target = self._select_park_in_target_point()
+        if selected_target is None:
+            self.get_logger().warn("No park_in_target_rows configured. Cannot build park-in path.")
+            return None
+
+        target_slot_idx, (target_x, _target_source_y) = selected_target
+        target_path_idx = self.park_in_target_rows_raw[target_slot_idx] - 2
+        forward_path_idx = self.current_forward_path_idx
+        if target_path_idx < 0 or target_path_idx >= len(self.parking_path_points):
+            self.get_logger().warn(f"Invalid park-in target path_idx={target_path_idx}")
+            return None
+        if forward_path_idx <= target_path_idx:
+            self.get_logger().warn(
+                f"Forward path idx={forward_path_idx} is not after target idx={target_path_idx}."
+            )
+            return None
+
+        target_y = (
+            self.park_in_left_target_y
+            if self.parking_side == "left"
+            else self.park_in_right_target_y
+        )
+        points: List[Tuple[float, float]] = []
+        source_span = max(1, forward_path_idx - target_path_idx)
+        for source_idx in range(forward_path_idx, target_path_idx - 1, -1):
+            x, source_y = self.parking_path_points[source_idx]
+            t = float(forward_path_idx - source_idx) / float(source_span)
+            y = source_y + (target_y - source_y) * self._smoothstep(t)
+            if source_idx == target_path_idx:
+                x = target_x
+                y = target_y
+            points.append((x, y))
+
+        yaws = self._recompute_yaws_from_points(points, reverse=True)
+        pose = self.pose_for_checks()
+        if pose is not None:
+            points, yaws = self._prepend_pose_bridge(
+                pose, points, yaws, reverse=True, samples=self.park_in_bridge_samples
+            )
+        return points, yaws
+
+    def _build_path_msg(self, points: List[Tuple[float, float]], yaws=None) -> NavPath:
+        path_msg = NavPath()
+        path_msg.header.stamp = self.get_clock().now().to_msg()
+        path_msg.header.frame_id = "map"
+        use_yaws = bool(yaws) and len(yaws) == len(points)
+        for idx, (x, y) in enumerate(points):
+            ps = PoseStamped()
+            ps.header = path_msg.header
+            ps.pose.position.x = float(x)
+            ps.pose.position.y = float(y)
+            if use_yaws:
+                yaw = float(yaws[idx])
+                ps.pose.orientation.z = math.sin(0.5 * yaw)
+                ps.pose.orientation.w = math.cos(0.5 * yaw)
+            else:
+                ps.pose.orientation.w = 1.0
+            path_msg.poses.append(ps)
+        return path_msg
+
+    def _publish_maneuver_path(self, path_msg: NavPath):
+        self.global_path_pub.publish(path_msg)
+        self.control_path_pub.publish(path_msg)
+
+    def _publish_longitudinal(self, target_speed: float):
+        msg = LongitudinalCommand()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.command = LongitudinalCommand.COMMAND_CRUISE
+        msg.reason = LongitudinalCommand.REASON_PARKING
+        msg.highway_mode = False
+        msg.target_speed = float(target_speed)
+        self.longitudinal_cmd_pub.publish(msg)
+
+    @staticmethod
+    def _smoothstep(t: float) -> float:
+        t = max(0.0, min(1.0, t))
+        return t * t * (3.0 - 2.0 * t)
+
+    def _recompute_yaws_from_points(
+        self, points: List[Tuple[float, float]], reverse: bool = False
+    ) -> List[float]:
+        if len(points) < 2:
+            return [0.0 for _ in points]
+        yaws: List[float] = []
+        n = len(points)
+        for i in range(n):
+            if i == 0:
+                a, b = 0, 1
+            elif i == n - 1:
+                a, b = n - 2, n - 1
+            else:
+                a, b = i - 1, i + 1
+            dx = points[b][0] - points[a][0]
+            dy = points[b][1] - points[a][1]
+            yaw = math.atan2(dy, dx)
+            if reverse:
+                yaw += math.pi
+            yaws.append(self._normalize_angle(yaw))
+        return yaws
+
+    def _prepend_pose_bridge(
+        self,
+        pose: Pose,
+        points: List[Tuple[float, float]],
+        yaws: List[float],
+        reverse: bool,
+        samples: int,
+    ) -> Tuple[List[Tuple[float, float]], List[float]]:
+        if not points or not yaws:
+            return points, yaws
+        sx = float(pose.position.x)
+        sy = float(pose.position.y)
+        syaw = self._quat_to_yaw(pose.orientation)
+        ex, ey = points[0]
+        eyaw = yaws[0]
+        dist = math.hypot(ex - sx, ey - sy)
+        samples = max(0, int(samples))
+        if dist < 0.03 or samples <= 0:
+            return points, yaws
+
+        sdir = syaw + math.pi if reverse else syaw
+        edir = eyaw + math.pi if reverse else eyaw
+        tangent_len = max(0.05, 0.55 * dist)
+        m0x = math.cos(sdir) * tangent_len
+        m0y = math.sin(sdir) * tangent_len
+        m1x = math.cos(edir) * tangent_len
+        m1y = math.sin(edir) * tangent_len
+
+        bridge_points: List[Tuple[float, float]] = []
+        bridge_yaws: List[float] = []
+        for i in range(samples):
+            t = float(i) / float(samples)
+            t2 = t * t
+            t3 = t2 * t
+            h00 = 2.0 * t3 - 3.0 * t2 + 1.0
+            h10 = t3 - 2.0 * t2 + t
+            h01 = -2.0 * t3 + 3.0 * t2
+            h11 = t3 - t2
+            x = h00 * sx + h10 * m0x + h01 * ex + h11 * m1x
+            y = h00 * sy + h10 * m0y + h01 * ey + h11 * m1y
+            yaw_t = syaw + self._normalize_angle(eyaw - syaw) * self._smoothstep(t)
+            bridge_points.append((x, y))
+            bridge_yaws.append(self._normalize_angle(yaw_t))
+        return bridge_points + points, bridge_yaws + yaws
 
     def _start_forward_drive(self) -> bool:
         target = self._select_forward_target(self.current_idx)
@@ -933,6 +1218,10 @@ class BfmcParkingOrchestrator(Node):
         self.parking_mode_active = True
 
     def _on_park_in_complete(self):
+        self.publish_stop_speed()
+        self.park_in_goal_abs = None
+        self._active_maneuver_path = None
+        self._active_maneuver_yaws = None
         self.get_logger().info(
             f"Park IN complete (side={self.parking_side}) -> "
             f"wait {self.park_in_to_park_out_wait_sec:.1f}s before park OUT"
@@ -944,8 +1233,19 @@ class BfmcParkingOrchestrator(Node):
         self._schedule_once(self.park_in_to_park_out_wait_sec, _start_out)
 
     def _start_park_out(self):
-        self.state = State.PARK_OUT
+        if not self.use_hardcoded_park_out:
+            self._start_path_based_park_out()
+            return
+
         park_out_steps = self._park_out_steps_for_side()
+        if not park_out_steps:
+            self.get_logger().warn("use_hardcoded_park_out=true but park-out steps are empty.")
+            self.finish_mission(publish_stop=True)
+            return
+
+        self.state = State.PARK_OUT
+        self.control_pause_pub.publish(Bool(data=True))
+        self.publish_stop_speed()
 
         def _after_steps():
             if not self.use_park_out_final_align:
@@ -969,6 +1269,30 @@ class BfmcParkingOrchestrator(Node):
             )
 
         self._run_sequence(park_out_steps, on_complete=_after_steps)
+
+    def _start_path_based_park_out(self):
+        if not self._last_park_in_path:
+            self.get_logger().warn(
+                "use_hardcoded_park_out=false but no cached park-in path exists. Finishing with stop."
+            )
+            self.finish_mission(publish_stop=True)
+            return
+
+        reversed_points = list(reversed(self._last_park_in_path))
+        reversed_yaws = list(reversed(self._last_park_in_yaws)) if self._last_park_in_yaws else None
+        self.state = State.PARK_OUT
+        self.park_out_goal_abs = reversed_points[-1]
+        self._active_maneuver_path = reversed_points
+        self._active_maneuver_yaws = reversed_yaws
+
+        path_msg = self._build_path_msg(reversed_points, reversed_yaws)
+        self._publish_maneuver_path(path_msg)
+        self.control_pause_pub.publish(Bool(data=False))
+        self._publish_longitudinal(float(abs(self.parking_target_speed)))
+        gx, gy = self.park_out_goal_abs
+        self.get_logger().info(
+            f"Start path-based park OUT: goal=({gx:.4f}, {gy:.4f}), points={len(reversed_points)}"
+        )
 
     def _complete_park_out(self):
         self.get_logger().info(f"Park OUT complete (side={self.parking_side}) -> exit parking mode")

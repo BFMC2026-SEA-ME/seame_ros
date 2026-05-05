@@ -2,7 +2,15 @@ bfmc_parking_orchestrator:
   ros__parameters:
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
     checkpoint_x_values: [9.0455, 9.8345, 10.6235, 11.4125, 12.2015]
-    forward_x_values: [10.229, 11.000, 11.807, 12.596, 13.368147]
+    forward_x_values: [10.229, 11.018, 11.807, 12.596, 13.385]
+    park_in_target_rows: [66, 92, 119, 145, 171]
+    park_in_left_target_y: 1.25
+    park_in_right_target_y: 0.55
+    park_in_bridge_samples: 16
+    parking_goal_stop_dist: 0.08
+    use_path_based_park_in: true
+    use_hardcoded_park_in: false
+    use_hardcoded_park_out: true
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
@@ -13,23 +21,23 @@ bfmc_parking_orchestrator:
     parking_mode_exit_topic: /parking/mode_exit
     succeeded_topic: /parking/succeeded
     command_topic: /parking/legacy_command
-    parking_target_speed: 25.0
+    parking_target_speed: 18.0
     # Checkpoint/forward cruise speed used by /longitudinal_cmd during parking mode.
     # In bfmc_sim, ackermann_to_automobile_command uses speed_scale=0.01,
     # so 30.0 here is about 0.3 m/s at /automobile/command.
-    checkpoint_target_speed: 30.0
+    checkpoint_target_speed: 20.0
     # none: checkpoint/forward cruise will not use parking reason in global_control.
     # parking: keep previous behavior.
     checkpoint_cruise_reason: none
     parking_speed_publish_hz: 10.0
     sign_stop_sec: 2.0
-    checkpoint_reach_dist: 0.10
-    checkpoint_stop_sec: 3.0
+    checkpoint_reach_dist: 0.05
+    checkpoint_stop_sec: 1.0
     forward_stop_sec: 0.5
     distance_mode: x_only
     autostart: false
     allow_restart: false
-    # legacy fallback (unused when directional steps are configured):
+    # use_hardcoded_park_in=true일 때 사용하는 후진 주차 시퀀스.
     # park_in_steps:
     #   [0.0,   0.0,  1.0,
     #    25.0, -10.0, 3.5,
@@ -40,7 +48,7 @@ bfmc_parking_orchestrator:
     #    0.0,   0.0,  0.5,
     #    25.0,  10.0, 1.2,
     #    0.0,   0.0,  0.5]
-    # detection=right -> park_in_left_steps / detection=left,none -> park_in_right_steps
+    # detection=none/right -> left slot target y / detection=left -> right slot target y.
     park_in_left_steps:
       [-25.0, -10.0, 4.0,
        0.0,   -10.0, 2.2,
@@ -52,7 +60,7 @@ bfmc_parking_orchestrator:
        -25.0, -10.0, 3.8,
        0.0,   10.0,  1.5]
     park_in_to_park_out_wait_sec: 3.0
-    # legacy fallback (unused when directional steps are configured):
+    # use_hardcoded_park_out=true일 때 사용하는 출차 시퀀스.
     # park_out_steps:
     #   [0.0,  -10.0, 2.0,
     #    0.0,   0.0,  0.5,
@@ -81,5 +89,39 @@ bfmc_parking_orchestrator:
 
 bfmc_legacy2ackermann:
   ros__parameters:
+    input_topic: /parking/legacy_command
+    output_topic: /ackermann_cmd
     publish_rate_hz: 20.0
     command_timeout_sec: 0.5
+    steer_sign: -1.0
+    steer_in_degrees: true
+
+bfmc_vehicle_detector:
+  ros__parameters:
+    depth_topic: /d455f/d455f/aligned_depth_to_color/image_raw
+    camera_info_topic: /d455f/d455f/color/camera_info
+    detection_topic: /vehicle_detection
+
+    detect_min_xb: 0.20
+    detect_max_xb: 1.00
+    occupancy_ratio: 0.03
+
+    enable_height_filter: true
+    min_object_height_m: -0.01
+    enable_adaptive_ground_filter: true
+    ground_percentile: 8.0
+    ground_margin_m: 0.00
+    valid_depth_min: 0.10
+    valid_depth_max: 5.0
+
+    cam_tx: -0.032
+    cam_ty: -0.01
+    cam_tz: 0.195
+    cam_pitch: 0.3735005
+
+    roi_y_min_ratio: 0.40
+    roi_y_max_ratio: 1.00
+    left_roi_x_min_ratio: 0.00
+    left_roi_x_max_ratio: 0.25
+    right_roi_x_min_ratio: 0.75
+    right_roi_x_max_ratio: 1.00

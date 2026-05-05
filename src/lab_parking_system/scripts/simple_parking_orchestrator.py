@@ -1085,6 +1085,9 @@ class SimpleParkingOrchestrator(Node):
             if dist <= self.checkpoint_reach_dist:
                 self.get_logger().info(f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} reached")
                 self._log_detection_snapshot()
+                if self.checkpoint_stop_sec <= 0.0:
+                    self._handle_checkpoint_detection_decision()
+                    return
                 self.detection_result = None
                 self.control_pause_pub.publish(Bool(data=False))
                 self.publish_stop_speed()
@@ -1142,20 +1145,7 @@ class SimpleParkingOrchestrator(Node):
             if elapsed < self.checkpoint_stop_sec:
                 return
 
-            det = self._normalized_detection(self.detection_result)
-            if det == "none":
-                self.get_logger().debug(
-                    f"Checkpoint {self.current_idx + 1}: detection=none -> drive to forward target"
-                )
-                if not self._start_forward_drive():
-                    self.get_logger().warn(
-                        "No valid forward target for this checkpoint. Start hardcoded parking now."
-                    )
-                    self._start_path_based_parking()
-                return
-
-            reason = det if det is not None else "unknown"
-            self._advance_to_next_checkpoint(reason)
+            self._handle_checkpoint_detection_decision()
             return
 
         if self.state == State.PARK_IN:
@@ -1217,6 +1207,22 @@ class SimpleParkingOrchestrator(Node):
         self.state = State.DRIVE
 
         self.get_logger().info(f"Proceed to checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)}")
+
+    def _handle_checkpoint_detection_decision(self):
+        det = self._normalized_detection(self.detection_result)
+        if det == "none":
+            self.get_logger().debug(
+                f"Checkpoint {self.current_idx + 1}: detection=none -> drive to forward target"
+            )
+            if not self._start_forward_drive():
+                self.get_logger().warn(
+                    "No valid forward target for this checkpoint. Start hardcoded parking now."
+                )
+                self._start_path_based_parking()
+            return
+
+        reason = det if det is not None else "unknown"
+        self._advance_to_next_checkpoint(reason)
 
     def _build_path_msg(self, points, yaws=None) -> Path:
         path_msg = Path()
