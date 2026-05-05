@@ -159,7 +159,7 @@ simple_parking_orchestrator:
     park_in_post_steps: [25.0, 10.0, 1.0]
 
     # park-in 완료 후 IMU/odometry yaw가 park-in 시작 yaw와 많이 다르면 yaw를 먼저 맞춘다.
-    # yaw align이 실제로 실행된 경우에만 park_in_imu_yaw_align_post_steps를 이어서 실행한다.
+    # yaw align이 실제로 실행된 경우에만 아래 steer/speed로 parking target 좌표까지 이동한다.
     use_park_in_imu_yaw_align: true
     park_in_imu_yaw_align_tol: 0.05
     park_in_imu_yaw_align_max_sec: 3.0
@@ -169,6 +169,7 @@ simple_parking_orchestrator:
     # 전진 align에서는 1.0이 기본이다. 보정 방향이 반대면 -1.0으로 바꾼다.
     park_in_imu_yaw_align_reverse_steer_sign: -1.0
     park_in_imu_yaw_align_post_steps: [0.0, -10.0, 1.0]
+    park_in_imu_yaw_align_target_drive_max_sec: 5.0
 
     # ============================================================
     # 9. park-in 완료 후 park-out 시작 타이밍
