@@ -1,38 +1,65 @@
-# AGENTS.md
+# CLAUDE.md
 
-## 프로젝트
-이 저장소는 BFMC 1/10 scale car 대회를 위한 자율주행 프로젝트입니다.
+Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
-## 환경
-- Jetson Orin Nano 8GB
-- Intel RealSense D455f
-- ROS 2 Humble
-- C++, Python
+**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
 
-## 목표
-이론적으로 복잡한 구조보다 실차에서 안정적으로 동작하는 것을 우선합니다.
+## 1. Think Before Coding
 
-## 기본 원칙
-- Jetson 환경이므로 연산량, 지연시간, 메모리를 항상 고려합니다.
-- 불필요한 subscriber, 복사, 무거운 모델 사용을 피합니다.
-- 기존 topic, TF, launch 구조를 함부로 깨지 않습니다.
-- 큰 리팩토링보다 작은 patch를 우선합니다.
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
 
-## SpecKit 원칙
-- 기능 추가나 큰 수정 전에는 기본적으로 SpecKit을 먼저 사용합니다.
-- 요구사항은 `/speckit.specify``로 정리합니다.
-- 구현 계획은 `/speckit.plan`으로 정리합니다.
-- 작업 분해는 `/speckit.tasks`로 정리합니다.
-- 바로 코드를 고치기보다 spec, plan, tasks를 먼저 명확히 합니다.
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them - don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
 
-## 주행/개발 전제
-- D455f depth와 perception 결과에는 노이즈가 있을 수 있습니다.
-- global pose는 흔들릴 수 있으므로 절대적으로 신뢰하지 않습니다.
-- path 진행 순서와 연속성을 중요하게 다룹니다.
-- 복잡한 알고리즘보다 복구 가능하고 디버깅 쉬운 구조를 선호합니다.
+## 2. Simplicity First
 
-## 코드 수정 규칙
-- 먼저 실행 흐름과 root cause를 파악합니다.
-- 왜 문제가 생겼는지 설명한 뒤 수정합니다.
-- 무엇을 왜 바꿨는지 함께 설명합니다.
-- 실차 테스트 기준의 검증 방법까지 제시합니다.
+**Minimum code that solves the problem. Nothing speculative.**
+
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+## 3. Surgical Changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it - don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that YOUR changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+The test: Every changed line should trace directly to the user's request.
+
+## 4. Goal-Driven Execution
+
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+```
+
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
+---
+
+**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
