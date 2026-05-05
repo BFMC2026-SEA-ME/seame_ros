@@ -1777,10 +1777,11 @@ private:
   int jump_release_count_{0};
   bool jump_hold_active_{false};
 
-  // 긴 BLOCKED 구간 후 플래시 복구로 인한 잘못된 위치 고정 방지
-  int consecutive_weak_block_count_{0};  // 연속 BLOCKED 프레임 수
-  int post_block_recovery_count_{0};     // extended block 후 연속 Good 프레임 수
-  bool in_extended_block_recovery_{false}; // extended block 이후 stabilization 대기 중
+  // 긴 BLOCKED 구간 후 플래시 복구로 인한 잘못된 위치 고정 방지 (시간 기반)
+  rclcpp::Time last_good_lane_stamp_;          // 마지막 good (non-blocked) 프레임 시각
+  bool last_good_lane_stamp_valid_{false};
+  int post_bad_recovery_count_{0};             // extended bad 이후 연속 Good 프레임 수
+  bool in_post_bad_recovery_{false};           // extended bad 이후 stabilization 대기 중
 
   bool try_init_from_path_start(const OdomMsg &odom_msg)
   {
@@ -2098,9 +2099,9 @@ private:
     jump_consistent_count_ = 0;
     jump_release_count_ = 0;
     jump_hold_active_ = false;
-    consecutive_weak_block_count_ = 0;
-    post_block_recovery_count_ = 0;
-    in_extended_block_recovery_ = false;
+    last_good_lane_stamp_valid_ = false;
+    post_bad_recovery_count_ = 0;
+    in_post_bad_recovery_ = false;
     gps_relocalize_count_ = 0;
     gps_drift_guard_count_ = 0;
     last_gps_relocalize_stamp_ = gps.stamp;
@@ -2194,9 +2195,9 @@ private:
     jump_consistent_count_ = 0;
     jump_release_count_ = 0;
     jump_hold_active_ = false;
-    consecutive_weak_block_count_ = 0;
-    post_block_recovery_count_ = 0;
-    in_extended_block_recovery_ = false;
+    last_good_lane_stamp_valid_ = false;
+    post_bad_recovery_count_ = 0;
+    in_post_bad_recovery_ = false;
     last_gps_relocalize_stamp_ = gps.stamp;
     last_gps_relocalize_stamp_valid_ = true;
 
@@ -4280,40 +4281,40 @@ private:
         allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
       }
 
-      // --- Extended-block / post-block recovery gate ---
-      // 긴 BLOCKED 구간(>=8 연속) 후 "플래시 복구"(1~2 프레임 good match at wrong position)로
-      // 잘못된 위치가 TF에 고정되는 것을 방지한다.
-      // - 8 프레임 이상 연속 BLOCKED: coast 동결 (garbage PF 평균 방향으로 map_odom 드리프트 차단)
-      // - extended block 이후: 4 연속 Good 프레임 확인 후에만 xy_update 허용
-      constexpr int kExtendedBlockMin = 8;
-      constexpr int kPostBlockRecovery = 4;
-      if (final_weak_block) {
-        consecutive_weak_block_count_++;
-        post_block_recovery_count_ = 0;
-        if (consecutive_weak_block_count_ >= kExtendedBlockMin) {
-          in_extended_block_recovery_ = true;
-          // 긴 붕괴 중 coast도 동결: 흩어진 파티클 평균이 map_odom을 엉뚱한 방향으로 끌지 않도록
-          allow_xy_coast = false;
-          allow_yaw_coast = false;
-        } else if (in_extended_block_recovery_) {
-          // recovery 중 brief relapse: update는 막되 coast는 유지
-          allow_xy_update = false;
-          allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
+      // --- Extended bad period / post-bad recovery gate (시간 기반) ---
+      // 프레임 카운터 방식은 unlogged brief good 프레임이 카운터를 리셋해 실패.
+      // 시간 기반: 마지막 good 프레임으로부터 3초 이상 경과 → extended bad period.
+      // 3초 gap 이후 첫 good 프레임 → in_post_bad_recovery_ = true.
+      // 4 연속 good 프레임 확인 후에만 xy_update 허용.
+      // extended bad 기간 동안 coast도 동결 (garbage PF 평균으로 map_odom 드리프트 차단).
+      constexpr double kBadGapTriggerS = 3.0;
+      constexpr int kPostBadRecoveryFrames = 4;
+      const double time_since_good_frame = last_good_lane_stamp_valid_ ?
+        (stamp - last_good_lane_stamp_).seconds() : 9999.0;
+      if (!final_weak_block) {
+        if (last_good_lane_stamp_valid_ && time_since_good_frame > kBadGapTriggerS) {
+          in_post_bad_recovery_ = true;
+          post_bad_recovery_count_ = 0;
         }
-      } else {
-        consecutive_weak_block_count_ = 0;
-        if (in_extended_block_recovery_) {
-          post_block_recovery_count_++;
-          if (post_block_recovery_count_ < kPostBlockRecovery) {
+        last_good_lane_stamp_ = stamp;
+        last_good_lane_stamp_valid_ = true;
+        if (in_post_bad_recovery_) {
+          post_bad_recovery_count_++;
+          if (post_bad_recovery_count_ >= kPostBadRecoveryFrames) {
+            in_post_bad_recovery_ = false;
+          } else {
             // Good 프레임이 아직 부족: xy_update 억제, coast만 허용
             allow_xy_update = false;
             allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
-          } else {
-            // 충분한 연속 Good 프레임 확인 → recovery 완료
-            in_extended_block_recovery_ = false;
-            post_block_recovery_count_ = 0;
           }
         }
+      } else {
+        post_bad_recovery_count_ = 0;
+      }
+      if (final_weak_block && time_since_good_frame > kBadGapTriggerS) {
+        // 긴 붕괴 중 coast도 동결
+        allow_xy_coast = false;
+        allow_yaw_coast = false;
       }
 
       // 상태 요약 로그: 2초마다 핵심 값만 출력
