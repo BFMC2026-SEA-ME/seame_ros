@@ -560,6 +560,14 @@ class StateTracker:
                 target_speed=float(cfg.follow_target_speed),
             )
 
+        if st.lane_change_needed:
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_CHANGE,
+                reason=LONGITUDINAL_REASON_NONE,
+                highway_mode=st.highway_mode,
+                target_speed=float(cfg.cruise_target_speed),
+            )
+
         if st.highway_mode:
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_CHANGE,

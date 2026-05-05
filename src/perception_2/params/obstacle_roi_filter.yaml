@@ -118,7 +118,7 @@ obstacle_roi_filter:
     # confirmation / holding
     stop_confirm_frames: 1
     crosswalk_confirm_frames: 1
-    lane_change_max_hold_sec: 2.0
+    lane_change_max_hold_sec: 4.0
     mission_event_hold_sec: 0.5
     stop_hold_sec: 3.0
     stop_cooldown_sec: 4.0
