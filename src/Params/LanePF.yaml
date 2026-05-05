@@ -82,11 +82,11 @@ LanePFLocalizer:
 
   # likelihood_sigma:
   # lane point와 map이 얼마나 떨어져도 "맞는 편"으로 볼지 정하는 sigma.
-  likelihood_sigma: 0.030
+  likelihood_sigma: 0.050
 
   # likelihood_gain:
   # 점수 차이를 PF weight에 얼마나 강하게 반영할지 정하는 gain.
-  likelihood_gain: 12.0
+  likelihood_gain: 7.0
 
   # reset_on_weight_collapse:
   # particle weight가 완전히 붕괴했을 때 filter를 초기화할지 여부.
@@ -111,12 +111,12 @@ LanePFLocalizer:
 
   # map_odom_*_smoothing_gain:
   # x/y와 yaw를 별도 gain으로 부드럽게 업데이트한다.
-  map_odom_xy_smoothing_gain: 0.25
-  map_odom_yaw_smoothing_gain: 0.20
+  map_odom_xy_smoothing_gain: 0.40
+  map_odom_yaw_smoothing_gain: 0.35
 
   # max_map_odom_xy_rate_mps:
   # map->odom XY를 lane/PF 추정 쪽으로 끌어갈 때 허용할 최대 추종 속도 [m/s].
-  max_map_odom_xy_rate_mps: 0.8
+  max_map_odom_xy_rate_mps: 1.2
 
   # map_odom_*_coast_gain:
   # lane gate가 잠시 닫혔을 때도 odom 예측을 따라 완만하게 추종하는 gain.
@@ -125,7 +125,7 @@ LanePFLocalizer:
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
-  max_map_odom_yaw_step_deg: 4.0
+  max_map_odom_yaw_step_deg: 6.0
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
