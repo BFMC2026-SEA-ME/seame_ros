@@ -235,6 +235,7 @@ class SimpleParkingOrchestrator(Node):
                 -10.0,
                 1.0,
             ],
+            "park_in_imu_yaw_align_target_drive_max_sec": 5.0,
             "park_in_to_park_out_wait_sec": 3.0,
             "park_out_pre_steps": [
                 0.0,
@@ -466,6 +467,9 @@ class SimpleParkingOrchestrator(Node):
         self.park_in_imu_yaw_align_post_steps = self._parse_step_triples(
             self._parameter_list_value("park_in_imu_yaw_align_post_steps"),
             "park_in_imu_yaw_align_post_steps",
+        )
+        self.park_in_imu_yaw_align_target_drive_max_sec = float(
+            self.get_parameter("park_in_imu_yaw_align_target_drive_max_sec").value
         )
         self.park_in_to_park_out_wait_sec = float(
             self.get_parameter("park_in_to_park_out_wait_sec").value
@@ -1871,10 +1875,31 @@ class SimpleParkingOrchestrator(Node):
         if self.park_in_imu_yaw_align_post_steps:
             self.state = State.PARK_IN_POST_MOVE
             self.control_pause_pub.publish(Bool(data=True))
-            self.get_logger().info(
-                f"Run post yaw-align move: {self.park_in_imu_yaw_align_post_steps}"
+            if self.park_in_goal_abs is not None:
+                steer_deg, speed_mps, _ = self.park_in_imu_yaw_align_post_steps[0]
+                goal_x, goal_y = self.park_in_goal_abs
+                self.get_logger().info(
+                    f"Run post yaw-align move to parking target: "
+                    f"target=({goal_x:.4f}, {goal_y:.4f}), "
+                    f"steer={steer_deg:.1f}, speed={speed_mps:.1f}"
+                )
+                self._run_until_point(
+                    goal_x,
+                    goal_y,
+                    steer_deg,
+                    speed_mps,
+                    self._begin_wait_park_out,
+                    stop_dist=self.parking_goal_stop_dist,
+                    max_sec=self.park_in_imu_yaw_align_target_drive_max_sec,
+                )
+                return
+            self.get_logger().warn(
+                "Parking target is unavailable after IMU yaw align. "
+                f"Fallback to timed post yaw-align move: {self.park_in_imu_yaw_align_post_steps}"
             )
-            self._run_sequence(self.park_in_imu_yaw_align_post_steps, self._begin_wait_park_out)
+            self._run_sequence(
+                self.park_in_imu_yaw_align_post_steps, self._begin_wait_park_out
+            )
             return
         self._begin_wait_park_out()
 
@@ -2095,6 +2120,48 @@ class SimpleParkingOrchestrator(Node):
                     on_complete()
                 return
             # Keep legacy command fresh during each hardcoded step.
+            self._set_steer(steer_deg)
+            self._set_speed(speed_mps)
+
+        self._hardcoded_timer = self.create_timer(0.05, _cb)
+
+    def _run_until_point(
+        self,
+        target_x: float,
+        target_y: float,
+        steer_deg: float,
+        speed_mps: float,
+        on_complete: Optional[Callable[[], None]] = None,
+        stop_dist: float = 0.05,
+        max_sec: float = 5.0,
+    ):
+        self._cancel_hardcoded_timer()
+        self._set_steer(steer_deg)
+        self._set_speed(speed_mps)
+        start = self.get_clock().now()
+        reach_dist = max(0.0, stop_dist)
+        max_duration = max(0.1, max_sec)
+
+        def _cb():
+            elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
+            dist = self._distance_to_point(target_x, target_y, use_euclidean=True)
+            reached = dist is not None and dist <= reach_dist
+            if reached or elapsed >= max_duration:
+                self._cancel_hardcoded_timer()
+                self._brake()
+                if reached:
+                    self.get_logger().debug(
+                        f"Post yaw-align parking target reached: dist={dist:.3f}"
+                    )
+                else:
+                    self.get_logger().warn(
+                        f"Post yaw-align target drive timed out after {elapsed:.1f}s "
+                        f"(target=({target_x:.4f}, {target_y:.4f}), "
+                        f"dist={'unknown' if dist is None else f'{dist:.3f}'})"
+                    )
+                if on_complete:
+                    on_complete()
+                return
             self._set_steer(steer_deg)
             self._set_speed(speed_mps)
 
