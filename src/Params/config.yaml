@@ -515,4 +515,5 @@ branch_hop_max_index_jump: 18
 branch_hop_allow_on_large_heading_change: true
 
 # steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
-steer_debug: true # terminal debugging
+steer_debug: false
+control_debug_logs: false

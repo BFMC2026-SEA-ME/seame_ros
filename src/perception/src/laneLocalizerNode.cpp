@@ -4269,13 +4269,35 @@ private:
         allow_xy_coast = map_odom_valid_ && stabilized_pose_valid_;
       }
 
-      // cmh --> 디버그 로그: 각 조건과 점프 일관성 카운트 포함
-      
+      // 상태 요약 로그: 2초마다 핵심 값만 출력
+      RCLCPP_INFO_THROTTLE(
+        this->get_logger(), *this->get_clock(), 2000,
+        "[PF] pts=%d match=%.2f inlier=%.2f mconf=%.2f allow_xy=%d allow_yaw=%d jhold=%d",
+        last_lane_point_count_,
+        has_pose_match ? pose_match_metrics.weighted_score : -1.0f,
+        has_pose_match ? pose_match_metrics.inlier_ratio : -1.0f,
+        pose_match_confidence,
+        allow_xy_update ? 1 : 0,
+        allow_yaw_update ? 1 : 0,
+        jump_hold_active_ ? 1 : 0);
+
+      // 문제 발생 시 경고
+      if (final_weak_block || jump_hold_active_) {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(), *this->get_clock(), 500,
+          "[PF] BLOCKED match=%.2f inlier=%.2f mconf=%.2f weak=%d jhold=%d allow_xy=%d",
+          has_pose_match ? pose_match_metrics.weighted_score : -1.0f,
+          has_pose_match ? pose_match_metrics.inlier_ratio : -1.0f,
+          pose_match_confidence,
+          final_weak_block ? 1 : 0,
+          jump_hold_active_ ? 1 : 0,
+          allow_xy_update ? 1 : 0);
+      }
+
+      // 상세 디버그 (debug: true 일 때만)
       if (cfg_.debug) {
         RCLCPP_INFO_THROTTLE(
-          this->get_logger(),
-          *this->get_clock(),
-          1000,  // ms
+          this->get_logger(), *this->get_clock(), 1000,
           "[gate] fresh=%d recent_xy=%d age=%.3f pts=%d(xy=%d yaw=%d) dom=%.2f(th=%.2f) mass=%.2f(th=%.2f) rms=%.3f(compact=%d th=%.2f) match=%.2f inlier=%.2f cov=%.2f mconf=%.2f(tf=%.2f) jump_xy=%d jump_yaw=%d jc=%d/%d jhold=%d jr=%d weak=%d strong=%d allow_yaw=%d allow_xy=%d coast_yaw=%d coast_xy=%d map_odom_valid=%d",
           lane_fresh ? 1 : 0,
           lane_recent_xy ? 1 : 0,
@@ -4307,8 +4329,7 @@ private:
           allow_xy_update ? 1 : 0,
           allow_yaw_coast ? 1 : 0,
           allow_xy_coast ? 1 : 0,
-          map_odom_valid_ ? 1 : 0
-        );
+          map_odom_valid_ ? 1 : 0);
       }
 
       // ----------------------------
