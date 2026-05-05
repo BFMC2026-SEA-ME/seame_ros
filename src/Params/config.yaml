@@ -102,7 +102,7 @@ planning_turn_penalty: 0.0
 # min_lookahead: 최저속도(min_speed)일 때 적용되는 lookahead [m]
 #   값 ↓ → 저속에서 경로를 가까이 보며 정밀 추종 (주차, 교차로)
 #   값 ↑ → 저속에서도 부드럽게 (과민 조향 방지)
-min_lookahead: 0.41
+min_lookahead: 0.45
 
 # max_lookahead: 최고속도(max_speed)일 때 적용되는 lookahead [m]
 #   값 ↑ → 고속에서 멀리 보며 안정적 추종
@@ -131,7 +131,7 @@ max_steering_angle: 0.436332
 # control point offset along heading (+ forward, - backward)
 # base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
 # control_point_x_offset: 0.025
-control_point_x_offset: -0.04
+control_point_x_offset: -0.08
 
 # control loop 주기 [Hz]
 # 값 ↑ : 더 자주 조향 계산 / 값 ↓ : CPU 부담은 줄지만 반응이 느려질 수 있음
