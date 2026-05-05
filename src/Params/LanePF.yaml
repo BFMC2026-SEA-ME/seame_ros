@@ -2,7 +2,7 @@ LanePFLocalizer:
   # num_particles:
   # particle filter에서 유지할 particle 개수.
   # 값이 크면 안정적이지만 계산량이 늘어난다.
-  num_particles: 500
+  num_particles: 600
 
   # odom_topic:
   # 예측 단계에 사용할 odometry 입력 토픽.
@@ -67,9 +67,9 @@ LanePFLocalizer:
 
   # lane_point_*:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
-  lane_point_min_forward_x: 0.15
-  lane_point_max_forward_x: 1.80
-  lane_point_max_abs_lateral_y: 0.50
+  lane_point_min_forward_x: 0.4
+  lane_point_max_forward_x: 1.5
+  lane_point_max_abs_lateral_y: 0.40
 
   # occ_high / occ_mid:
   # map occupancy를 해석할 때 사용할 임계값.
@@ -120,7 +120,7 @@ LanePFLocalizer:
 
   # map_odom_*_coast_gain:
   # lane gate가 잠시 닫혔을 때도 odom 예측을 따라 완만하게 추종하는 gain.
-  map_odom_xy_coast_gain: 0.26
+  map_odom_xy_coast_gain: 0.35
   map_odom_yaw_coast_gain: 0.50
 
   # max_map_odom_yaw_step_deg:
@@ -182,7 +182,7 @@ LanePFLocalizer:
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.
-  use_path_prior: true
+  use_path_prior: false
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
@@ -226,7 +226,7 @@ LanePFLocalizer:
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
-  use_low_confidence_path_recovery: true
+  use_low_confidence_path_recovery: false
   low_confidence_path_recovery_match_confidence_max: 0.25
   low_confidence_path_recovery_min_path_dist_m: 0.18
   low_confidence_path_recovery_required_frames: 3
