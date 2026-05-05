@@ -93,7 +93,7 @@ def _build_runtime_nodes(
             "use_sim_time": use_sim_time,
             "model_path": model_pth_path,
             "device": device,
-            "n_classes": 2,
+            "n_classes": 3,
             "model_width": 640,
             "model_height": 352,
         }],
@@ -266,8 +266,8 @@ def generate_launch_description() -> LaunchDescription:
         lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
 
     # 설치된 모델 경로 우선, 없으면 소스 경로 fallback
-    model_pth_installed = os.path.join(perception_share, "models", "bisenet-0204.pth")
-    model_pth_source = str(repo_root / "src" / "perception" / "models" / "bisenet-0204.pth")
+    model_pth_installed = os.path.join(perception_share, "models", "finetuned.pth")
+    model_pth_source = str(repo_root / "src" / "perception" / "models" / "finetuned.pth")
     model_pth_path = model_pth_installed if os.path.exists(model_pth_installed) else model_pth_source
 
     map_image_name = "lab_track.pgm"
