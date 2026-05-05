@@ -167,7 +167,7 @@ simple_parking_orchestrator:
     # 양수면 전진하면서 yaw align한다.
     park_in_imu_yaw_align_speed: 10.0
     # 전진 align에서는 1.0이 기본이다. 보정 방향이 반대면 -1.0으로 바꾼다.
-    park_in_imu_yaw_align_reverse_steer_sign: 1.0
+    park_in_imu_yaw_align_reverse_steer_sign: -1.0
     park_in_imu_yaw_align_post_steps: [0.0, -10.0, 1.0]
 
     # ============================================================
