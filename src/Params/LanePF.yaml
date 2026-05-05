@@ -121,7 +121,7 @@ LanePFLocalizer:
   # map_odom_*_coast_gain:
   # lane gate가 잠시 닫혔을 때도 odom 예측을 따라 완만하게 추종하는 gain.
   map_odom_xy_coast_gain: 0.26
-  map_odom_yaw_coast_gain: 0.32
+  map_odom_yaw_coast_gain: 0.50
 
   # max_map_odom_yaw_step_deg:
   # 한 번의 업데이트에서 허용할 yaw 변경량 상한 [deg].
