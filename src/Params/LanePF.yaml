@@ -182,7 +182,7 @@ LanePFLocalizer:
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.
-  use_path_prior: false
+  use_path_prior: true
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
@@ -226,7 +226,7 @@ LanePFLocalizer:
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
-  use_low_confidence_path_recovery: false
+  use_low_confidence_path_recovery: true
   low_confidence_path_recovery_match_confidence_max: 0.25
   low_confidence_path_recovery_min_path_dist_m: 0.18
   low_confidence_path_recovery_required_frames: 3
