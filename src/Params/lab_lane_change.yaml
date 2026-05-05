@@ -6,14 +6,14 @@ global_planning_node:
     zone_jump_max: 80
     zone_reacquire_dist_threshold: 1.0
     lane_change_node_ranges:
-      "14 29 92 102"
+      "9 29 92 102"
       # "31 47 103 114"
       # "44 60 112 120"
     # Highway zone (path 기반 fallback). 비어 있으면 in_highway_zone은 항상 false →
     # highway_mode은 표지판 감지에만 의존. 실제 highway 구간 node ID 쌍을 채우면
     # 표지판 감지 실패 시에도 zone rising/falling edge로 자동 ON/OFF.
-    # highway_node_ranges: "14 29 92 102"
-    highway_node_ranges: ""
+    highway_node_ranges: "9 29 92 102"
+    # highway_node_ranges: ""
 
     # TUNNEL/FOG/RAMP zone (pose-based event). lane_change_node_ranges 와 동일 포맷
     # ("<id1_start> <id1_end> <id2_start> <id2_end> ..."). 빈 값이면 해당 zone Bool
@@ -26,8 +26,8 @@ global_planning_node:
 local_path:
   ros__parameters:
     lane_change_sections:
-      # "14 29 92 102 0 92 102 14 29 0"
-      "31 47 103 114 0 103 114 31 47 0"
+      "9 29 92 102 0 92 102 14 29 0"
+      # "31 47 103 114 0 103 114 31 47 0"
       # "44 60 112 120 0 112 120 44 60 0"
     use_fixed_maneuver_planner: true
     maneuver_profile_mode: ad_fixed_window
