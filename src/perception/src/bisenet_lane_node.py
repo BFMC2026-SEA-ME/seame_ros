@@ -77,10 +77,15 @@ class BiSeNetLaneNode(Node):
         else:
             state_dict = checkpoint
 
-        self.model.load_state_dict(state_dict, strict=False)
+        # shape이 다른 키는 건너뛰어 n_classes 불일치로 인한 crash 방지
+        model_sd = self.model.state_dict()
+        filtered = {k: v for k, v in state_dict.items()
+                    if k in model_sd and v.shape == model_sd[k].shape}
+        skipped = len(state_dict) - len(filtered)
+        self.model.load_state_dict(filtered, strict=False)
         self.model.to(self.device)
         self.model.eval()
-        self.get_logger().info('BiSeNet model loaded.')
+        self.get_logger().info(f'BiSeNet model loaded. (skipped {skipped} mismatched keys)')
 
     def _preprocess(self, bgr: np.ndarray) -> torch.Tensor:
         orig_h, orig_w = bgr.shape[:2]
