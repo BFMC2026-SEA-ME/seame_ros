@@ -176,9 +176,11 @@ LanePFLocalizer:
 
   # path_start_init_*_offset:
   # path 시작점과 실제 차량 시작점 사이의 초기 오차를 수동 보정하는 값.
+  # bag 재생 시 실제 차량 heading이 path 시작 yaw(≈0°)에서 ~69° 차이나므로 보정.
+  # 실제 차량에서는 0.0으로 복원할 것.
   path_start_init_x_offset: 0.0
   path_start_init_y_offset: 0.0
-  path_start_init_yaw_offset: 0.0
+  path_start_init_yaw_offset: 1.204
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.
@@ -261,8 +263,8 @@ LanePFLocalizer:
   # pose_jump_accept_*:
   # 큰 pose 점프를 받아들일 최소 lane/pf 신뢰도 기준.
   pose_jump_accept_min_lane_points: 10
-  pose_jump_accept_dominance_thresh: 0.18
-  pose_jump_accept_cluster_mass_thresh: 0.72
+  pose_jump_accept_dominance_thresh: 0.05
+  pose_jump_accept_cluster_mass_thresh: 0.55
 
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.
