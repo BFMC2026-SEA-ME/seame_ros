@@ -44,17 +44,23 @@ RealSense D455f
 ```
 
 **중요:** bisenet GPU 추론(40~60ms)이 카메라 주기(33ms)보다 길어 파이프라인 실효 주기는 ~15Hz.
-`lane_callback`은 무거운 PF 연산을 mutex 밖에서 수행하고 결과만 lock하여 commit한다 (`laneLocalizerNode.cpp:2752`).
+`lane_callback`은 무거운 PF 연산을 mutex 밖에서 수행하고 결과만 lock하여 commit한다 (`laneLocalizerNode.cpp:2764`).
 
 ## 패키지별 핵심 역할
 
 | 패키지 | 주요 노드 | 소스 | 역할 |
 |--------|-----------|------|------|
+| `perception` | `bisenet_lane_node.py` | Python | BiSeNetV2 세그멘테이션 (n_classes=3) |
 | `perception` | `ipm_lane_detection_model` | `Ipm_lane_detection_model.cpp` | DL 마스크 BEV 변환 → lane points |
 | `perception` | `lane_pf_localizer` | `laneLocalizerNode.cpp` | 파티클 필터 위치추정 |
+| `perception_2` | `yolo_trt` / `tracking_node` | `yolo_trt.cpp`, `tracking_node.cpp` | TensorRT YOLO 추론 + 장애물 추적 |
 | `planning` | `global_planning` | `global_planning.cpp` | A\* / CSV 경로 로드, 경로 평활화 |
+| `planning` | `obstacle_path_patcher` | `scripts/` | 장애물 회피 패치 경로 생성 |
 | `control` | `global_control_node` | `global_control_node.cpp` | Pure Pursuit + RAPP 속도 제어 |
-| `perception` | `bisenet_lane_node.py` | Python | BiSeNetV2 세그멘테이션 (n_classes=3) |
+| `lab_parking_system` | `simple_parking_orchestrator.py` | Python | 주차 오케스트레이터 |
+| `robot_localization` | (외부 패키지) | — | IMU + Odom EKF → `/odometry/filtered` |
+
+**서브패키지별 상세 CLAUDE.md:** `src/planning/CLAUDE.md`, `src/control/CLAUDE.md` (토픽 목록, 알고리즘 상세 포함)
 
 ## 파라미터 파일 위치
 
@@ -62,11 +68,12 @@ RealSense D455f
 
 | 파일 | 용도 |
 |------|------|
-| `config.yaml` | planning/control 공통 (lookahead 0.41~0.65m, 제어 40Hz) |
+| `config.yaml` | planning/control 공통 (lookahead 0.47~0.80m, 제어 30Hz) |
 | `config_bfmc.yaml` | BFMC 대회용 설정 |
 | `LanePF.yaml` | 파티클 필터 설정 |
 | `lane_filtering.yaml` | IPM 차선 검출 파라미터 |
 | `lab_lane_change.yaml` | 차선 변경 구간 정의 |
+| `obstacle_path_patcher.yaml` | 장애물 회피 패치 경로 파라미터 |
 
 ## 현재 주요 파라미터 상태 (LanePF.yaml)
 
@@ -92,7 +99,7 @@ use_path_proximity_filter: false   # 동일 이유
 
 ## 핵심 알고리즘 참고사항
 
-**파티클 필터 게이팅** (`laneLocalizerNode.cpp:4259`):
+**파티클 필터 게이팅** (`laneLocalizerNode.cpp:4272`):
 - `final_weak_block`: `weighted_score < 0.45` OR `inlier_ratio < 0.55` → map→odom TF 업데이트 차단
 - 원래 0.60/0.70이었으나 코너 IPM 오차 허용을 위해 낮춤
 
@@ -107,9 +114,10 @@ use_path_proximity_filter: false   # 동일 이유
 - `jhold=1`: jump hold 활성 → 급격한 pose 변화 억제
 
 **Pure Pursuit 제어** (`global_control_node.cpp`):
-- RAPP adaptive lookahead: `Ld = clamp(v × 1.5, 0.41, 0.65)`
+- RAPP adaptive lookahead: `Ld = min_ld + (v - min_v)/(max_v - min_v) × (max_ld - min_ld)`, 범위 0.47~0.80m
 - 곡률 기반 감속 (전방 1.2m 스캔), 횡방향 오차 감속 (0.02m 이상)
 - `steer_debug: false`, `control_debug_logs: false` (정상 운행 시 로그 없음)
+- 상세 알고리즘·토픽 목록: `src/control/CLAUDE.md`
 
 **BiSeNet 모델** (`bisenet_lane_node.py`):
 - n_classes=3: 0=배경, 1=차선, 2=정지선
