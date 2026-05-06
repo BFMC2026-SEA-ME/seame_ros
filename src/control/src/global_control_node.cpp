@@ -191,8 +191,13 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
     reseed_idx = best_i;
   }
   prev_path_size_ = N;
-  last_nearest_idx_ = reseed_idx;
-  last_target_idx_  = reseed_idx;
+  // same-size 교체(patch ↔ original 복귀)에서는 target tracking 상태를 보존해
+  // lookahead target이 nearest로 접히거나 sign-flip guard가 풀리는 것을 막는다.
+  // first_path / size_changed인 경우에만 기존처럼 초기화.
+  if (do_full_search) {
+    last_nearest_idx_ = reseed_idx;
+    last_target_idx_  = reseed_idx;
+  }
 
   if (control_debug_logs_) {
     RCLCPP_INFO(get_logger(),
@@ -203,11 +208,13 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
                 size_changed ? 1 : 0);
   }
 
-  lane_steer_lp_ = 0.0;
-  has_prev_target_base_ = false;
-  prev_target_base_ = Point2D{0.0, 0.0};
-  pending_target_flip_sign_ = 0;
-  pending_target_flip_cycles_ = 0;
+  if (do_full_search) {
+    lane_steer_lp_ = 0.0;
+    has_prev_target_base_ = false;
+    prev_target_base_ = Point2D{0.0, 0.0};
+    pending_target_flip_sign_ = 0;
+    pending_target_flip_cycles_ = 0;
+  }
 }
 
 void GlobalControlNode::on_pose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)

@@ -38,7 +38,7 @@
 
     patch_min_obstacle_ahead_m: 0.12
     patch_backtrack_allow_m: 0.0
-    patch_completion_margin_m: 0.20
+    patch_completion_margin_m: 0.65
     patch_min_window_m: 0.80
     patch_max_obstacle_ahead_m: 1.75
     patch_require_confirmed: false
