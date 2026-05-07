@@ -3263,6 +3263,7 @@ private:
         pre_update_match_confidence <= cfg_.low_confidence_path_recovery_match_confidence_max &&
         pre_update_path_dist >= cfg_.low_confidence_path_recovery_min_path_dist_m)
     {
+      // mconf 나쁨: counter 누적.
       local_low_confidence_path_recovery_count = std::min(
         local_low_confidence_path_recovery_count + 1,
         cfg_.low_confidence_path_recovery_required_frames);
@@ -3280,10 +3281,38 @@ private:
           0.0);
         low_confidence_path_recovery_active = true;
       }
-    } else if (!has_pre_update_match || !cfg_.use_low_confidence_path_recovery) {
-      // match=-1.00 (pts<7) 또는 기능 비활성 시에만 counter reset.
-      // mconf > threshold인 중간 품질 프레임에서는 누적값을 유지한다.
+    } else if (cfg_.use_low_confidence_path_recovery &&
+               has_pre_update_match &&
+               pre_update_match_confidence >= 0.65) {
+      // PF가 건강하게 회복됨: counter reset.
       local_low_confidence_path_recovery_count = 0;
+    } else if (!cfg_.use_low_confidence_path_recovery) {
+      local_low_confidence_path_recovery_count = 0;
+    }
+    // 그 외 (pts<7이어서 has_pre_update_match=false, 또는 mconf 중간값):
+    // counter를 유지한다 — 리셋하지 않음.
+
+    // pts < lane_min_points_for_update (has_pre_update_match=false)이더라도
+    // counter가 이미 충분히 쌓였으면 path prior 주입 발동.
+    if (!low_confidence_path_recovery_active &&
+        cfg_.use_low_confidence_path_recovery &&
+        !local_path_points.empty() &&
+        !has_pre_update_match &&
+        has_pre_update_path_dist &&
+        pre_update_path_dist >= cfg_.low_confidence_path_recovery_min_path_dist_m &&
+        local_low_confidence_path_recovery_count >=
+          cfg_.low_confidence_path_recovery_required_frames)
+    {
+      measurement_filter.apply_path_prior(
+        local_path_points,
+        local_last_path_nearest_idx_valid,
+        local_last_path_nearest_idx,
+        cfg_.path_local_search_window,
+        cfg_.path_local_failover_dist_m,
+        cfg_.low_confidence_path_recovery_prior_sigma_m,
+        cfg_.low_confidence_path_recovery_prior_mix,
+        0.0);
+      low_confidence_path_recovery_active = true;
     }
 
     if (cfg_.debug && low_confidence_path_recovery_active) {
@@ -4222,7 +4251,7 @@ private:
       const bool weak_match_for_jump_hold =
         !has_pose_match ||
         (pose_match_confidence < 0.65) ||
-        (has_pose_match && pose_match_metrics.weighted_score < 0.45) ||
+        (has_pose_match && pose_match_metrics.weighted_score < 0.40) ||
         (has_pose_match && pose_match_metrics.inlier_ratio < 0.50);
       const bool strong_match_for_release =
         has_pose_match &&
@@ -4274,7 +4303,7 @@ private:
       const bool final_weak_block =
         !has_pose_match ||
         pose_match_confidence < 0.65 ||
-        pose_match_metrics.weighted_score < 0.45 ||
+        pose_match_metrics.weighted_score < 0.40 ||
         pose_match_metrics.inlier_ratio < 0.50;
       if (final_weak_block) {
         allow_yaw_update = false;

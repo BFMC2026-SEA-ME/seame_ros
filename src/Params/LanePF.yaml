@@ -228,7 +228,7 @@ LanePFLocalizer:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
   use_low_confidence_path_recovery: true   # 재활성화: 완전 붕괴 (match≈0) 구간에만 동작하도록 임계값 엄격화
   low_confidence_path_recovery_match_confidence_max: 0.08  # 0.25 → 0.08: 진짜 붕괴(match<0.15)에서만 발동
-  low_confidence_path_recovery_min_path_dist_m: 0.05  # 0.18 → 0.05: 파티클이 경로 근처에 있어도 발동 허용
+  low_confidence_path_recovery_min_path_dist_m: 0.0  # path_dist 조건 제거 — odom 신뢰 시 pose는 항상 path 근처라 0.05도 막힘
   low_confidence_path_recovery_required_frames: 5   # 8 → 5: 15Hz 기준 ~333ms 연속 붕괴 후 발동
   low_confidence_path_recovery_prior_sigma_m: 0.40  # 0.20 → 0.40: 더 넓은 탐색 범위
   low_confidence_path_recovery_prior_mix: 0.30  # 0.06 → 0.30: 700개 중 210개 주입 (garbage 파티클 압도)
