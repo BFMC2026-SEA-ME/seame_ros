@@ -110,7 +110,7 @@ bfmc_parking_orchestrator:
     # lab 설정과 동일: 보정 방향이 반대면 1.0으로 바꿔 튜닝한다.
     park_in_imu_yaw_align_reverse_steer_sign: -1.0
     park_in_imu_yaw_align_post_steps: [0.0, -10.0, 1.0]
-    park_in_imu_yaw_align_target_drive_max_sec: 1.5
+    park_in_imu_yaw_align_target_drive_max_sec: 2.0
 
     # ============================================================
     # 7. 하드코딩 park-out fallback 시퀀스
