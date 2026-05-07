@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """
-BiSeNet DL 기반 차선 검출을 사용하는 global planning/control launch 파일.
-bisenet_lane_node.py → /lane_mask_perspective → ipm_lane_detection_model (use_dl_mask=true)
-나머지 노드 구성은 global_follow.launch.py 와 동일하다.
+total_system: dl_global_follow + perception_2/sim.launch.py 통합본.
+
+DL 차선 (BiSeNet → IPM → PF) + planning + control + EKF 에 더해
+perception_2 의 obj_detect (TRT YOLO) / obstacle_roi_filter / traffic_light_selector
+까지 한 launch 로 띄운다. perception_2/sim.launch.py 는 별도 실행할 필요 없음.
+
+GPU 메모리 충돌 회피를 위해 obj_detect 는 BiSeNet 로드 완료 이후(default 10s) 시작.
 
 Usage:
-  ros2 launch seame_ros dl_global_follow.launch.py [device:=cuda] [use_rviz:=true]
+  ros2 launch seame_ros total_system.launch.py [device:=cuda] [use_rviz:=true]
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler, TimerAction
@@ -30,6 +34,30 @@ def _prompt_float(prompt: str) -> float:
             return float(raw)
         except ValueError:
             print(f"Invalid number: '{raw}'. Please enter a float value.")
+
+
+def _create_obj_detect_node(context, yolo_params):
+    engine_path = LaunchConfiguration('engine_path').perform(context).strip()
+    yolo_params_file = yolo_params.perform(context)
+
+    parameters = [
+        yolo_params_file,
+        {'use_sim_time': LaunchConfiguration('use_sim_time')},
+    ]
+
+    if engine_path:
+        parameters.append({'engine_path': engine_path})
+
+    return [
+        Node(
+            package='perception_2',
+            executable='new_obj_detect_lane_node',
+            name='obj_detect',
+            output='screen',
+            emulate_tty=True,
+            parameters=parameters,
+        )
+    ]
 
 
 def _build_runtime_nodes(
@@ -200,6 +228,44 @@ def _build_runtime_nodes(
         condition=IfCondition(use_rviz),
     )
 
+    # ── perception_2 노드 (sim.launch.py 에서 이식) ────────────────────────────
+    yolo_params = LaunchConfiguration("yolo_params_file")
+    roi_filter_params = LaunchConfiguration("roi_filter_params_file")
+
+    obj_detect = OpaqueFunction(
+        function=lambda ctx: _create_obj_detect_node(ctx, yolo_params)
+    )
+
+    obstacle_roi_filter = Node(
+        package="perception_2",
+        executable="obstacle_roi_filter.py",
+        name="obstacle_roi_filter",
+        parameters=[
+            roi_filter_params,
+            {"use_sim_time": use_sim_time},
+        ],
+        output="screen",
+        emulate_tty=True,
+    )
+
+    traffic_light_selector = Node(
+        package="perception_2",
+        executable="traffic_light_selector.py",
+        name="traffic_light_selector",
+        parameters=[{
+            "raw_traffic_topic": "/traffic_color",
+            "nearest_color_topic": "/traffic_color_nearest",
+            "pf_pose_topic": "/global_pose",
+            "use_sim_time": use_sim_time,
+        }],
+        output="screen",
+        emulate_tty=True,
+    )
+
+    # tracking_node 는 sim.launch.py 와 동일하게 미실행 (use_tracked_objects=false 운용).
+    # 활성화 시: tracking_sim.yaml 정의 후 Node 생성 + on_start 리스트에 TimerAction 추가.
+    # ──────────────────────────────────────────────────────────────────────────
+
     bisenet_start_delay = float(
         LaunchConfiguration("bisenet_start_delay").perform(context)
     )
@@ -217,6 +283,15 @@ def _build_runtime_nodes(
     )
     rviz_start_delay = float(
         LaunchConfiguration("rviz_start_delay").perform(context)
+    )
+    obstacle_roi_filter_start_delay = float(
+        LaunchConfiguration("obstacle_roi_filter_start_delay").perform(context)
+    )
+    traffic_light_selector_start_delay = float(
+        LaunchConfiguration("traffic_light_selector_start_delay").perform(context)
+    )
+    obj_detect_start_delay = float(
+        LaunchConfiguration("obj_detect_start_delay").perform(context)
     )
 
     launch_remaining_nodes = RegisterEventHandler(
@@ -249,6 +324,20 @@ def _build_runtime_nodes(
                     period=rviz_start_delay,
                     actions=[rviz_node],
                 ),
+                # perception_2: /global_pose 의존 노드는 PF·planning 직후 시작.
+                TimerAction(
+                    period=obstacle_roi_filter_start_delay,
+                    actions=[obstacle_roi_filter],
+                ),
+                TimerAction(
+                    period=traffic_light_selector_start_delay,
+                    actions=[traffic_light_selector],
+                ),
+                # obj_detect (TRT YOLO) 는 BiSeNet 로드 완료 후 시작 — GPU 메모리 충돌 회피.
+                TimerAction(
+                    period=obj_detect_start_delay,
+                    actions=[obj_detect],
+                ),
             ],
         )
     )
@@ -259,6 +348,7 @@ def _build_runtime_nodes(
 def generate_launch_description() -> LaunchDescription:
 
     perception_share = get_package_share_directory("perception")
+    perception2_share = get_package_share_directory("perception_2")
     repo_root = Path(__file__).resolve().parent.parent
     params_dir = repo_root / "src" / "Params"
 
@@ -271,7 +361,7 @@ def generate_launch_description() -> LaunchDescription:
     model_pth_source = str(repo_root / "src" / "perception" / "models" / "finetuned.pth")
     model_pth_path = model_pth_installed if os.path.exists(model_pth_installed) else model_pth_source
 
-    map_image_name = "lab_track.pgm"
+    map_image_name = "bfmc_track.pgm"
     config_path = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml")
     )
@@ -279,7 +369,11 @@ def generate_launch_description() -> LaunchDescription:
         os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz")
     )
 
-    default_lane_change_yaml = str(params_dir / "lab_lane_change.yaml")
+    default_lane_change_yaml = str(params_dir / "sim_lane_change.yaml")
+
+    # perception_2 sim.launch.py 와 동일한 default 경로
+    default_yolo_params = os.path.join(perception2_share, "params", "yolo_fusion.yaml")
+    default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_sim.yaml")
 
     ekf_launch_file = os.path.join(
         get_package_share_directory("robot_localization"),
@@ -353,6 +447,36 @@ def generate_launch_description() -> LaunchDescription:
             description="RViz 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
+            "obstacle_roi_filter_start_delay",
+            default_value="6.0",
+            description="obstacle_roi_filter 시작 딜레이 [s] — PF·planning 직후",
+        ),
+        DeclareLaunchArgument(
+            "traffic_light_selector_start_delay",
+            default_value="6.0",
+            description="traffic_light_selector 시작 딜레이 [s] — /global_pose 의존",
+        ),
+        DeclareLaunchArgument(
+            "obj_detect_start_delay",
+            default_value="10.0",
+            description="obj_detect (TRT YOLO) 시작 딜레이 [s] — BiSeNet 로드 완료 후 GPU 메모리 충돌 회피",
+        ),
+        DeclareLaunchArgument(
+            "yolo_params_file",
+            default_value=default_yolo_params,
+            description="Parameter file for new_obj_detect_lane_node (perception_2)",
+        ),
+        DeclareLaunchArgument(
+            "roi_filter_params_file",
+            default_value=default_roi_filter_params,
+            description="Parameter file for obstacle_roi_filter.py (perception_2)",
+        ),
+        DeclareLaunchArgument(
+            "engine_path",
+            default_value="",
+            description="Optional TensorRT engine path override for obj_detect",
+        ),
+        DeclareLaunchArgument(
             "use_gps",
             default_value="false",
             description="Enable GPS-assisted localization in lane_pf_localizer",
@@ -364,7 +488,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "planning_parking_path_file",
-            default_value="src/lab_parking_system/config/parking_path_391_536.csv",
+            default_value="src/bfmc_parking_system/config/bfmc_parking_path.csv",
         ),
         DeclareLaunchArgument(
             "planning_parking_mode_enter_topic",

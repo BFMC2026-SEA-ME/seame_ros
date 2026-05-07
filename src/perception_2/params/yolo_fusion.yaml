@@ -15,7 +15,7 @@
     detections_map_topic: /yolo/detections_map
     detections_map_xy_topic: /yolo/detections_map_xy
     publish_detections_msg: true
-    publish_detections_json: true
+    publish_detections_json: false
     publish_detections_map: false
     publish_detections_map_xy: false
     sync_tolerance_sec: 0.05
@@ -27,7 +27,7 @@
     use_tf_latest: false
     publish_markers: false
     marker_topic: /yolo/obstacle_markers
-    publish_debug_image: true
+    publish_debug_image: false
     debug_image_topic: /yolo/roi_debug
 
     roi_ratio: 0.8
