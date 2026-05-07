@@ -164,6 +164,7 @@ bfmc_vehicle_detector:
     depth_topic: /d455f/d455f/aligned_depth_to_color/image_raw
     camera_info_topic: /d455f/d455f/color/camera_info
     detection_topic: /vehicle_detection
+    log_detection_status: false
 
     # ============================================================
     # 2. ROI/점유율 기반 차량 감지

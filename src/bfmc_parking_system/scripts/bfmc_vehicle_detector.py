@@ -31,6 +31,9 @@ class BfmcVehicleDetector(Node):
         self.camera_info_topic = str(self.get_parameter("camera_info_topic").value)
         self.detection_topic = str(self.get_parameter("detection_topic").value)
 
+        self.declare_parameter("log_detection_status", False)
+        self.log_detection_status = bool(self.get_parameter("log_detection_status").value)
+
         # Detection params (base_link forward distance)
         self.declare_parameter("detect_min_xb", 0.40)
         self.declare_parameter("detect_max_xb", 1.00)
@@ -256,7 +259,7 @@ class BfmcVehicleDetector(Node):
             self.detection_pub.publish(out)
 
             now = self.get_clock().now()
-            if (now - self.last_log_time).nanoseconds >= 1_000_000_000:
+            if self.log_detection_status and (now - self.last_log_time).nanoseconds >= 1_000_000_000:
                 ldist = left_info["median_xb"]
                 rdist = right_info["median_xb"]
                 lz = left_info["z_threshold"]
