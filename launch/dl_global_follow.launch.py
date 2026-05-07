@@ -271,7 +271,7 @@ def generate_launch_description() -> LaunchDescription:
     model_pth_source = str(repo_root / "src" / "perception" / "models" / "finetuned.pth")
     model_pth_path = model_pth_installed if os.path.exists(model_pth_installed) else model_pth_source
 
-    map_image_name = "lab_track.pgm"
+    map_image_name = "bfmc_track.pgm"
     config_path = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml")
     )
@@ -279,7 +279,7 @@ def generate_launch_description() -> LaunchDescription:
         os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz")
     )
 
-    default_lane_change_yaml = str(params_dir / "lab_lane_change.yaml")
+    default_lane_change_yaml = str(params_dir / "sim_lane_change.yaml")
 
     ekf_launch_file = os.path.join(
         get_package_share_directory("robot_localization"),
@@ -364,7 +364,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "planning_parking_path_file",
-            default_value="src/lab_parking_system/config/parking_path_391_536.csv",
+            default_value="src/bfmc_parking_system/config/bfmc_parking_path.csv",
         ),
         DeclareLaunchArgument(
             "planning_parking_mode_enter_topic",
