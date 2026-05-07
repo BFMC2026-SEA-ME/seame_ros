@@ -8,9 +8,10 @@ Usage:
   ros2 launch seame_ros dl_global_follow.launch.py [device:=cuda] [use_rviz:=true]
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler, TimerAction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler, TimerAction
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessStart
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import os
@@ -280,6 +281,12 @@ def generate_launch_description() -> LaunchDescription:
 
     default_lane_change_yaml = str(params_dir / "lab_lane_change.yaml")
 
+    ekf_launch_file = os.path.join(
+        get_package_share_directory("robot_localization"),
+        "launch",
+        "ekf.launch.py",
+    )
+
     return LaunchDescription([
         DeclareLaunchArgument(
             "device",
@@ -382,5 +389,8 @@ def generate_launch_description() -> LaunchDescription:
                 "config_path": config_path,
                 "rviz_config_path": rviz_config_path,
             },
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(ekf_launch_file),
         ),
     ])
