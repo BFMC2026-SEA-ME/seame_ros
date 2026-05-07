@@ -3280,7 +3280,9 @@ private:
           0.0);
         low_confidence_path_recovery_active = true;
       }
-    } else {
+    } else if (!has_pre_update_match || !cfg_.use_low_confidence_path_recovery) {
+      // match=-1.00 (pts<7) 또는 기능 비활성 시에만 counter reset.
+      // mconf > threshold인 중간 품질 프레임에서는 누적값을 유지한다.
       local_low_confidence_path_recovery_count = 0;
     }
 
@@ -4221,7 +4223,7 @@ private:
         !has_pose_match ||
         (pose_match_confidence < 0.65) ||
         (has_pose_match && pose_match_metrics.weighted_score < 0.45) ||
-        (has_pose_match && pose_match_metrics.inlier_ratio < 0.55);
+        (has_pose_match && pose_match_metrics.inlier_ratio < 0.50);
       const bool strong_match_for_release =
         has_pose_match &&
         (pose_match_confidence >= 0.75) &&
@@ -4273,7 +4275,7 @@ private:
         !has_pose_match ||
         pose_match_confidence < 0.65 ||
         pose_match_metrics.weighted_score < 0.45 ||
-        pose_match_metrics.inlier_ratio < 0.55;
+        pose_match_metrics.inlier_ratio < 0.50;
       if (final_weak_block) {
         allow_yaw_update = false;
         allow_xy_update = false;
