@@ -126,12 +126,12 @@ def _build_runtime_nodes(
 
     map_making = Node(
         package="perception",
-        executable="lab_map_making.py",
+        executable="bfmc_map_making.py",
         name="map_making",
         output="screen",
         parameters=[{
             "image_path": map_image_name,
-            "publish_map_to_odom_tf": False,
+            "publish_map_to_odom_tf": False,  # map->odom TF는 global_planning에서 publish한다 (map->odom=path start pose)
             "use_sim_time": use_sim_time,
         }],
     )

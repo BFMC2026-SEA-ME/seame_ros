@@ -26,7 +26,7 @@ planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
 # planning_default_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
 # parking 모드 진입 시 강제로 스위칭할 path 파일 경로
 # 비우면 parking 모드에서도 planning_default_path_file을 그대로 사용한다.
-planning_parking_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
+planning_parking_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"
