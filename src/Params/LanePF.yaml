@@ -111,8 +111,8 @@ LanePFLocalizer:
 
   # map_odom_*_smoothing_gain:
   # x/y와 yaw를 별도 gain으로 부드럽게 업데이트한다.
-  map_odom_xy_smoothing_gain: 0.30
-  map_odom_yaw_smoothing_gain: 0.25
+  map_odom_xy_smoothing_gain: 0.40  # 0.30 → 0.40: odom 신뢰도 향상으로 빠른 map_odom 추종 허용
+  map_odom_yaw_smoothing_gain: 0.35  # 0.25 → 0.35: 코너 후 yaw 보정 빠르게
 
   # max_map_odom_xy_rate_mps:
   # map->odom XY를 lane/PF 추정 쪽으로 끌어갈 때 허용할 최대 추종 속도 [m/s].
