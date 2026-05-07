@@ -1428,10 +1428,19 @@ class BfmcParkingOrchestrator(Node):
     def _on_park_in_imu_yaw_align_complete(self):
         self.get_logger().info("Park-in IMU yaw align complete")
         if self.park_in_imu_yaw_align_post_steps and self.park_in_goal_abs is not None:
+            goal_x, goal_y = self.park_in_goal_abs
+            dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
+            if dist is not None and dist <= self.parking_goal_stop_dist:
+                self.get_logger().info(
+                    f"Skip post yaw-align move: parking target already reached "
+                    f"(dist={dist:.3f}, stop_dist={self.parking_goal_stop_dist:.3f})"
+                )
+                self._begin_wait_park_out()
+                return
+
             self.state = State.PARK_IN_POST_MOVE
             self.control_pause_pub.publish(Bool(data=True))
             steer_deg, speed_mps, _ = self.park_in_imu_yaw_align_post_steps[0]
-            goal_x, goal_y = self.park_in_goal_abs
             self.get_logger().info(
                 f"Run post yaw-align move to parking target: "
                 f"target=({goal_x:.4f}, {goal_y:.4f}), "
