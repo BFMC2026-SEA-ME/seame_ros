@@ -28,9 +28,8 @@ planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
 # 91번 랜덤포인트 패스 시작
 # planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
 
-# parking 집중 테스트
-# planning_default_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
-# planning_parking_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
+# parking mode 진입 시 global_planning이 사용할 주차 구간 경로.
+planning_parking_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
 
 # planning_default_path_file 안 경로의 frame_id
 planning_default_path_frame: "map"

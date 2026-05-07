@@ -44,7 +44,7 @@ bfmc_parking_orchestrator:
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
     detection_topic: /vehicle_detection
-    longitudinal_cmd_topic: /longitudinal_cmd
+    longitudinal_cmd_topic: /longitudinal_cmd/parking
     control_pause_topic: /parking/control_pause
     parking_mode_enter_topic: /parking/mode_enter
     parking_mode_exit_topic: /parking/mode_exit
