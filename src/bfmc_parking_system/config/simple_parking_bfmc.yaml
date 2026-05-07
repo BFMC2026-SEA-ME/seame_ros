@@ -6,7 +6,7 @@ bfmc_parking_orchestrator:
     # checkpoint_x_values / forward_x_values는 노드 번호가 아니라 실제 x 좌표값이다.
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
-    checkpoint_x_values: [8.9455, 9.7345, 10.5235, 11.3125, 12.1015]
+    checkpoint_x_values: [8.8455, 9.6345, 10.4235, 11.2125, 12.0015]
     forward_x_values: [10.229, 11.018, 11.807, 12.596, 13.385]
 
     # ============================================================
