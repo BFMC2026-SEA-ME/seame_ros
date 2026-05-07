@@ -33,7 +33,7 @@ bfmc_parking_orchestrator:
     park_out_shift_ramp_start_rows: [77, 103, 130, 156, 182]
     park_shift_source_end_rows: [103, 129, 156, 182, 208]
     park_shift_y_offset_start: 0.0
-    park_shift_y_offset_final: 0.42
+    park_shift_y_offset_final: 0.39
     park_in_bridge_samples: 16
     park_out_bridge_samples: 16
 
