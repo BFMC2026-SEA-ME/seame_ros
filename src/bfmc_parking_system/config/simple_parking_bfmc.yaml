@@ -29,7 +29,7 @@ bfmc_parking_orchestrator:
     # detection=none/right -> left normal offset, detection=left -> right normal offset.
     # source_start row가 주차 최종 target 기준 row이고, source_end row는 forward_x_values와 대응된다.
     park_shift_source_start_rows: [76, 102, 129, 155, 181]
-    park_in_shift_ramp_done_rows: [78, 104, 131, 157, 183]
+    park_in_shift_ramp_done_rows: [81, 107, 134, 160, 186]
     park_out_shift_ramp_start_rows: [77, 103, 130, 156, 182]
     park_shift_source_end_rows: [103, 129, 156, 182, 208]
     park_shift_y_offset_start: 0.0
