@@ -6,7 +6,7 @@ bfmc_parking_orchestrator:
     # checkpoint_x_values / forward_x_values는 노드 번호가 아니라 실제 x 좌표값이다.
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
-    checkpoint_x_values: [9.0455, 9.8345, 10.6235, 11.4125, 12.2015]
+    checkpoint_x_values: [8.9455, 9.7345, 10.5235, 11.3125, 12.1015]
     forward_x_values: [10.229, 11.018, 11.807, 12.596, 13.385]
 
     # ============================================================
@@ -20,7 +20,7 @@ bfmc_parking_orchestrator:
     use_path_based_park_in: true
     use_hardcoded_park_in: false
     use_hardcoded_park_out: false
-    parking_goal_stop_dist: 0.08
+    parking_goal_stop_dist: 0.05
 
     # ============================================================
     # 3. shifted_default_path park-in/out 경로 생성
@@ -110,7 +110,7 @@ bfmc_parking_orchestrator:
     # lab 설정과 동일: 보정 방향이 반대면 1.0으로 바꿔 튜닝한다.
     park_in_imu_yaw_align_reverse_steer_sign: -1.0
     park_in_imu_yaw_align_post_steps: [0.0, -10.0, 1.0]
-    park_in_imu_yaw_align_target_drive_max_sec: 5.0
+    park_in_imu_yaw_align_target_drive_max_sec: 3.0
 
     # ============================================================
     # 7. 하드코딩 park-out fallback 시퀀스
