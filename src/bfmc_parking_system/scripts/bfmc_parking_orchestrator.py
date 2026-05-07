@@ -26,8 +26,10 @@ class State(Enum):
     DRIVE_FORWARD = 4
     WAIT_FORWARD_STOP = 5
     PARK_IN = 6
-    PARK_OUT = 7
-    DONE = 8
+    PARK_IN_ALIGN = 7
+    PARK_IN_POST_MOVE = 8
+    PARK_OUT = 9
+    DONE = 10
 
 
 class BfmcParkingOrchestrator(Node):
@@ -55,6 +57,7 @@ class BfmcParkingOrchestrator(Node):
         self.parking_side = "right"
         self.park_in_goal_abs: Optional[Tuple[float, float]] = None
         self.park_out_goal_abs: Optional[Tuple[float, float]] = None
+        self.park_in_entry_yaw: Optional[float] = None
         self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
         self._active_maneuver_yaws: Optional[List[float]] = None
         self._last_park_in_path: Optional[List[Tuple[float, float]]] = None
@@ -206,6 +209,14 @@ class BfmcParkingOrchestrator(Node):
                 1.5,
             ],
             "park_in_to_park_out_wait_sec": 3.0,
+            "use_park_in_imu_yaw_align": False,
+            "park_in_imu_yaw_align_tol": 0.05,
+            "park_in_imu_yaw_align_max_sec": 3.0,
+            "park_in_imu_yaw_align_steer_deg": 25.0,
+            "park_in_imu_yaw_align_speed": 15.0,
+            "park_in_imu_yaw_align_reverse_steer_sign": -1.0,
+            "park_in_imu_yaw_align_post_steps": [0.0, -10.0, 1.0],
+            "park_in_imu_yaw_align_target_drive_max_sec": 5.0,
             "park_out_steps": [
                 0.0,
                 0.00,
@@ -367,6 +378,31 @@ class BfmcParkingOrchestrator(Node):
         )
         self.park_in_to_park_out_wait_sec = float(
             self.get_parameter("park_in_to_park_out_wait_sec").value
+        )
+        self.use_park_in_imu_yaw_align = bool(
+            self.get_parameter("use_park_in_imu_yaw_align").value
+        )
+        self.park_in_imu_yaw_align_tol = float(
+            self.get_parameter("park_in_imu_yaw_align_tol").value
+        )
+        self.park_in_imu_yaw_align_max_sec = float(
+            self.get_parameter("park_in_imu_yaw_align_max_sec").value
+        )
+        self.park_in_imu_yaw_align_steer_deg = float(
+            self.get_parameter("park_in_imu_yaw_align_steer_deg").value
+        )
+        self.park_in_imu_yaw_align_speed = float(
+            self.get_parameter("park_in_imu_yaw_align_speed").value
+        )
+        self.park_in_imu_yaw_align_reverse_steer_sign = float(
+            self.get_parameter("park_in_imu_yaw_align_reverse_steer_sign").value
+        )
+        self.park_in_imu_yaw_align_post_steps = self._parse_step_triples(
+            list(self.get_parameter("park_in_imu_yaw_align_post_steps").value),
+            "park_in_imu_yaw_align_post_steps",
+        )
+        self.park_in_imu_yaw_align_target_drive_max_sec = float(
+            self.get_parameter("park_in_imu_yaw_align_target_drive_max_sec").value
         )
         self.park_out_steps = self._parse_step_triples(
             list(self.get_parameter("park_out_steps").value), "park_out_steps"
@@ -711,6 +747,7 @@ class BfmcParkingOrchestrator(Node):
         self.parking_side = "right"
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
+        self.park_in_entry_yaw = None
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
         self._last_park_in_path = None
@@ -752,6 +789,7 @@ class BfmcParkingOrchestrator(Node):
         self.parking_side = "right"
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
+        self.park_in_entry_yaw = None
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
         self._last_park_in_path = None
@@ -954,6 +992,10 @@ class BfmcParkingOrchestrator(Node):
         self.state = State.PARK_IN
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
+        yaw_pose = self.yaw_pose_for_checks()
+        self.park_in_entry_yaw = (
+            self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
+        )
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
         self.control_pause_pub.publish(Bool(data=True))
@@ -974,6 +1016,10 @@ class BfmcParkingOrchestrator(Node):
         self.state = State.PARK_IN
         self.park_in_goal_abs = abs_points[-1]
         self.park_out_goal_abs = abs_points[0]
+        yaw_pose = self.yaw_pose_for_checks() or self.pose_for_checks()
+        self.park_in_entry_yaw = (
+            self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
+        )
         self._active_maneuver_path = abs_points
         self._active_maneuver_yaws = abs_yaws
         self._last_park_in_path = list(abs_points)
@@ -1320,18 +1366,88 @@ class BfmcParkingOrchestrator(Node):
 
     def _on_park_in_complete(self):
         self.publish_stop_speed()
-        self.park_in_goal_abs = None
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
         self.get_logger().info(
-            f"Park IN complete (side={self.parking_side}) -> "
-            f"wait {self.park_in_to_park_out_wait_sec:.1f}s before park OUT"
+            f"Park IN complete (side={self.parking_side})"
+        )
+        if self._maybe_start_park_in_imu_yaw_align():
+            return
+        self._begin_wait_park_out()
+
+    def _begin_wait_park_out(self):
+        self.publish_stop_speed()
+        self.park_in_goal_abs = None
+        self.get_logger().info(
+            f"Wait {self.park_in_to_park_out_wait_sec:.1f}s before park OUT"
         )
 
         def _start_out():
             self._start_park_out()
 
         self._schedule_once(self.park_in_to_park_out_wait_sec, _start_out)
+
+    def _maybe_start_park_in_imu_yaw_align(self) -> bool:
+        if not self.use_park_in_imu_yaw_align:
+            return False
+        target_yaw = self.park_in_entry_yaw
+        pose = self.yaw_pose_for_checks()
+        if target_yaw is None or pose is None:
+            self.get_logger().warn(
+                "Park-in IMU yaw align requested but entry/current yaw is unavailable."
+            )
+            return False
+        current_yaw = self._quat_to_yaw(pose.orientation)
+        yaw_err = self._normalize_angle(target_yaw - current_yaw)
+        if abs(yaw_err) <= abs(self.park_in_imu_yaw_align_tol):
+            self.get_logger().info(
+                f"Park-in IMU yaw align skipped: yaw_err={yaw_err:.3f} "
+                f"tol={abs(self.park_in_imu_yaw_align_tol):.3f}"
+            )
+            return False
+
+        self.state = State.PARK_IN_ALIGN
+        self.control_pause_pub.publish(Bool(data=True))
+        self.publish_stop_speed()
+        self.get_logger().info(
+            f"Park-in IMU yaw align started: yaw_err={yaw_err:.3f}, "
+            f"entry_yaw={target_yaw:.3f}, current_yaw={current_yaw:.3f}, "
+            f"tol={abs(self.park_in_imu_yaw_align_tol):.3f}"
+        )
+        self._run_until_yaw_signed(
+            target_yaw,
+            self._on_park_in_imu_yaw_align_complete,
+            tol=self.park_in_imu_yaw_align_tol,
+            max_sec=self.park_in_imu_yaw_align_max_sec,
+            steer_limit_deg=self.park_in_imu_yaw_align_steer_deg,
+            speed_mps=self.park_in_imu_yaw_align_speed,
+            reverse_steer_sign=self.park_in_imu_yaw_align_reverse_steer_sign,
+        )
+        return True
+
+    def _on_park_in_imu_yaw_align_complete(self):
+        self.get_logger().info("Park-in IMU yaw align complete")
+        if self.park_in_imu_yaw_align_post_steps and self.park_in_goal_abs is not None:
+            self.state = State.PARK_IN_POST_MOVE
+            self.control_pause_pub.publish(Bool(data=True))
+            steer_deg, speed_mps, _ = self.park_in_imu_yaw_align_post_steps[0]
+            goal_x, goal_y = self.park_in_goal_abs
+            self.get_logger().info(
+                f"Run post yaw-align move to parking target: "
+                f"target=({goal_x:.4f}, {goal_y:.4f}), "
+                f"steer={steer_deg:.1f}, speed={speed_mps:.1f}"
+            )
+            self._run_until_point(
+                goal_x,
+                goal_y,
+                steer_deg,
+                speed_mps,
+                self._begin_wait_park_out,
+                stop_dist=self.parking_goal_stop_dist,
+                max_sec=self.park_in_imu_yaw_align_target_drive_max_sec,
+            )
+            return
+        self._begin_wait_park_out()
 
     def _start_park_out(self):
         if not self.use_hardcoded_park_out:
@@ -1472,6 +1588,48 @@ class BfmcParkingOrchestrator(Node):
 
         self._hardcoded_timer = self.create_timer(0.05, _cb)
 
+    def _run_until_point(
+        self,
+        target_x: float,
+        target_y: float,
+        steer_deg: float,
+        speed_mps: float,
+        on_complete: Optional[Callable[[], None]] = None,
+        stop_dist: float = 0.05,
+        max_sec: float = 5.0,
+    ):
+        self._cancel_hardcoded_timer()
+        self._set_steer(steer_deg)
+        self._set_speed(speed_mps)
+        start = self.get_clock().now()
+        reach_dist = max(0.0, stop_dist)
+        max_duration = max(0.1, max_sec)
+
+        def _cb():
+            elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
+            dist = self._distance_to_point(target_x, target_y, use_euclidean=True)
+            reached = dist is not None and dist <= reach_dist
+            if reached or elapsed >= max_duration:
+                self._cancel_hardcoded_timer()
+                self._brake()
+                if reached:
+                    self.get_logger().info(
+                        f"Post yaw-align parking target reached: dist={dist:.3f}"
+                    )
+                else:
+                    self.get_logger().warn(
+                        f"Post yaw-align target drive timed out after {elapsed:.1f}s "
+                        f"(target=({target_x:.4f}, {target_y:.4f}), "
+                        f"dist={'unknown' if dist is None else f'{dist:.3f}'})"
+                    )
+                if on_complete:
+                    on_complete()
+                return
+            self._set_steer(steer_deg)
+            self._set_speed(speed_mps)
+
+        self._hardcoded_timer = self.create_timer(0.05, _cb)
+
     def _run_until_yaw(
         self,
         steer_deg: float,
@@ -1504,6 +1662,49 @@ class BfmcParkingOrchestrator(Node):
                 self._brake()
                 if on_complete:
                     on_complete()
+
+        self._hardcoded_timer = self.create_timer(0.05, _cb)
+
+    def _run_until_yaw_signed(
+        self,
+        target_yaw: float,
+        on_complete: Optional[Callable[[], None]] = None,
+        tol: float = 0.05,
+        max_sec: float = 3.0,
+        steer_limit_deg: float = 25.0,
+        speed_mps: float = 15.0,
+        reverse_steer_sign: float = -1.0,
+    ):
+        self._cancel_hardcoded_timer()
+        start = self.get_clock().now()
+        yaw_tol = abs(tol)
+        max_duration = max(0.1, max_sec)
+        steer_abs = abs(steer_limit_deg)
+        direction_sign = -1.0 if reverse_steer_sign < 0.0 else 1.0
+
+        def _cb():
+            elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
+            pose = self.yaw_pose_for_checks()
+            yaw_err = 0.0
+            reached = False
+            if pose is not None:
+                yaw = self._quat_to_yaw(pose.orientation)
+                yaw_err = self._normalize_angle(target_yaw - yaw)
+                reached = abs(yaw_err) <= yaw_tol
+
+            if reached or elapsed >= max_duration:
+                self._cancel_hardcoded_timer()
+                self._brake()
+                if on_complete:
+                    on_complete()
+                return
+
+            if pose is None or abs(yaw_err) < 1e-6:
+                steer = 0.0
+            else:
+                steer = direction_sign * math.copysign(steer_abs, yaw_err)
+            self._set_steer(steer)
+            self._set_speed(speed_mps)
 
         self._hardcoded_timer = self.create_timer(0.05, _cb)
 
@@ -1558,6 +1759,11 @@ class BfmcParkingOrchestrator(Node):
         if self.current_map_pose is not None:
             return self.current_map_pose
         return self.current_odom_pose
+
+    def yaw_pose_for_checks(self) -> Optional[Pose]:
+        if self.current_odom_pose is not None:
+            return self.current_odom_pose
+        return self.current_map_pose
 
     def select_start_checkpoint_index(self) -> int:
         pose = self.pose_for_checks()

@@ -100,6 +100,18 @@ bfmc_parking_orchestrator:
        0.0,   10.0,  1.5]
     park_in_to_park_out_wait_sec: 3.0
 
+    # park-in 완료 후 odometry/IMU yaw를 park-in 시작 yaw로 맞춘다.
+    use_park_in_imu_yaw_align: true
+    park_in_imu_yaw_align_tol: 0.05
+    park_in_imu_yaw_align_max_sec: 3.0
+    park_in_imu_yaw_align_steer_deg: 25.0
+    # 양수면 전진하면서 yaw align한다.
+    park_in_imu_yaw_align_speed: 15.0
+    # lab 설정과 동일: 보정 방향이 반대면 1.0으로 바꿔 튜닝한다.
+    park_in_imu_yaw_align_reverse_steer_sign: -1.0
+    park_in_imu_yaw_align_post_steps: [0.0, -10.0, 1.0]
+    park_in_imu_yaw_align_target_drive_max_sec: 5.0
+
     # ============================================================
     # 7. 하드코딩 park-out fallback 시퀀스
     # ============================================================
