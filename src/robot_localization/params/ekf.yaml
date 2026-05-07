@@ -199,9 +199,9 @@ ekf_filter_node:
 # [한국어] 시작 시점 yaw를 odom 축 기준 0으로 맞추려면 true가 더 안전하다.
         imu0_relative: true
         imu0_queue_size: 5
-        imu0_pose_rejection_threshold: 0.8                 # Note the difference in parameter names
-        imu0_twist_rejection_threshold: 0.8                #
-        imu0_linear_acceleration_rejection_threshold: 0.8  #
+        imu0_pose_rejection_threshold: 5.0                 # Note the difference in parameter names
+        imu0_twist_rejection_threshold: 5.0                #
+        imu0_linear_acceleration_rejection_threshold: 5.0  #
 
 # [ADVANCED] Some IMUs automatically remove acceleration due to gravity, and others don't. If yours doesn't, please set
 # this to true, and *make sure* your data conforms to REP-103, specifically, that the data is in ENU frame.
@@ -220,9 +220,9 @@ ekf_filter_node:
         imu1_differential: false
         imu1_relative: false
         imu1_queue_size: 5
-        imu1_pose_rejection_threshold: 0.8
-        imu1_twist_rejection_threshold: 0.8
-        imu1_linear_acceleration_rejection_threshold: 0.8
+        imu1_pose_rejection_threshold: 5.0
+        imu1_twist_rejection_threshold: 5.0
+        imu1_linear_acceleration_rejection_threshold: 5.0
         imu1_remove_gravitational_acceleration: true
 
 # [ADVANCED]  The EKF and UKF models follow a standard predict/correct cycle. During prediction, if there is no
@@ -268,7 +268,7 @@ ekf_filter_node:
                                    0.0,    0.0,    0.06, 0.0,    0.0,    0.0,    0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
                                    0.0,    0.0,    0.0,    0.03, 0.0,    0.0,    0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
                                    0.0,    0.0,    0.0,    0.0,    0.03, 0.0,    0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
-                                   0.0,    0.0,    0.0,    0.0,    0.0,    0.06, 0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
+                                   0.0,    0.0,    0.0,    0.0,    0.0,    0.03, 0.0,     0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
                                    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.025, 0.0,     0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
                                    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.025, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
                                    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,    0.0,     0.0,     0.04, 0.0,    0.0,    0.0,    0.0,    0.0,    0.0,
