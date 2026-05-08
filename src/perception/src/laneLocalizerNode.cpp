@@ -3312,8 +3312,11 @@ private:
       }
     } else if (cfg_.use_low_confidence_path_recovery &&
                has_pre_update_match &&
-               pre_update_match_confidence >= 0.65) {
+               pre_update_match_confidence >= 0.65 &&
+               pre_update_match_metrics.weighted_score >= 0.40 &&
+               pre_update_match_metrics.inlier_ratio >= 0.50) {
       // PF가 건강하게 회복됨: counter reset.
+      // inlier/score도 함께 확인 — mconf만 0.65인 borderline 프레임에서 잘못 리셋되는 것 방지.
       local_low_confidence_path_recovery_count = 0;
     } else if (!cfg_.use_low_confidence_path_recovery) {
       local_low_confidence_path_recovery_count = 0;
