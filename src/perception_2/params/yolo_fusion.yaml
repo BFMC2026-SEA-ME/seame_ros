@@ -1,8 +1,8 @@
 /**:
   ros__parameters:
   
-    # engine_path: "/home/team1/dongmin_test/lab_environment/src/perception_2/model/model.engine"
-    engine_path: "/home/dongmin/seame/seame_simulation/src/perception/model/model.engine"
+    engine_path: "/home/team1/dongmin_test/lab_environment/src/perception_2/model/model.engine"
+    # engine_path: "/home/dongmin/seame/seame_simulation/src/perception/model/model.engine"
     score_threshold: 0.6
     nms_threshold: 0.45
     top_k: 100
