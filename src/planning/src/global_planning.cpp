@@ -472,6 +472,8 @@ public:
       declare_parameter("planning_manual_start_enabled", manual_start_enabled_);
     manual_start_x_ = declare_parameter("planning_manual_start_x", manual_start_x_);
     manual_start_y_ = declare_parameter("planning_manual_start_y", manual_start_y_);
+    manual_start_node_id_ =
+      declare_parameter("planning_manual_start_node_id", manual_start_node_id_);
     default_start_match_dist_m_ =
       declare_parameter("planning_default_start_match_dist_m", default_start_match_dist_m_);
     default_connector_merge_dist_m_ =
@@ -648,6 +650,26 @@ public:
       : load_default_path_safe(path_file_for_mode(planning_mode_));
     if (initial_load_ok) {
       prepare_default_mode_entry_resolution();
+    }
+
+    // planning_manual_start_node_id: graphml 노드 번호로 초기 위치 해결
+    if (!manual_start_node_id_.empty()) {
+      if (nodes_.empty()) {
+        load_graph_index_only_safe(graphml_path_);
+      }
+      auto it = nodes_.find(manual_start_node_id_);
+      if (it != nodes_.end()) {
+        manual_start_x_ = it->second.x;
+        manual_start_y_ = it->second.y;
+        manual_start_enabled_ = true;
+        RCLCPP_INFO(
+          get_logger(), "manual_start_node_id='%s' → (%.3f, %.3f)",
+          manual_start_node_id_.c_str(), manual_start_x_, manual_start_y_);
+      } else {
+        RCLCPP_ERROR(
+          get_logger(), "manual_start_node_id='%s' not found in graph!",
+          manual_start_node_id_.c_str());
+      }
     }
 
     RCLCPP_INFO(get_logger(), "global_planning node started.");
@@ -3660,6 +3682,7 @@ private:
   bool manual_start_enabled_{false};
   double manual_start_x_{0.0};
   double manual_start_y_{0.0};
+  std::string manual_start_node_id_;
   double default_start_match_dist_m_{0.30};
   double default_connector_merge_dist_m_{0.35};
   double default_connector_trim_search_dist_m_{2.00};

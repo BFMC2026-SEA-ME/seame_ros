@@ -3314,7 +3314,7 @@ private:
                has_pre_update_match &&
                pre_update_match_confidence >= 0.65 &&
                pre_update_match_metrics.weighted_score >= 0.40 &&
-               pre_update_match_metrics.inlier_ratio >= 0.50) {
+               pre_update_match_metrics.inlier_ratio >= 0.45) {
       // PF가 건강하게 회복됨: counter reset.
       // inlier/score도 함께 확인 — mconf만 0.65인 borderline 프레임에서 잘못 리셋되는 것 방지.
       local_low_confidence_path_recovery_count = 0;
@@ -4338,7 +4338,7 @@ private:
         !has_pose_match ||
         pose_match_confidence < 0.65 ||
         pose_match_metrics.weighted_score < 0.40 ||
-        pose_match_metrics.inlier_ratio < 0.50;
+        pose_match_metrics.inlier_ratio < 0.45;
       if (final_weak_block) {
         allow_yaw_update = false;
         allow_xy_update = false;

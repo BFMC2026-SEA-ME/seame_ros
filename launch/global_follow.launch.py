@@ -18,13 +18,12 @@ def _parse_bool(value: str) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _prompt_float(prompt: str) -> float:
+def _prompt_node_id(prompt: str) -> str:
     while True:
         raw = input(prompt).strip()
-        try:
-            return float(raw)
-        except ValueError:
-            print(f"Invalid number: '{raw}'. Please enter a float value.")
+        if raw:
+            return raw
+        print("Node ID cannot be empty. Please enter a valid node number.")
 
 
 def _build_runtime_nodes(
@@ -40,42 +39,21 @@ def _build_runtime_nodes(
 
     planning_mode = LaunchConfiguration("planning_mode").perform(context).strip().lower()
     use_gps = _parse_bool(LaunchConfiguration("use_gps").perform(context))
-    manual_start_x_raw = LaunchConfiguration("planning_manual_start_x").perform(context).strip()
-    manual_start_y_raw = LaunchConfiguration("planning_manual_start_y").perform(context).strip()
-
-    manual_start_enabled = False
-    manual_start_x = 0.0
-    manual_start_y = 0.0
+    manual_start_node_id = LaunchConfiguration("planning_manual_start_node_id").perform(context).strip()
 
     if planning_mode == "default" and not use_gps:
-        if bool(manual_start_x_raw) != bool(manual_start_y_raw):
-            raise RuntimeError(
-                "Both planning_manual_start_x and planning_manual_start_y must be provided together."
-            )
-
-        if manual_start_x_raw and manual_start_y_raw:
-            try:
-                manual_start_x = float(manual_start_x_raw)
-                manual_start_y = float(manual_start_y_raw)
-            except ValueError as exc:
-                raise RuntimeError(
-                    "planning_manual_start_x/y must be valid float values."
-                ) from exc
-        else:
+        if not manual_start_node_id:
             print(
                 "\n[global_planning default mode] GPS is disabled. "
-                "Enter an approximate current start position in map coordinates."
+                "Enter the start node ID (from track3.graphml)."
             )
             try:
-                manual_start_x = _prompt_float("  start x [m]: ")
-                manual_start_y = _prompt_float("  start y [m]: ")
+                manual_start_node_id = _prompt_node_id("  start node ID: ")
             except EOFError as exc:
                 raise RuntimeError(
                     "Manual start input is not available in this terminal. "
-                    "Pass planning_manual_start_x:=... planning_manual_start_y:=... instead."
+                    "Pass planning_manual_start_node_id:=<node_id> instead."
                 ) from exc
-
-        manual_start_enabled = True
 
     lane_detection_params = [{
         "use_sim_time": use_sim_time,
@@ -137,9 +115,7 @@ def _build_runtime_nodes(
                 "use_sim_time": use_sim_time,
                 "config_file": config_path,
                 "use_gps": LaunchConfiguration("use_gps"),
-                "planning_manual_start_enabled": manual_start_enabled,
-                "planning_manual_start_x": manual_start_x,
-                "planning_manual_start_y": manual_start_y,
+                "planning_manual_start_node_id": manual_start_node_id,
                 "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
                 "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
                 "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
@@ -321,15 +297,10 @@ def generate_launch_description() -> LaunchDescription:
         description="Runtime parking mode exit topic (std_msgs/Bool).",
     )
     # ===========================
-    planning_manual_start_x_arg = DeclareLaunchArgument(
-        "planning_manual_start_x",
+    planning_manual_start_node_id_arg = DeclareLaunchArgument(
+        "planning_manual_start_node_id",
         default_value="",
-        description="Optional manual start x for default mode when use_gps=false",
-    )
-    planning_manual_start_y_arg = DeclareLaunchArgument(
-        "planning_manual_start_y",
-        default_value="",
-        description="Optional manual start y for default mode when use_gps=false",
+        description="track3.graphml 노드 번호로 초기 위치 지정 (use_gps=false, planning_mode=default 시 사용)",
     )
 
     repo_root_outer = Path(__file__).resolve().parent.parent
@@ -404,8 +375,7 @@ def generate_launch_description() -> LaunchDescription:
         planning_parking_mode_enter_topic_arg,
         planning_parking_mode_exit_topic_arg,
         # ===========================
-        planning_manual_start_x_arg,
-        planning_manual_start_y_arg,
+        planning_manual_start_node_id_arg,
         lane_change_params_file_arg,
         runtime_nodes,
     ])
