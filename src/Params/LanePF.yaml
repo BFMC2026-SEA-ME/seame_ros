@@ -77,7 +77,7 @@ LanePFLocalizer:
   stopline_mask_path: "stopline_mask.png"  # perception/share/maps/ 기준 상대경로
   stopline_likelihood_sigma: 0.04   # 정지선 map gaussian sigma [m]
   stopline_likelihood_gain: 9.0     # 정지선 weight gain (차선과 동일)
-  max_stopline_points: 30
+  max_stopline_points: 15
   stopline_point_min_forward_x: 0.1
   stopline_point_max_forward_x: 1.5
   stopline_point_max_abs_lateral_y: 0.28

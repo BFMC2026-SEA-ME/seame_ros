@@ -2352,16 +2352,32 @@ private:
       auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", debug_img).toImageMsg();
       pub_debug_bev_->publish(*debug_msg);
     }
+
+    // 같은 프레임의 stopline mask가 버퍼에 있으면 여기서 함께 처리한다.
+    if (pending_stopline_valid_ && !pending_stopline_mask_.empty()) {
+      pending_stopline_valid_ = false;
+
+      cv::Mat sl_bev;
+      geometry_.remap_to_bev(pending_stopline_mask_, sl_bev);
+      if (!sl_bev.empty()) {
+        cv::threshold(sl_bev, sl_bev, 127, 255, cv::THRESH_BINARY);
+        const int dl_kernel = std::max(5, params_.morph_kernel_size * 2 - 1);
+        const cv::Mat kernel = cv::getStructuringElement(
+          cv::MORPH_RECT, cv::Size(dl_kernel, dl_kernel));
+        cv::morphologyEx(sl_bev, sl_bev, cv::MORPH_CLOSE, kernel);
+        const auto sl_points = sampler_.sample(sl_bev, geometry_);
+        if (!sl_points.empty()) {
+          auto pc_msg = create_pointcloud2(sl_points, pending_stopline_stamp_, "base_link");
+          pub_stopline_base_->publish(pc_msg);
+        }
+      }
+    }
   }
 
   // DL 모드: stopline perspective 마스크를 BEV 변환 후 /stopline_points_base 발행.
   // 정지선은 중심선 추출 없이 단순 샘플링만 수행한다.
   void cb_dl_stopline_mask(const sensor_msgs::msg::Image::SharedPtr msg)
   {
-    if (!geometry_.ready()) {
-      return;
-    }
-
     cv::Mat perspective_mask;
     try {
       auto cv_ptr = cv_bridge::toCvCopy(msg, "mono8");
@@ -2375,26 +2391,9 @@ private:
       return;
     }
 
-    cv::Mat bev_mask;
-    geometry_.remap_to_bev(perspective_mask, bev_mask);
-    if (bev_mask.empty()) {
-      return;
-    }
-
-    cv::threshold(bev_mask, bev_mask, 127, 255, cv::THRESH_BINARY);
-
-    {
-      const int dl_kernel = std::max(5, params_.morph_kernel_size * 2 - 1);
-      const cv::Mat kernel = cv::getStructuringElement(
-        cv::MORPH_RECT, cv::Size(dl_kernel, dl_kernel));
-      cv::morphologyEx(bev_mask, bev_mask, cv::MORPH_CLOSE, kernel);
-    }
-
-    const auto points = sampler_.sample(bev_mask, geometry_);
-    if (!points.empty()) {
-      auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");
-      pub_stopline_base_->publish(pc_msg);
-    }
+    pending_stopline_mask_ = perspective_mask;
+    pending_stopline_stamp_ = msg->header.stamp;
+    pending_stopline_valid_ = true;
   }
 
   // cv::Point3f 배열을 PointCloud2 메시지로 패킹한다.
@@ -2446,6 +2445,9 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_stopline_base_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_centerline_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_debug_bev_;
+  cv::Mat pending_stopline_mask_;        // perspective 좌표 stopline mask 버퍼
+  builtin_interfaces::msg::Time pending_stopline_stamp_;
+  bool pending_stopline_valid_{false};
 
   std::vector<sensor_msgs::msg::PointField> point_fields_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_handle_;

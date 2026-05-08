@@ -25,8 +25,12 @@ planning_graphml_path: "src/map/bfmc/track2.graphml"
 # 91번 path --> random point
 # planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
 
-# custom lab track path 
-planning_default_path_file: "src/map/bfmc/custom_path.csv"
+# 회전교차로 
+# planning_default_path_file: "src/map/bfmc/rotary_path.csv" # 로터리 - 고속도로 
+
+# 랜덤포인트 
+planning_default_path_file: "src/map/bfmc/random_point.csv" # 랜덤포인트 
+
 
 
 # Parking Test
