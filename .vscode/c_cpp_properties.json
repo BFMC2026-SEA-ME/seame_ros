@@ -1,0 +1,35 @@
+{
+  "configurations": [
+    {
+      "browse": {
+        "databaseFilename": "${default}",
+        "limitSymbolsToIncludedHeaders": false
+      },
+      "includePath": [
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/perception/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/seame_msgs/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/robot_localization/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/utils/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/robot_localization/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/realsense_gazebo_plugin/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/planning/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/perception/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/pedestrian_object_plugin/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/control/include/**",
+        "/opt/ros/humble/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/src/control/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/src/perception/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/src/perception_2/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/src/planning/include/**",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/src/robot_localization/include/**",
+        "/usr/include/**"
+      ],
+      "name": "ROS",
+      "intelliSenseMode": "gcc-x64",
+      "compilerPath": "/usr/bin/gcc",
+      "cStandard": "gnu11",
+      "cppStandard": "c++14"
+    }
+  ],
+  "version": 4
+}

@@ -1,3 +1,25 @@
 {
-    "cmake.ignoreCMakeListsMissing": true
+    "cmake.ignoreCMakeListsMissing": true,
+    "python.autoComplete.extraPaths": [
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/perception/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/seame_msgs/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/robot_localization/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/utils/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/traffic_light_pkg/lib/python3.10/site-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/robot_localization/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/example/lib/python3.10/site-packages",
+        "/opt/ros/humble/lib/python3.10/site-packages",
+        "/opt/ros/humble/local/lib/python3.10/dist-packages"
+    ],
+    "python.analysis.extraPaths": [
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/perception/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/seame_msgs/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_ros/install/robot_localization/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/utils/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/traffic_light_pkg/lib/python3.10/site-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/robot_localization/local/lib/python3.10/dist-packages",
+        "/home/gihoon/BFMC_SEA_ME/seame_simulation/install/example/lib/python3.10/site-packages",
+        "/opt/ros/humble/lib/python3.10/site-packages",
+        "/opt/ros/humble/local/lib/python3.10/dist-packages"
+    ]
 }

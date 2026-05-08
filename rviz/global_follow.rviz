@@ -10,7 +10,7 @@ Panels:
         - /Path1
         - /Path1/Offset1
       Splitter Ratio: 0.5
-    Tree Height: 169
+    Tree Height: 166
   - Class: rviz_common/Views
     Expanded:
       - /Current View1
@@ -306,7 +306,7 @@ Visualization Manager:
         Value: /control/global_robot_pose
       Value: true
     - Class: rviz_default_plugins/Image
-      Enabled: true
+      Enabled: false
       Max Value: 1
       Median window: 5
       Min Value: 0
@@ -318,12 +318,11 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /debug/bev_image
-      Value: true
+      Value: false
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
       Name: MarkerArray
       Namespaces:
-        car_blocking_footprint: true
         car_blocking_window: true
       Topic:
         Depth: 5
@@ -333,7 +332,7 @@ Visualization Manager:
         Value: /car_blocking_window_markers
       Value: true
     - Class: rviz_default_plugins/Image
-      Enabled: true
+      Enabled: false
       Max Value: 1
       Median window: 5
       Min Value: 0
@@ -345,12 +344,12 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /yolo/roi_debug
-      Value: true
+      Value: false
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
       Name: MarkerArray
       Namespaces:
-        locked_obstacle: true
+        {}
       Topic:
         Depth: 5
         Durability Policy: Volatile
@@ -424,16 +423,16 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 13.387269020080566
+      Distance: 9.12304973602295
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 2.238973379135132
-        Y: 4.005770683288574
-        Z: -0.17046664655208588
+        X: 10.764145851135254
+        Y: 2.473039388656616
+        Z: -0.18363703787326813
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
@@ -446,15 +445,15 @@ Visualization Manager:
     Saved: ~
 Window Geometry:
   Debug BEV:
-    collapsed: false
+    collapsed: true
   Displays:
-    collapsed: false
+    collapsed: true
   Height: 1016
-  Hide Left Dock: false
+  Hide Left Dock: true
   Hide Right Dock: false
   Image:
-    collapsed: false
-  QMainWindow State: 000000ff00000000fd0000000100000000000001c1000003a2fc0200000004fb00000012004400650062007500670020004200450056010000003b000001890000002800fffffffb000000100044006900730070006c00610079007301000001ca000000e4000000c700fffffffb0000000a005600690065007700730000000283000000e6000000a000fffffffb0000000a0049006d00610067006501000002b4000001290000002800ffffff000001d6000003a200000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+    collapsed: true
+  QMainWindow State: 000000ff00000000fd0000000100000000000001c10000039efc0200000004fb00000012004400650062007500670020004200450056000000003d000001870000002800fffffffb000000100044006900730070006c00610079007300000001ca000000e3000000c900fffffffb0000000a005600690065007700730000000283000000e6000000a400fffffffb0000000a0049006d00610067006500000002b3000001280000002800ffffff0000039d0000039e00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
   Views:
     collapsed: false
   Width: 925

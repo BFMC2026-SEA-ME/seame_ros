@@ -120,6 +120,14 @@ min_lookahead: 0.52
 #   값 ↓ → 고속에서도 코너 반응 빠름 (단, 진동 위험)
 max_lookahead: 0.8
 
+# parking mode exit 직후 일반 주행으로 넘어갈 때 조향/속도 튐을 줄이기 위한 ramp.
+# mode_exit 이후 post_parking_exit_transition_s 동안 lookahead와 요청 속도 상한을
+# parking park-out 값에서 일반 adaptive/default 값으로 선형 복귀시킨다.
+post_parking_exit_transition_enable: true
+post_parking_exit_transition_s: 1.2
+post_parking_exit_start_lookahead: 0.12
+post_parking_exit_start_speed: 18.0
+
 # 차량 wheelbase(축간거리) [m]
 # Pure Pursuit 곡률 -> 조향각 변환에 직접 사용, 차량 실측값과 맞아야 함
 car_L: 0.26
@@ -172,7 +180,7 @@ goal_stop_dist: 0.10
 
 # parking maneuver_active 중에는 일반 goal_stop_dist 대신 이 값을 사용
 # 주차 기동 경로 끝에서 더 정밀하게 멈추기 위한 별도 임계값 [m]
-parking_goal_stop_dist: 0.08
+parking_goal_stop_dist: 0.05
 
 # 경로 끝 인근으로 들어왔을 때만 정지를 허용하는 인덱스 윈도우
 # 값 ↑ : 더 이른 시점부터 stop_at_goal 조건을 허용
@@ -217,11 +225,11 @@ reverse_lookahead_distance: 0.25
 
 # parking_maneuver_active=true 중 후진 시 lookahead 거리 [m]
 # 좁은 공간에서 더 짧게 보도록 일반 후진보다 작게 설정한다.
-parking_maneuver_reverse_lookahead_distance: 0.18
+parking_maneuver_reverse_lookahead_distance: 0.12
 
 # parking_maneuver_active=true 중 전진 시 lookahead 거리 [m]
 # park-out 동작처럼 기동 중 전진할 때 사용한다.
-parking_maneuver_forward_lookahead_distance: 0.18
+parking_maneuver_forward_lookahead_distance: 0.12
 
 # 후진 시 제어점 오프셋 [m] (음수 = 차량 뒤쪽)
 # 후진 목표점 탐색 기준을 차량 후방 축 방향으로 이동한다.
@@ -467,11 +475,11 @@ reverse_max_speed: 15.0
 
 # Reverse lookahead used only while /parking/maneuver_active is true.
 # Keep reverse_lookahead_distance for normal reverse tracking.
-parking_maneuver_reverse_lookahead_distance: 0.18
+parking_maneuver_reverse_lookahead_distance: 0.12
 
 # Forward lookahead used only while /parking/maneuver_active is true.
 # This affects path-based park-out, not normal global driving.
-parking_maneuver_forward_lookahead_distance: 0.18
+parking_maneuver_forward_lookahead_distance: 0.12
 
 # reverse parking steering sign.
 # keep steer_sign for forward/default driving and use this only during reverse_tracking.

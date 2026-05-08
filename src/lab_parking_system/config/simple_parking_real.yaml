@@ -235,9 +235,9 @@ vehicle_detector:
     # ============================================================
     # ROI/점유율 기반 차량 감지
     # ============================================================
-    detect_min_xb: 0.20
-    detect_max_xb: 1.00
-    occupancy_ratio: 0.03
+    detect_min_xb: 0.15
+    detect_max_xb: 1.20
+    occupancy_ratio: 0.02
 
     # 높이/지면 필터.
     enable_height_filter: true
@@ -255,9 +255,9 @@ vehicle_detector:
     cam_pitch: 0.3735005
 
     # 이미지 ROI 비율.
-    roi_y_min_ratio: 0.40
+    roi_y_min_ratio: 0.35
     roi_y_max_ratio: 1.00
     left_roi_x_min_ratio: 0.00
-    left_roi_x_max_ratio: 0.25
-    right_roi_x_min_ratio: 0.75
+    left_roi_x_max_ratio: 0.30
+    right_roi_x_min_ratio: 0.70
     right_roi_x_max_ratio: 1.00

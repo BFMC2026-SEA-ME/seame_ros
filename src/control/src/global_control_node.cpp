@@ -554,6 +554,7 @@ void GlobalControlNode::on_parking_mode_exit(const std_msgs::msg::Bool::SharedPt
   if (!msg || !msg->data) return;
   parking_mode_active_ = false;
   parking_maneuver_active_ = false;
+  post_parking_exit_stamp_ = this->now();
 }
 
 void GlobalControlNode::on_parking_maneuver_active(const std_msgs::msg::Bool::SharedPtr msg)
@@ -1482,11 +1483,31 @@ void GlobalControlNode::on_timer()
     parking_reason_override =
       (long_cmd.reason == seame_msgs::msg::LongitudinalCommand::REASON_PARKING);
   }
-  const bool use_longitudinal_cmd = (selected_long_cmd != nullptr);  // [RAPP] main 추가
-  const bool parking_maneuver_speed_override =
-    parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
+	  const bool use_longitudinal_cmd = (selected_long_cmd != nullptr);  // [RAPP] main 추가
+	  const bool parking_maneuver_speed_override =
+	    parking_mode_active_ && parking_maneuver_active_ && parking_reason_override;
 
-  constexpr double kReverseEps = 0.01;
+	  bool post_parking_exit_transition = false;
+	  double post_parking_exit_t = 1.0;
+	  if (post_parking_exit_transition_enable_ &&
+	      post_parking_exit_stamp_.has_value() &&
+	      !parking_mode_active_)
+	  {
+	    const double transition_s = std::max(1e-3, post_parking_exit_transition_s_);
+	    const double age = (now - post_parking_exit_stamp_.value()).seconds();
+	    if (age >= 0.0 && age < transition_s) {
+	      post_parking_exit_transition = true;
+	      post_parking_exit_t = std::clamp(age / transition_s, 0.0, 1.0);
+	    } else if (age >= transition_s) {
+	      post_parking_exit_stamp_.reset();
+	    }
+	  }
+	  if (post_parking_exit_transition && requested_speed > post_parking_exit_start_speed_) {
+	    requested_speed = post_parking_exit_start_speed_ +
+	      post_parking_exit_t * (requested_speed - post_parking_exit_start_speed_);
+	  }
+
+	  constexpr double kReverseEps = 0.01;
   reverse_tracking_ = parking_mode_active_ &&
                       parking_reverse_enable_ &&
                       (requested_speed < -kReverseEps);
@@ -1603,19 +1624,25 @@ void GlobalControlNode::on_timer()
       : reverse_lookahead_distance_;
   } else if (parking_forward_maneuver) {
     Ld_cmd = parking_maneuver_forward_lookahead_distance_;
-  } else {
-    // [RAPP] Speed-proportional adaptive lookahead
-    const double speed_range = max_speed_ - min_speed_;
-    const double speed_ratio = (speed_range > 1e-3)
-      ? std::clamp((prev_speed_cmd_ - min_speed_) / speed_range, 0.0, 1.0)
-      : 0.0;
-    Ld_cmd = min_lookahead_ + speed_ratio * (max_lookahead_ - min_lookahead_);
-  }
+	  } else {
+	    // [RAPP] Speed-proportional adaptive lookahead
+	    const double speed_range = max_speed_ - min_speed_;
+	    const double speed_ratio = (speed_range > 1e-3)
+	      ? std::clamp((prev_speed_cmd_ - min_speed_) / speed_range, 0.0, 1.0)
+	      : 0.0;
+	    Ld_cmd = min_lookahead_ + speed_ratio * (max_lookahead_ - min_lookahead_);
+	  }
+	  if (post_parking_exit_transition && !reverse_tracking_ && !parking_forward_maneuver) {
+	    const double start_ld = std::max(0.0, post_parking_exit_start_lookahead_);
+	    Ld_cmd = start_ld + post_parking_exit_t * (Ld_cmd - start_ld);
+	  }
 
-  const bool parking_path_maneuver = parking_reverse_maneuver || parking_forward_maneuver;
-  const double active_min_lookahead = parking_path_maneuver
-    ? std::min(std::max(0.0, Ld_cmd), min_lookahead_)
-    : min_lookahead_;
+	  const bool parking_path_maneuver = parking_reverse_maneuver || parking_forward_maneuver;
+	  const bool low_lookahead_allowed =
+	    parking_path_maneuver || (post_parking_exit_transition && !reverse_tracking_);
+	  const double active_min_lookahead = low_lookahead_allowed
+	    ? std::min(std::max(0.0, Ld_cmd), min_lookahead_)
+	    : min_lookahead_;
 
   TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
@@ -2047,17 +2074,21 @@ void GlobalControlNode::on_timer()
 
   double target_v = 0.0;
 
-  if (reverse_tracking_) {
-    // [REVERSE PATCH] 후진: 크기 제한 후 음수 부호 부여
-    const double spd_abs = std::min(std::abs(requested_speed), reverse_max_speed_);
-    target_v = -spd_abs;
-  } else {
-    const double speed_floor = parking_reason_override ? 0.0 : effective_min_speed;
-    if (requested_speed > 0.0) {
-      const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
-      target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
-    }
-  }
+	  if (reverse_tracking_) {
+	    // [REVERSE PATCH] 후진: 크기 제한 후 음수 부호 부여
+	    const double spd_abs = std::min(std::abs(requested_speed), reverse_max_speed_);
+	    target_v = -spd_abs;
+	  } else {
+	    const double speed_floor = parking_reason_override
+	      ? 0.0
+	      : (post_parking_exit_transition
+	          ? std::min(effective_min_speed, std::max(0.0, requested_speed))
+	          : effective_min_speed);
+	    if (requested_speed > 0.0) {
+	      const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
+	      target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
+	    }
+	  }
 
   double v = target_v;
   if (reverse_tracking_) {
@@ -2071,17 +2102,20 @@ void GlobalControlNode::on_timer()
     const double speed_floor = parking_reason_override ? 0.0 : effective_min_speed;
     v = std::clamp(target_v, speed_floor, max_speed_);
     prev_speed_cmd_ = v;
-  } else {
-    const double alpha = std::clamp(speed_cmd_alpha_, 0.0, 1.0);
-    const double filtered_v = (1.0 - alpha) * prev_speed_cmd_ + alpha * target_v;
-    const double max_up = std::max(0.0, speed_cmd_max_up_per_s_) * dt;
-    const double max_down = std::max(0.0, speed_cmd_max_down_per_s_) * dt;
-    const double lower = prev_speed_cmd_ - max_down;
-    const double upper = prev_speed_cmd_ + max_up;
-    v = std::clamp(filtered_v, lower, upper);
-    v = std::clamp(v, effective_min_speed, max_speed_);
-    prev_speed_cmd_ = v;
-  }
+	  } else {
+	    const double alpha = std::clamp(speed_cmd_alpha_, 0.0, 1.0);
+	    const double filtered_v = (1.0 - alpha) * prev_speed_cmd_ + alpha * target_v;
+	    const double max_up = std::max(0.0, speed_cmd_max_up_per_s_) * dt;
+	    const double max_down = std::max(0.0, speed_cmd_max_down_per_s_) * dt;
+	    const double lower = prev_speed_cmd_ - max_down;
+	    const double upper = prev_speed_cmd_ + max_up;
+	    v = std::clamp(filtered_v, lower, upper);
+	    const double speed_floor = post_parking_exit_transition
+	      ? std::min(effective_min_speed, std::max(0.0, requested_speed))
+	      : effective_min_speed;
+	    v = std::clamp(v, speed_floor, max_speed_);
+	    prev_speed_cmd_ = v;
+	  }
 
   if (pose_stale && pose_stale_limit_speed_enable_) {
     // [REVERSE PATCH] 부호를 유지한 채로 크기만 제한
@@ -2143,10 +2177,22 @@ void GlobalControlNode::LoadParam()
       control_debug_logs_ = node["control_debug_logs"].as<bool>();
     if (node["min_lookahead"])
       min_lookahead_      = node["min_lookahead"].as<double>();
-    if (node["max_lookahead"])
-      max_lookahead_      = node["max_lookahead"].as<double>();
-    if (node["car_L"])
-      car_L               = node["car_L"].as<double>();
+	    if (node["max_lookahead"])
+	      max_lookahead_      = node["max_lookahead"].as<double>();
+	    if (node["post_parking_exit_transition_enable"])
+	      post_parking_exit_transition_enable_ =
+	        node["post_parking_exit_transition_enable"].as<bool>();
+	    if (node["post_parking_exit_transition_s"])
+	      post_parking_exit_transition_s_ =
+	        node["post_parking_exit_transition_s"].as<double>();
+	    if (node["post_parking_exit_start_lookahead"])
+	      post_parking_exit_start_lookahead_ =
+	        node["post_parking_exit_start_lookahead"].as<double>();
+	    if (node["post_parking_exit_start_speed"])
+	      post_parking_exit_start_speed_ =
+	        node["post_parking_exit_start_speed"].as<double>();
+	    if (node["car_L"])
+	      car_L               = node["car_L"].as<double>();
 
     if (node["base_speed"])
       base_speed_         = node["base_speed"].as<double>();

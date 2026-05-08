@@ -291,6 +291,11 @@ private:
   bool pause_stop_sent_{false};
   bool parking_mode_active_{false};
   bool parking_maneuver_active_{false};
+  bool post_parking_exit_transition_enable_{true};
+  double post_parking_exit_transition_s_{1.2};
+  double post_parking_exit_start_lookahead_{0.12};
+  double post_parking_exit_start_speed_{18.0};
+  std::optional<rclcpp::Time> post_parking_exit_stamp_;
 
   // 점프하는 상황에서 이상한 목표점 선택 방지 
   int last_nearest_idx_{0}; // 최근접 인덱스, path가 업데이트되면 초기화됨

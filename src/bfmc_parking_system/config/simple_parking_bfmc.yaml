@@ -7,7 +7,7 @@ bfmc_parking_orchestrator:
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
     checkpoint_x_values: [8.8455, 9.6345, 10.4235, 11.2125, 12.0015]
-    forward_x_values: [10.229, 11.018, 11.807, 12.596, 13.385]
+    forward_x_values: [10.229, 11.000, 11.857, 12.496, 13.385]
 
     # ============================================================
     # 2. Path 기반 주차 모드
@@ -28,12 +28,12 @@ bfmc_parking_orchestrator:
     # CSV 줄 번호는 header 줄을 포함한다.
     # detection=none/right -> left normal offset, detection=left -> right normal offset.
     # source_start row가 주차 최종 target 기준 row이고, source_end row는 forward_x_values와 대응된다.
-    park_shift_source_start_rows: [76, 102, 129, 155, 181]
-    park_in_shift_ramp_done_rows: [81, 107, 134, 160, 186]
-    park_out_shift_ramp_start_rows: [77, 103, 130, 156, 182]
+    park_shift_source_start_rows: [73, 97, 126, 152, 178]
+    park_in_shift_ramp_done_rows: [80, 104, 133, 159, 185]
+    park_out_shift_ramp_start_rows: [75, 99, 127, 154, 179]
     park_shift_source_end_rows: [103, 129, 156, 182, 208]
     park_shift_y_offset_start: 0.0
-    park_shift_y_offset_final: 0.39
+    park_shift_y_offset_final: 0.32
     park_in_bridge_samples: 16
     park_out_bridge_samples: 16
 
@@ -44,10 +44,12 @@ bfmc_parking_orchestrator:
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
     detection_topic: /vehicle_detection
+    detection_fresh_timeout_sec: 0.5
     longitudinal_cmd_topic: /longitudinal_cmd/parking
     control_pause_topic: /parking/control_pause
     parking_mode_enter_topic: /parking/mode_enter
     parking_mode_exit_topic: /parking/mode_exit
+    parking_maneuver_active_topic: /parking/maneuver_active
     succeeded_topic: /parking/succeeded
     command_topic: /parking/legacy_command
 
@@ -66,7 +68,7 @@ bfmc_parking_orchestrator:
     checkpoint_cruise_reason: none
     parking_speed_publish_hz: 10.0
     sign_stop_sec: 0.0
-    checkpoint_reach_dist: 0.05
+    checkpoint_reach_dist: 0.03
     checkpoint_stop_sec: 0.0
     forward_stop_sec: 0.5
     distance_mode: x_only
@@ -128,11 +130,11 @@ bfmc_parking_orchestrator:
     park_out_left_steps:
       [0.0,  0.0,   2.0,
        25.0, 10.0,  4.0,
-       0.0,  10.0,  2.0]
+       0.0,  10.0,  3.0]
     park_out_right_steps:
       [0.0,   0.0,  2.0,
        -25.0, 10.0, 4.0,
-       0.0,   10.0, 2.0]
+       0.0,   10.0, 3.0]
 
     # hardcoded park-out 후 yaw 보정 단계. use_hardcoded_park_out=true일 때만 의미가 있다.
     use_park_out_final_align: false
