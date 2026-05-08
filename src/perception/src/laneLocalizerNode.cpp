@@ -12,6 +12,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "rclcpp/rclcpp.hpp"
@@ -208,6 +210,13 @@ struct LanePFConfig
   double lane_point_max_forward_x = 1.80;
   double lane_point_max_abs_lateral_y = 0.80;
 
+  // 부분 정지선 필터: x 방향으로 밀집된 클러스터 중
+  // 한쪽 y방향만 있는 경우(부분 정지선)를 제거한다.
+  bool filter_partial_stoplines = false;
+  double stopline_x_bin_width = 0.08;      // x 클러스터 폭 [m]
+  int stopline_min_cluster_points = 6;     // 정지선 클러스터 최소 포인트 수
+  double stopline_symmetry_y_threshold = 0.05;  // 양쪽으로 인정할 최소 |y| [m]
+
   int occ_high = 70;
   int occ_mid = 30;
   int max_worker_threads = 4;
@@ -401,6 +410,11 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
       node, "lane_point_max_forward_x", cfg.lane_point_max_forward_x);
     assign_yaml_if_present(
       node, "lane_point_max_abs_lateral_y", cfg.lane_point_max_abs_lateral_y);
+    assign_yaml_if_present(node, "filter_partial_stoplines", cfg.filter_partial_stoplines);
+    assign_yaml_if_present(node, "stopline_x_bin_width", cfg.stopline_x_bin_width);
+    assign_yaml_if_present(node, "stopline_min_cluster_points", cfg.stopline_min_cluster_points);
+    assign_yaml_if_present(
+      node, "stopline_symmetry_y_threshold", cfg.stopline_symmetry_y_threshold);
     assign_yaml_if_present(node, "occ_high", cfg.occ_high);
     assign_yaml_if_present(node, "occ_mid", cfg.occ_mid);
     assign_yaml_if_present(node, "max_worker_threads", cfg.max_worker_threads);
@@ -887,7 +901,11 @@ public:
     int max_lane_points,
     double min_forward_x,
     double max_forward_x,
-    double max_abs_lateral_y)
+    double max_abs_lateral_y,
+    bool filter_partial_stoplines = false,
+    double stopline_x_bin_width = 0.08,
+    int stopline_min_cluster_points = 6,
+    double stopline_symmetry_y_threshold = 0.05)
   {
     points_.clear();
     std::vector<LanePointView::Point> valid_points;
@@ -915,6 +933,62 @@ public:
           x,
           y,
           static_cast<float>(std::clamp(distance_weight, 0.20, 1.0))});
+    }
+
+    if (valid_points.empty()) {
+      view_ = LanePointView{};
+      return false;
+    }
+
+    // 부분 정지선 필터:
+    // x값이 밀집된 클러스터(정지선 후보)를 찾고,
+    // 한쪽 y방향만 있는 부분 정지선은 제거한다.
+    if (filter_partial_stoplines && stopline_x_bin_width > 0.0) {
+      // x값 기준으로 bin 분류
+      const double inv_bin = 1.0 / stopline_x_bin_width;
+      std::unordered_map<int, std::vector<std::size_t>> x_bins;
+      for (std::size_t i = 0; i < valid_points.size(); ++i) {
+        const int bin = static_cast<int>(
+          std::floor(static_cast<double>(valid_points[i].x) * inv_bin));
+        x_bins[bin].push_back(i);
+      }
+
+      // 제거할 인덱스 집합
+      std::unordered_set<std::size_t> remove_set;
+      for (const auto &kv : x_bins) {
+        const auto &indices = kv.second;
+        if (static_cast<int>(indices.size()) < stopline_min_cluster_points) {
+          continue;  // 포인트 수 부족 → 정지선 클러스터 아님, 건드리지 않음
+        }
+        // 양쪽 y 존재 여부 확인
+        bool has_positive_y = false;
+        bool has_negative_y = false;
+        for (const std::size_t idx : indices) {
+          if (valid_points[idx].y > static_cast<float>(stopline_symmetry_y_threshold)) {
+            has_positive_y = true;
+          }
+          if (valid_points[idx].y < -static_cast<float>(stopline_symmetry_y_threshold)) {
+            has_negative_y = true;
+          }
+        }
+        // 한쪽만 있는 부분 정지선 → 제거
+        if (has_positive_y != has_negative_y) {
+          for (const std::size_t idx : indices) {
+            remove_set.insert(idx);
+          }
+        }
+      }
+
+      if (!remove_set.empty()) {
+        std::vector<LanePointView::Point> filtered;
+        filtered.reserve(valid_points.size() - remove_set.size());
+        for (std::size_t i = 0; i < valid_points.size(); ++i) {
+          if (remove_set.find(i) == remove_set.end()) {
+            filtered.push_back(valid_points[i]);
+          }
+        }
+        valid_points = std::move(filtered);
+      }
     }
 
     if (valid_points.empty()) {
@@ -2811,7 +2885,11 @@ private:
             cfg_.max_lane_points,
             cfg_.lane_point_min_forward_x,
             cfg_.lane_point_max_forward_x,
-            cfg_.lane_point_max_abs_lateral_y))
+            cfg_.lane_point_max_abs_lateral_y,
+            cfg_.filter_partial_stoplines,
+            cfg_.stopline_x_bin_width,
+            cfg_.stopline_min_cluster_points,
+            cfg_.stopline_symmetry_y_threshold))
       {
         return;
       }

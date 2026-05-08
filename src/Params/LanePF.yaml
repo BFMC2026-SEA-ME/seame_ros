@@ -71,6 +71,18 @@ LanePFLocalizer:
   lane_point_max_forward_x: 1.5
   lane_point_max_abs_lateral_y: 0.28
 
+  # filter_partial_stoplines:
+  # true면 x방향으로 밀집된 포인트 클러스터(정지선 후보) 중
+  # 한쪽 y방향만 있는 부분 정지선을 PF 업데이트 전에 제거한다.
+  # 완전한 정지선(좌우 양쪽 모두 감지)은 유지해 종방향 정확도를 보존한다.
+  filter_partial_stoplines: true
+  # stopline_x_bin_width: x 클러스터를 묶는 폭 [m]. 정지선 두께보다 약간 크게.
+  stopline_x_bin_width: 0.08
+  # stopline_min_cluster_points: 정지선 클러스터로 판단할 최소 포인트 수.
+  stopline_min_cluster_points: 6
+  # stopline_symmetry_y_threshold: 양쪽으로 인정할 최소 |y| [m].
+  stopline_symmetry_y_threshold: 0.05
+
   # occ_high / occ_mid:
   # map occupancy를 해석할 때 사용할 임계값.
   occ_high: 70
