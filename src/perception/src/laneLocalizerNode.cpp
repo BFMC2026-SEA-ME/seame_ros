@@ -2657,6 +2657,7 @@ private:
           "[map] stopline mask '%s' 로드 실패. 정지선 분리 매칭 비활성화.",
           resolved_path.c_str());
       } else {
+        cv::flip(mask, mask, 0);   // align with OccupancyGrid y-axis (flipped at publish)
         stopline_map_model_.update_from_mask(
           mask,
           msg->info.resolution,
@@ -3158,13 +3159,19 @@ private:
       local_stopline_map_model = stopline_map_model_;
 
       // stopline buffer 복사 (최신 stopline points)
-      const LanePointView &sl_view = stopline_buffer_.view();
-      if (!sl_view.empty() && sl_view.points != nullptr) {
-        local_stopline_points = *sl_view.points;
-        local_stopline_view.points = &local_stopline_points;
-        local_stopline_view.step = sl_view.step;
-        local_stopline_view.points_to_use = sl_view.points_to_use;
-        local_stopline_view.total = sl_view.total;
+      const double stopline_max_age_s = 0.5;
+      const bool stopline_fresh = last_stopline_stamp_valid_ &&
+        (rclcpp::Time(lane_msg->header.stamp) - last_stopline_stamp_).seconds()
+          < stopline_max_age_s;
+      if (stopline_fresh) {
+        const LanePointView &sl_view = stopline_buffer_.view();
+        if (!sl_view.empty() && sl_view.points != nullptr) {
+          local_stopline_points = *sl_view.points;
+          local_stopline_view.points = &local_stopline_points;
+          local_stopline_view.step = sl_view.step;
+          local_stopline_view.points_to_use = sl_view.points_to_use;
+          local_stopline_view.total = sl_view.total;
+        }
       }
 
       local_path_points = path_points_;
