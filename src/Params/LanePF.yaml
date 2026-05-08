@@ -59,7 +59,7 @@ LanePFLocalizer:
   # init_sigma_xy / init_sigma_yaw_deg:
   # PF 초기화 시 particle을 얼마나 넓게 퍼뜨릴지.
   init_sigma_xy: 0.05
-  init_sigma_yaw_deg: 60.0
+  init_sigma_yaw_deg: 25.0
 
   # max_lane_points:
   # lane point cloud에서 PF 업데이트에 사용할 최대 포인트 수.
