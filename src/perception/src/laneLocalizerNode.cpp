@@ -4352,8 +4352,8 @@ private:
       // 3초 gap 이후 첫 good 프레임 → in_post_bad_recovery_ = true.
       // 4 연속 good 프레임 확인 후에만 xy_update 허용.
       // extended bad 기간 동안 coast도 동결 (garbage PF 평균으로 map_odom 드리프트 차단).
-      constexpr double kBadGapTriggerS = 3.0;
-      constexpr int kPostBadRecoveryFrames = 4;
+      constexpr double kBadGapTriggerS = 8.0;   // 3.0 → 8.0: 차선 없는 구간(5~6s) coast 유지
+      constexpr int kPostBadRecoveryFrames = 2;  // 4 → 2: 회복 후 xy update 더 빠르게 허용
       const double time_since_good_frame = last_good_lane_stamp_valid_ ?
         (stamp - last_good_lane_stamp_).seconds() : 9999.0;
       if (!final_weak_block) {
