@@ -648,11 +648,9 @@ public:
     const bool initial_load_ok = (planning_mode_ == PlanningMode::ClickNode)
       ? load_graphml_safe(graphml_path_)
       : load_default_path_safe(path_file_for_mode(planning_mode_));
-    if (initial_load_ok) {
-      prepare_default_mode_entry_resolution();
-    }
 
     // planning_manual_start_node_id: graphml 노드 번호로 초기 위치 해결
+    // prepare_default_mode_entry_resolution() 보다 먼저 실행해야 manual_start_enabled_=true가 반영된다.
     if (!manual_start_node_id_.empty()) {
       if (nodes_.empty()) {
         load_graph_index_only_safe(graphml_path_);
@@ -670,6 +668,10 @@ public:
           get_logger(), "manual_start_node_id='%s' not found in graph!",
           manual_start_node_id_.c_str());
       }
+    }
+
+    if (initial_load_ok) {
+      prepare_default_mode_entry_resolution();
     }
 
     RCLCPP_INFO(get_logger(), "global_planning node started.");
