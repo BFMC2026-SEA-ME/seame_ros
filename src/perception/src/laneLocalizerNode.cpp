@@ -2774,6 +2774,8 @@ private:
     std::vector<LanePFPoseEstimate> local_path_points;
     int local_last_path_nearest_idx = 0;
     bool local_last_path_nearest_idx_valid = false;
+    LanePFPoseEstimate local_last_good_pose{0.0, 0.0, 0.0};
+    bool local_last_good_pose_valid = false;
     bool local_last_odom_valid = false;
     OdomMsg local_last_odom;
     std::deque<OdomMsg> local_odom_buffer;
@@ -2879,6 +2881,8 @@ private:
       local_path_points = path_points_;
       local_last_path_nearest_idx = last_path_nearest_idx_;
       local_last_path_nearest_idx_valid = last_path_nearest_idx_valid_;
+      local_last_good_pose = last_good_stabilized_pose_;
+      local_last_good_pose_valid = last_good_stabilized_pose_valid_;
       local_last_odom_valid = last_odom_valid_;
       local_last_odom = last_odom_;
       local_odom_buffer = odom_buffer_;
@@ -3255,6 +3259,29 @@ private:
         measurement_filter.apply_yaw_prior(map_yaw_prior, sigma, cfg_.odom_yaw_prior_mix);
       }
     }
+    // recovery 주입 기준점: 장시간 실패 후 PF 추정 위치가 틀릴 수 있으므로
+    // last good frame의 pose 기준으로 nearest path idx를 찾아 사용한다.
+    int recovery_path_idx = local_last_path_nearest_idx;
+    bool recovery_path_idx_valid = local_last_path_nearest_idx_valid;
+    if (local_last_good_pose_valid && !local_path_points.empty()) {
+      double best_dist_sq = std::numeric_limits<double>::infinity();
+      int best_idx = -1;
+      const int path_size = static_cast<int>(local_path_points.size());
+      for (int i = 0; i < path_size; ++i) {
+        const double dx = local_path_points[i].x - local_last_good_pose.x;
+        const double dy = local_path_points[i].y - local_last_good_pose.y;
+        const double d2 = dx * dx + dy * dy;
+        if (d2 < best_dist_sq) {
+          best_dist_sq = d2;
+          best_idx = i;
+        }
+      }
+      if (best_idx >= 0) {
+        recovery_path_idx = best_idx;
+        recovery_path_idx_valid = true;
+      }
+    }
+
     bool low_confidence_path_recovery_active = false;
     if (cfg_.use_low_confidence_path_recovery &&
         local_map_odom_valid &&
@@ -3274,8 +3301,8 @@ private:
       {
         measurement_filter.apply_path_prior(
           local_path_points,
-          local_last_path_nearest_idx_valid,
-          local_last_path_nearest_idx,
+          recovery_path_idx_valid,
+          recovery_path_idx,
           cfg_.path_local_search_window,
           cfg_.path_local_failover_dist_m,
           cfg_.low_confidence_path_recovery_prior_sigma_m,
@@ -3309,8 +3336,8 @@ private:
     {
       measurement_filter.apply_path_prior(
         local_path_points,
-        local_last_path_nearest_idx_valid,
-        local_last_path_nearest_idx,
+        recovery_path_idx_valid,
+        recovery_path_idx,
         cfg_.path_local_search_window,
         cfg_.path_local_failover_dist_m,
         cfg_.low_confidence_path_recovery_prior_sigma_m,
@@ -4333,6 +4360,8 @@ private:
         }
         last_good_lane_stamp_ = stamp;
         last_good_lane_stamp_valid_ = true;
+        last_good_stabilized_pose_ = stabilized_pose_;
+        last_good_stabilized_pose_valid_ = stabilized_pose_valid_;
         if (in_post_bad_recovery_) {
           post_bad_recovery_count_++;
           if (post_bad_recovery_count_ >= kPostBadRecoveryFrames) {
@@ -4597,6 +4626,8 @@ private:
   bool last_gps_relocalize_stamp_valid_{false};
   bool warned_gps_frame_{false};
   int low_confidence_path_recovery_count_{0};
+  LanePFPoseEstimate last_good_stabilized_pose_{0.0, 0.0, 0.0};
+  bool last_good_stabilized_pose_valid_{false};
 
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Subscription<OdomMsg>::SharedPtr odom_sub_;
