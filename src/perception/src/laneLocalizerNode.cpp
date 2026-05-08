@@ -3257,6 +3257,7 @@ private:
     }
     bool low_confidence_path_recovery_active = false;
     if (cfg_.use_low_confidence_path_recovery &&
+        local_map_odom_valid &&
         !local_path_points.empty() &&
         has_pre_update_match &&
         has_pre_update_path_dist &&
@@ -3264,6 +3265,7 @@ private:
         pre_update_path_dist >= cfg_.low_confidence_path_recovery_min_path_dist_m)
     {
       // mconf 나쁨: counter 누적.
+      // map_odom_valid 조건: 초기화 시점엔 recovery 비활성 (자연 수렴 보호)
       local_low_confidence_path_recovery_count = std::min(
         local_low_confidence_path_recovery_count + 1,
         cfg_.low_confidence_path_recovery_required_frames);
@@ -3294,8 +3296,10 @@ private:
 
     // pts < lane_min_points_for_update (has_pre_update_match=false)이더라도
     // counter가 이미 충분히 쌓였으면 path prior 주입 발동.
+    // map_odom_valid 조건: 초기화 시점엔 발동하지 않음.
     if (!low_confidence_path_recovery_active &&
         cfg_.use_low_confidence_path_recovery &&
+        local_map_odom_valid &&
         !local_path_points.empty() &&
         !has_pre_update_match &&
         has_pre_update_path_dist &&
