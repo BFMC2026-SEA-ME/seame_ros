@@ -121,8 +121,9 @@ class BiSeNetLaneNode(Node):
         if pred.shape != (orig_h, orig_w):
             pred = cv2.resize(pred, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
 
-        # 0/1 → 0/255 (C++ 노드가 uint8 마스크 기준으로 동작)
-        mask = (pred > 0).astype(np.uint8) * 255
+        # class 1(차선)만 포함. class 2(정지선)는 맵에서 얇은 가로선이라 x 정렬이
+        # 정확하지 않으면 전체 inlier=0으로 떨어져 PF를 망침 → 제외.
+        mask = (pred == 1).astype(np.uint8) * 255
 
         mask_msg = self.bridge.cv2_to_imgmsg(mask, encoding='mono8')
         mask_msg.header = msg.header
