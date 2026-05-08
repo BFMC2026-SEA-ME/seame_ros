@@ -5,11 +5,12 @@ Panels:
     Property Tree Widget:
       Expanded:
         - /Global Path1
+        - /Lane Points Base1
         - /MarkerArray2
         - /Path1
         - /Path1/Offset1
       Splitter Ratio: 0.5
-    Tree Height: 184
+    Tree Height: 169
   - Class: rviz_common/Views
     Expanded:
       - /Current View1
@@ -219,7 +220,7 @@ Visualization Manager:
       Axis: Z
       Channel Name: intensity
       Class: rviz_default_plugins/PointCloud2
-      Color: 255; 255; 255
+      Color: 255; 0; 255
       Color Transformer: FlatColor
       Decay Time: 0
       Enabled: true
@@ -305,7 +306,7 @@ Visualization Manager:
         Value: /control/global_robot_pose
       Value: true
     - Class: rviz_default_plugins/Image
-      Enabled: false
+      Enabled: true
       Max Value: 1
       Median window: 5
       Min Value: 0
@@ -317,11 +318,12 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /debug/bev_image
-      Value: false
+      Value: true
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
       Name: MarkerArray
       Namespaces:
+        car_blocking_footprint: true
         car_blocking_window: true
       Topic:
         Depth: 5
@@ -348,7 +350,7 @@ Visualization Manager:
       Enabled: true
       Name: MarkerArray
       Namespaces:
-        {}
+        locked_obstacle: true
       Topic:
         Depth: 5
         Durability Policy: Volatile
@@ -422,16 +424,16 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 5.739243507385254
+      Distance: 13.387269020080566
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 2.8903586864471436
-        Y: 9.088095664978027
-        Z: -0.11418359726667404
+        X: 2.238973379135132
+        Y: 4.005770683288574
+        Z: -0.17046664655208588
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
@@ -440,21 +442,21 @@ Visualization Manager:
       Pitch: 1.5597963333129883
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz_default_plugins)
-      Yaw: 4.683167457580566
+      Yaw: 4.6731672286987305
     Saved: ~
 Window Geometry:
   Debug BEV:
     collapsed: false
   Displays:
     collapsed: false
-  Height: 900
+  Height: 1016
   Hide Left Dock: false
   Hide Right Dock: false
   Image:
     collapsed: false
-  QMainWindow State: 000000ff00000000fd0000000100000000000001c10000032efc0200000004fb00000012004400650062007500670020004200450056000000003b0000008b0000002800fffffffb000000100044006900730070006c006100790073010000003b000000f3000000c700fffffffb0000000a005600690065007700730000000283000000e6000000a000fffffffb0000000a0049006d0061006700650100000134000002350000002800ffffff000003b10000032e00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  QMainWindow State: 000000ff00000000fd0000000100000000000001c1000003a2fc0200000004fb00000012004400650062007500670020004200450056010000003b000001890000002800fffffffb000000100044006900730070006c00610079007301000001ca000000e4000000c700fffffffb0000000a005600690065007700730000000283000000e6000000a000fffffffb0000000a0049006d00610067006501000002b4000001290000002800ffffff000001d6000003a200000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
   Views:
     collapsed: false
-  Width: 1400
-  X: 124
-  Y: 143
+  Width: 925
+  X: 70
+  Y: 27

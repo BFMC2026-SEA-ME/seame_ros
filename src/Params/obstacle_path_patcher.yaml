@@ -43,10 +43,10 @@
     patch_max_obstacle_ahead_m: 1.75
     patch_require_confirmed: false
     patch_force_left_for_blocking: true
-    patch_min_hold_sec: 12.0
+    patch_min_hold_sec: 14.0
     patch_lock_loss_hold_sec: 1.0
     patch_clear_confirm_sec: 0.8
-    patch_max_lifetime_sec: 12.0
+    patch_max_lifetime_sec: 14.0
 
     # zone 밖 장애물 정지 — in_lane_change_zone일 때만 차선 변경, 아니면 정지
     # (in_lane_change_zone_topic 키는 obstacle_path_patcher 노드 제거 +
