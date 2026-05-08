@@ -1890,7 +1890,11 @@ public:
       sub_dl_mask_ = this->create_subscription<sensor_msgs::msg::Image>(
         "/lane_mask_perspective", 10,
         std::bind(&IpmLaneDetectionNode::cb_dl_mask, this, _1));
-      RCLCPP_INFO(this->get_logger(), "DL mask mode: subscribing to /lane_mask_perspective");
+      sub_dl_stopline_mask_ = this->create_subscription<sensor_msgs::msg::Image>(
+        "/stopline_mask_perspective", 10,
+        std::bind(&IpmLaneDetectionNode::cb_dl_stopline_mask, this, _1));
+      RCLCPP_INFO(this->get_logger(),
+        "DL mask mode: subscribing to /lane_mask_perspective + /stopline_mask_perspective");
     } else {
       // 기존 HSV 모드
       sub_image_ = this->create_subscription<sensor_msgs::msg::Image>(
@@ -1901,6 +1905,7 @@ public:
 
     // lane points base는 카메라 프레임 기준으로 x,y,z 좌표를 가지는 포인트 클라우드
     pub_lane_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/lane_points_base", 10);
+    pub_stopline_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/stopline_points_base", 10);
     pub_debug_bev_ = this->create_publisher<sensor_msgs::msg::Image>("/debug/bev_image", 10);
     pub_centerline_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
       "/center_line_points",
@@ -2349,6 +2354,49 @@ private:
     }
   }
 
+  // DL 모드: stopline perspective 마스크를 BEV 변환 후 /stopline_points_base 발행.
+  // 정지선은 중심선 추출 없이 단순 샘플링만 수행한다.
+  void cb_dl_stopline_mask(const sensor_msgs::msg::Image::SharedPtr msg)
+  {
+    if (!geometry_.ready()) {
+      return;
+    }
+
+    cv::Mat perspective_mask;
+    try {
+      auto cv_ptr = cv_bridge::toCvCopy(msg, "mono8");
+      perspective_mask = cv_ptr->image;
+    } catch (const cv_bridge::Exception & e) {
+      RCLCPP_ERROR(this->get_logger(), "cv_bridge stopline: %s", e.what());
+      return;
+    }
+
+    if (perspective_mask.empty()) {
+      return;
+    }
+
+    cv::Mat bev_mask;
+    geometry_.remap_to_bev(perspective_mask, bev_mask);
+    if (bev_mask.empty()) {
+      return;
+    }
+
+    cv::threshold(bev_mask, bev_mask, 127, 255, cv::THRESH_BINARY);
+
+    {
+      const int dl_kernel = std::max(5, params_.morph_kernel_size * 2 - 1);
+      const cv::Mat kernel = cv::getStructuringElement(
+        cv::MORPH_RECT, cv::Size(dl_kernel, dl_kernel));
+      cv::morphologyEx(bev_mask, bev_mask, cv::MORPH_CLOSE, kernel);
+    }
+
+    const auto points = sampler_.sample(bev_mask, geometry_);
+    if (!points.empty()) {
+      auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");
+      pub_stopline_base_->publish(pc_msg);
+    }
+  }
+
   // cv::Point3f 배열을 PointCloud2 메시지로 패킹한다.
   sensor_msgs::msg::PointCloud2 create_pointcloud2(
     const std::vector<cv::Point3f> & points,
@@ -2393,7 +2441,9 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr sub_info_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_image_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_dl_mask_;
+  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_dl_stopline_mask_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_lane_base_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_stopline_base_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_centerline_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_debug_bev_;
 

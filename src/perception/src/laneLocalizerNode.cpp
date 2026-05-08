@@ -33,6 +33,7 @@
 #include "tf2_ros/transform_broadcaster.h"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "yaml-cpp/yaml.h"
+#include <opencv2/opencv.hpp>
 
 using std::placeholders::_1;
 
@@ -209,6 +210,15 @@ struct LanePFConfig
   double lane_point_min_forward_x = 0.15;
   double lane_point_max_forward_x = 1.80;
   double lane_point_max_abs_lateral_y = 0.80;
+
+  // 정지선 분리 매칭 파라미터
+  std::string stopline_mask_path = "";         // stopline_mask.png 경로
+  double stopline_likelihood_sigma = 0.04;     // 정지선 map gaussian sigma [m]
+  double stopline_likelihood_gain = 9.0;       // 정지선 weight gain
+  int max_stopline_points = 30;
+  double stopline_point_min_forward_x = 0.1;
+  double stopline_point_max_forward_x = 1.5;
+  double stopline_point_max_abs_lateral_y = 0.28;
 
   // 부분 정지선 필터: x 방향으로 밀집된 클러스터 중
   // 한쪽 y방향만 있는 경우(부분 정지선)를 제거한다.
@@ -410,6 +420,14 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
       node, "lane_point_max_forward_x", cfg.lane_point_max_forward_x);
     assign_yaml_if_present(
       node, "lane_point_max_abs_lateral_y", cfg.lane_point_max_abs_lateral_y);
+    assign_yaml_if_present(node, "stopline_mask_path", cfg.stopline_mask_path);
+    assign_yaml_if_present(node, "stopline_likelihood_sigma", cfg.stopline_likelihood_sigma);
+    assign_yaml_if_present(node, "stopline_likelihood_gain", cfg.stopline_likelihood_gain);
+    assign_yaml_if_present(node, "max_stopline_points", cfg.max_stopline_points);
+    assign_yaml_if_present(node, "stopline_point_min_forward_x", cfg.stopline_point_min_forward_x);
+    assign_yaml_if_present(node, "stopline_point_max_forward_x", cfg.stopline_point_max_forward_x);
+    assign_yaml_if_present(
+      node, "stopline_point_max_abs_lateral_y", cfg.stopline_point_max_abs_lateral_y);
     assign_yaml_if_present(node, "filter_partial_stoplines", cfg.filter_partial_stoplines);
     assign_yaml_if_present(node, "stopline_x_bin_width", cfg.stopline_x_bin_width);
     assign_yaml_if_present(node, "stopline_min_cluster_points", cfg.stopline_min_cluster_points);
@@ -820,6 +838,66 @@ public:
       }
     }
 
+    has_map_ = true;
+  }
+
+  // 바이너리 PNG 마스크(흰색=정지선)로 score_table을 구성한다.
+  // stoplines.yaml 로드 시 생성된 stopline_mask.png 에 적합하다.
+  void update_from_mask(
+    const cv::Mat &binary_mask,
+    double res,
+    double origin_x,
+    double origin_y,
+    double likelihood_sigma)
+  {
+    if (binary_mask.empty() || res <= 0.0) return;
+
+    map_res_ = res;
+    map_res_inv_ = 1.0 / res;
+    map_origin_x_ = origin_x;
+    map_origin_y_ = origin_y;
+    map_width_ = static_cast<unsigned int>(binary_mask.cols);
+    map_height_ = static_cast<unsigned int>(binary_mask.rows);
+
+    const std::size_t total = static_cast<std::size_t>(map_width_) * map_height_;
+    score_table_.assign(total, 0.05);
+    free_cells_.clear();
+
+    if (likelihood_sigma <= 1e-6) likelihood_sigma = 0.04;
+    int kernel_radius = static_cast<int>(std::ceil((3.0 * likelihood_sigma) / map_res_));
+    kernel_radius = std::max(1, kernel_radius);
+    std::vector<double> kernel_val(static_cast<std::size_t>(kernel_radius) + 1, 0.0);
+    for (int r = 0; r <= kernel_radius; ++r) {
+      const double dist = static_cast<double>(r) * map_res_;
+      kernel_val[r] = std::exp(-0.5 * (dist * dist) / (likelihood_sigma * likelihood_sigma));
+    }
+
+    // 흰색 픽셀을 seed로 gaussian 확산
+    const cv::Mat gray = (binary_mask.channels() == 1) ? binary_mask :
+      [&]() { cv::Mat g; cv::cvtColor(binary_mask, g, cv::COLOR_BGR2GRAY); return g; }();
+
+    for (int v = 0; v < static_cast<int>(map_height_); ++v) {
+      for (int u = 0; u < static_cast<int>(map_width_); ++u) {
+        if (gray.at<uint8_t>(v, u) < 128) {
+          free_cells_.push_back(v * static_cast<int>(map_width_) + u);
+          continue;
+        }
+        // seed: gaussian 확산
+        for (int dv = -kernel_radius; dv <= kernel_radius; ++dv) {
+          const int nv = v + dv;
+          if (nv < 0 || nv >= static_cast<int>(map_height_)) continue;
+          for (int du = -kernel_radius; du <= kernel_radius; ++du) {
+            const int nu = u + du;
+            if (nu < 0 || nu >= static_cast<int>(map_width_)) continue;
+            const int dist_px = static_cast<int>(std::sqrt(du * du + dv * dv));
+            if (dist_px > kernel_radius) continue;
+            const int nidx = nv * static_cast<int>(map_width_) + nu;
+            const double s = kernel_val[dist_px];
+            if (s > score_table_[nidx]) score_table_[nidx] = s;
+          }
+        }
+      }
+    }
     has_map_ = true;
   }
 
@@ -1288,6 +1366,79 @@ public:
     for (auto &th : workers) {
       th.join();
     }
+  }
+
+  // 정지선 포인트를 stopline_map 에만 매칭해 new_weights_ 에 곱셈 적용.
+  // update_weights() 호출 후에 호출해야 한다.
+  // stopline 포인트가 없으면 아무 것도 하지 않는다 (중립).
+  void update_weights_stopline(
+    const LanePointView &stopline,
+    const LanePFMapModel &stopline_map,
+    double stopline_gain)
+  {
+    const auto *pts = stopline.points;
+    if (pts == nullptr || pts->empty()) return;
+    if (!stopline_map.has_map()) return;
+
+    const int M = static_cast<int>(pts->size());
+    const int step = stopline.step;
+    const int points_to_use = stopline.points_to_use;
+
+    const unsigned int hw = std::thread::hardware_concurrency();
+    const unsigned int hw_threads = (hw == 0u) ? 1u : hw;
+    const unsigned int thread_cap = static_cast<unsigned int>(std::max(1, max_worker_threads_));
+    const unsigned int thread_count = std::max(
+      1u, std::min({hw_threads, thread_cap, static_cast<unsigned int>(N_)}));
+    const int chunk = (N_ + static_cast<int>(thread_count) - 1) / static_cast<int>(thread_count);
+
+    auto worker = [&](int start, int end) {
+      for (int i = start; i < end; ++i) {
+        const double X_i = particles_[i].x;
+        const double Y_i = particles_[i].y;
+        const double cos_y = std::cos(particles_[i].yaw);
+        const double sin_y = std::sin(particles_[i].yaw);
+
+        constexpr double kEps = 1e-4;
+        double ll = 0.0;
+        double total_pw = 0.0;
+
+        for (int k = 0; k < points_to_use; ++k) {
+          const int idx = k * step;
+          if (idx >= M) break;
+          const double xb = (*pts)[idx].x;
+          const double yb = (*pts)[idx].y;
+          const double pw = std::max(1e-3, static_cast<double>((*pts)[idx].distance_weight));
+          const double Xs = X_i + cos_y * xb - sin_y * yb;
+          const double Ys = Y_i + sin_y * xb + cos_y * yb;
+          double score = 0.0;
+          if (stopline_map.score_at_world(Xs, Ys, score)) {
+            ll += pw * std::log(std::max(score, kEps));
+          } else {
+            ll += pw * std::log(kEps);
+          }
+          total_pw += pw;
+        }
+
+        if (total_pw > 1e-6) {
+          const double avg_ll = ll / total_pw;
+          const double sharpened = std::clamp(avg_ll * stopline_gain, std::log(kEps), 0.0);
+          new_weights_[i] *= std::exp(sharpened);
+        }
+      }
+    };
+
+    if (thread_count <= 1u) {
+      worker(0, N_);
+      return;
+    }
+    std::vector<std::thread> workers;
+    workers.reserve(thread_count);
+    for (unsigned int t = 0; t < thread_count; ++t) {
+      const int start = static_cast<int>(t) * chunk;
+      const int end = std::min(N_, start + chunk);
+      if (start < end) workers.emplace_back(worker, start, end);
+    }
+    for (auto &th : workers) th.join();
   }
 
   void reset_new_weights_from_current()
@@ -1807,6 +1958,10 @@ public:
       cfg_.lane_center_topic,
       rclcpp::SensorDataQoS(),
       std::bind(&LanePFLocalizer::lane_callback, this, _1));
+    stopline_sub_ = this->create_subscription<LaneMsg>(
+      "/stopline_points_base",
+      rclcpp::SensorDataQoS(),
+      std::bind(&LanePFLocalizer::stopline_callback, this, _1));
     path_sub_ = this->create_subscription<PathMsg>(
       cfg_.global_path_topic,
       rclcpp::QoS(10),
@@ -2487,6 +2642,32 @@ private:
     } else {
       RCLCPP_WARN(this->get_logger(), "[map] invalid map, LUT build skipped");
     }
+
+    // stopline 맵 로드: stopline_mask.png → stopline_map_model_
+    if (!cfg_.stopline_mask_path.empty()) {
+      // 절대 경로가 아니면 perception 패키지 share/maps/ 기준으로 해석
+      std::string resolved_path = cfg_.stopline_mask_path;
+      if (resolved_path[0] != '/') {
+        resolved_path = ament_index_cpp::get_package_share_directory("perception")
+          + "/maps/" + resolved_path;
+      }
+      cv::Mat mask = cv::imread(resolved_path, cv::IMREAD_GRAYSCALE);
+      if (mask.empty()) {
+        RCLCPP_WARN(this->get_logger(),
+          "[map] stopline mask '%s' 로드 실패. 정지선 분리 매칭 비활성화.",
+          resolved_path.c_str());
+      } else {
+        stopline_map_model_.update_from_mask(
+          mask,
+          msg->info.resolution,
+          msg->info.origin.position.x,
+          msg->info.origin.position.y,
+          cfg_.stopline_likelihood_sigma);
+        RCLCPP_INFO(this->get_logger(),
+          "[map] stopline mask 로드 완료: %s  (%dx%d px)",
+          resolved_path.c_str(), mask.cols, mask.rows);
+      }
+    }
   }
 
   void odom_callback(const OdomMsg::SharedPtr msg)
@@ -2833,8 +3014,23 @@ private:
     }
   }
 
+  // /stopline_points_base 수신 → stopline_buffer_ 업데이트만 수행.
+  // PF 업데이트는 lane_callback 내에서 수행된다.
+  void stopline_callback(const LaneMsg::SharedPtr msg)
+  {
+    std::lock_guard<std::mutex> lock(pf_mutex_);
+    stopline_buffer_.update(
+      *msg,
+      cfg_.max_stopline_points,
+      cfg_.stopline_point_min_forward_x,
+      cfg_.stopline_point_max_forward_x,
+      cfg_.stopline_point_max_abs_lateral_y);
+    last_stopline_stamp_ = rclcpp::Time(msg->header.stamp);
+    last_stopline_stamp_valid_ = true;
+  }
+
   // lane_points_base 처리 및 particle filter 업데이트
-  
+
   void lane_callback(const LaneMsg::SharedPtr lane_msg)
   {
     const rclcpp::Time lane_stamp(lane_msg->header.stamp);
@@ -2843,8 +3039,11 @@ private:
     rclcpp::Time measurement_stamp;
     rclcpp::Time target_pf_stamp;
     LanePFMapModel local_map_model;
+    LanePFMapModel local_stopline_map_model;
     std::vector<LanePointView::Point> local_lane_points;
     LanePointView local_lane_view;
+    std::vector<LanePointView::Point> local_stopline_points;
+    LanePointView local_stopline_view;
     std::vector<LanePFPoseEstimate> local_path_points;
     int local_last_path_nearest_idx = 0;
     bool local_last_path_nearest_idx_valid = false;
@@ -2956,6 +3155,18 @@ private:
       local_lane_view.total = lane_view.total;
 
       local_map_model = map_model_;
+      local_stopline_map_model = stopline_map_model_;
+
+      // stopline buffer 복사 (최신 stopline points)
+      const LanePointView &sl_view = stopline_buffer_.view();
+      if (!sl_view.empty() && sl_view.points != nullptr) {
+        local_stopline_points = *sl_view.points;
+        local_stopline_view.points = &local_stopline_points;
+        local_stopline_view.step = sl_view.step;
+        local_stopline_view.points_to_use = sl_view.points_to_use;
+        local_stopline_view.total = sl_view.total;
+      }
+
       local_path_points = path_points_;
       local_last_path_nearest_idx = last_path_nearest_idx_;
       local_last_path_nearest_idx_valid = last_path_nearest_idx_valid_;
@@ -3306,6 +3517,13 @@ private:
       compute_local_path_distance_for_pose(pre_update_pose.x, pre_update_pose.y, pre_update_path_dist);
 
     measurement_filter.update_weights(local_lane_view, local_map_model);
+
+    // 정지선 분리 매칭: stopline points를 stopline 전용 맵에 매칭해 weight에 곱함
+    if (!local_stopline_view.empty() && local_stopline_map_model.has_map()) {
+      measurement_filter.update_weights_stopline(
+        local_stopline_view, local_stopline_map_model, cfg_.stopline_likelihood_gain);
+    }
+
     if (cfg_.use_path_prior && !local_path_points.empty()) {
       measurement_filter.apply_path_prior(
         local_path_points,
@@ -4651,7 +4869,9 @@ private:
   LanePFConfig cfg_;
   std::string config_file_path_;
   LanePFMapModel map_model_;
+  LanePFMapModel stopline_map_model_;
   LanePFMeasurementBuffer lane_buffer_;
+  LanePFMeasurementBuffer stopline_buffer_;
   LaneParticleFilter particle_filter_;
   LaneParticleFilter publish_filter_;
 
@@ -4710,9 +4930,13 @@ private:
   LanePFPoseEstimate last_good_stabilized_pose_{0.0, 0.0, 0.0};
   bool last_good_stabilized_pose_valid_{false};
 
+  rclcpp::Time last_stopline_stamp_;
+  bool last_stopline_stamp_valid_{false};
+
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Subscription<OdomMsg>::SharedPtr odom_sub_;
   rclcpp::Subscription<LaneMsg>::SharedPtr lane_sub_;
+  rclcpp::Subscription<LaneMsg>::SharedPtr stopline_sub_;
   rclcpp::Subscription<PathMsg>::SharedPtr path_sub_;
   rclcpp::Subscription<GpsMsg>::SharedPtr gps_sub_;
 

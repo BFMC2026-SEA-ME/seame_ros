@@ -71,11 +71,22 @@ LanePFLocalizer:
   lane_point_max_forward_x: 1.5
   lane_point_max_abs_lateral_y: 0.28
 
+  # 정지선 분리 매칭 파라미터
+  # stopline_mask_path: mark_stoplines.py 로 생성한 stopline_mask.png 절대 경로.
+  # 비어 있으면 정지선 분리 매칭 비활성화.
+  stopline_mask_path: "stopline_mask.png"  # perception/share/maps/ 기준 상대경로
+  stopline_likelihood_sigma: 0.04   # 정지선 map gaussian sigma [m]
+  stopline_likelihood_gain: 9.0     # 정지선 weight gain (차선과 동일)
+  max_stopline_points: 30
+  stopline_point_min_forward_x: 0.1
+  stopline_point_max_forward_x: 1.5
+  stopline_point_max_abs_lateral_y: 0.28
+
   # filter_partial_stoplines:
   # true면 x방향으로 밀집된 포인트 클러스터(정지선 후보) 중
   # 한쪽 y방향만 있는 부분 정지선을 PF 업데이트 전에 제거한다.
   # 완전한 정지선(좌우 양쪽 모두 감지)은 유지해 종방향 정확도를 보존한다.
-  filter_partial_stoplines: true
+  filter_partial_stoplines: false  # 정지선 분리 매칭으로 대체됨 (class2가 lane buffer에 오지 않음)
   # stopline_x_bin_width: x 클러스터를 묶는 폭 [m]. 정지선 두께보다 약간 크게.
   stopline_x_bin_width: 0.08
   # stopline_min_cluster_points: 정지선 클러스터로 판단할 최소 포인트 수.

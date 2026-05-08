@@ -60,6 +60,7 @@ class BiSeNetLaneNode(Node):
             qos,
         )
         self.pub_mask = self.create_publisher(Image, '/lane_mask_perspective', 10)
+        self.pub_stopline_mask = self.create_publisher(Image, '/stopline_mask_perspective', 10)
 
         self.get_logger().info(
             f'BiSeNet lane node ready  '
@@ -114,20 +115,26 @@ class BiSeNetLaneNode(Node):
             outputs = self.model(tensor)
             logits  = outputs[0]
 
-        # argmax → (0=background, 1=lane)
+        # argmax → (0=background, 1=lane, 2=stopline)
         pred = logits.argmax(dim=1)[0].cpu().numpy().astype(np.uint8)
 
         # 원본 크기로 복원
         if pred.shape != (orig_h, orig_w):
             pred = cv2.resize(pred, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
 
-        # class 1(차선) + class 2(정지선) 모두 포함.
-        # 부분 정지선(한쪽만 감지)은 laneLocalizerNode의
-        # filter_partial_stoplines 옵션이 PF 업데이트 전에 걸러낸다.
-        mask = (pred > 0).astype(np.uint8) * 255
-        mask_msg = self.bridge.cv2_to_imgmsg(mask, encoding='mono8')
-        mask_msg.header = msg.header
-        self.pub_mask.publish(mask_msg)
+        # class 1(차선)과 class 2(정지선)을 분리 publish.
+        # ipm_lane_detection_model이 각각을 별도 point cloud로 변환해
+        # PF가 차선 맵과 정지선 맵에 독립적으로 매칭한다.
+        lane_mask = (pred == 1).astype(np.uint8) * 255
+        stopline_mask = (pred == 2).astype(np.uint8) * 255
+
+        lane_msg = self.bridge.cv2_to_imgmsg(lane_mask, encoding='mono8')
+        lane_msg.header = msg.header
+        self.pub_mask.publish(lane_msg)
+
+        stopline_msg = self.bridge.cv2_to_imgmsg(stopline_mask, encoding='mono8')
+        stopline_msg.header = msg.header
+        self.pub_stopline_mask.publish(stopline_msg)
 
 
 def main():

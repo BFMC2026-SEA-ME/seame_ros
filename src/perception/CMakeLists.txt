@@ -85,10 +85,16 @@ ament_target_dependencies(lane_pf_localizer
   tf2
   tf2_ros
   yaml-cpp
+  OpenCV
+)
+
+target_include_directories(lane_pf_localizer
+  PRIVATE ${OpenCV_INCLUDE_DIRS}
 )
 
 target_link_libraries(lane_pf_localizer
   yaml-cpp
+  ${OpenCV_LIBRARIES}
 )
 
 add_executable(ipm_lane_detection_cpp
@@ -186,6 +192,14 @@ install(FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../map/lab/lab_track.pgm
   DESTINATION share/${PROJECT_NAME}/maps
 )
+
+# stopline_mask.png가 존재하면 함께 설치
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../map/bfmc/stopline_mask.png")
+  install(FILES
+    ${CMAKE_CURRENT_SOURCE_DIR}/../map/bfmc/stopline_mask.png
+    DESTINATION share/${PROJECT_NAME}/maps
+  )
+endif()
 
 ament_export_dependencies(
   ament_index_cpp
