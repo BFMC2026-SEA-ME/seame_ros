@@ -19,7 +19,7 @@ bfmc_parking_orchestrator:
     park_out_path_mode: shifted_default_path
     use_path_based_park_in: true
     use_hardcoded_park_in: false
-    use_hardcoded_park_out: false
+    use_hardcoded_park_out: true
     parking_goal_stop_dist: 0.05
     path_park_out_timeout_sec: 5.0
 
@@ -132,12 +132,20 @@ bfmc_parking_orchestrator:
     #    0.0,   0.0,  0.5]
     park_out_left_steps:
       [0.0,  0.0,   2.0,
-       25.0, 10.0,  4.0,
-       0.0,  10.0,  3.0]
+       0.0,   0.0,  0.5,
+       25.0, 10.0,  3.5,
+       0.0,   0.0,  0.5,
+       0.0,  10.0,  2.0,
+       0.0,   0.0,  0.5,
+       -25.0,  10.0, 3.0]
     park_out_right_steps:
       [0.0,   0.0,  2.0,
-       -25.0, 10.0, 4.0,
-       0.0,   10.0, 3.0]
+       0.0,   0.0,  0.5,
+       -25.0, 10.0, 3.5,
+       0.0,   0.0,  0.5,
+       0.0,   10.0, 2.0,
+       0.0,   0.0,  0.5,
+       25.0,  10.0, 3.0]
 
     # hardcoded park-out 후 yaw 보정 단계. use_hardcoded_park_out=true일 때만 의미가 있다.
     use_park_out_final_align: false
