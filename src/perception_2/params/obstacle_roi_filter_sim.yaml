@@ -46,6 +46,7 @@ obstacle_roi_filter:
     traffic_color_topic: /traffic_color_nearest
 
     # behavior / timing
+    # projection 하는 길이
     use_path_roi: true
     near_path_enabled: true
     near_path_backtrack_m: 0.5
@@ -68,17 +69,17 @@ obstacle_roi_filter:
     path_stop_roi_margin_m: 0.08
     s_min: 0.15
     s_max: 1.4
-    path_stop_s_max: 1.0
+    path_stop_s_max: 0.8
     search_window: 200
     resample_ds: 0.05
-    sign_roi_x_m: 1.4
+    sign_roi_x_m: 0.5
     lights_roi_x_m: 0.6
     sign_roi_y_m: 1.4
     # park sign 전용 ROI. 공용 sign_roi로는 주차 트리거가 늦어 분리.
-    park_sign_roi_x_m: 2.0
-    park_sign_roi_y_m: 1.6
+    park_sign_roi_x_m: 1.0
+    park_sign_roi_y_m: 1.4
     # crosswalk 전용 sign ROI. 보행자 분류 timing 확보 위해 공용 sign_roi보다 넓게.
-    crosswalk_sign_roi_x_m: 1.4
+    crosswalk_sign_roi_x_m: 1.0
     crosswalk_sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
     crosswalk_fallback_distance_m: 1.5
@@ -100,22 +101,24 @@ obstacle_roi_filter:
     car_class_id: 12
     car_min_score: 0.6
     car_max_projection_distance_m: 0.5
-    car_max_range_m: 1.7
+    car_max_range_m: 1.6
     car_min_s_ahead_m: 0.15
-    car_blocking_s_max_m: 1.3
+    car_blocking_s_max_m: 1.2
+    # stop 트리거 거리. ego 기준 이 거리 이내일 때만 정지. blocking(lane_change) 창의 부분집합.
+    car_stop_s_max_m: 0.6
     car_require_forward_detection: true
     car_min_forward_x_m: 0.05
-    car_current_lane_half_width_m: 0.14
-    car_blocking_confirm_frames: 1
+    car_current_lane_half_width_m: 0.12
+    car_blocking_confirm_frames: 2
     car_projection_use_path_order: true
     car_projection_backtrack_m: 0.20
-    car_projection_forward_m: 6.00
+    car_projection_forward_m: 4.00
     car_lane_hysteresis_m: 0.01
 
     # confirmation / holding
     stop_confirm_frames: 1
     crosswalk_confirm_frames: 1
-    lane_change_max_hold_sec: 4.0
+    lane_change_max_hold_sec: 7.0
     mission_event_hold_sec: 0.5
     stop_hold_sec: 3.0
     stop_cooldown_sec: 4.0
@@ -129,7 +132,7 @@ obstacle_roi_filter:
     blocking_count_hold_sec: 0.40
     # Point-ROI Trigger: 감지 miss 시 locked_obstacle 상태를 유지할 시간(초).
     # 이 시간 동안은 ID 끊김 없이 Patch/Stop을 유지한다.
-    obstacle_hold_sec: 4.0
+    obstacle_hold_sec: 1.0
     # lane_change 발생 직후 이 시간 동안 car_blocking_window 기반 blocking 판정을 억제
     blocking_suppress_after_lane_change_sec: 8.0
     blocking_vehicle_stop_outside_zone_enabled: true
@@ -143,7 +146,7 @@ obstacle_roi_filter:
     # target speeds cm/s
     cruise_target_speed: 35.0
     crosswalk_target_speed: 15.0
-    highway_target_speed: 45.0
+    highway_target_speed: 40.0
     follow_target_speed: 15.0
     car_follow_enabled: true
 
@@ -155,7 +158,7 @@ obstacle_roi_filter:
 
     # roi event publish
     detection_event_cooldown_sec: 6.0
-    detection_event_pos_quant_m: 0.12
+    detection_event_pos_quant_m: 0.18
     detection_event_neighbor_cells: 1
 
     # pose sync for detection stamp
