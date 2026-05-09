@@ -11,6 +11,7 @@ import rclpy
 from geometry_msgs.msg import Pose, PoseStamped
 from nav_msgs.msg import Odometry, Path as NavPath
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from seame_msgs.msg import LongitudinalCommand
 from std_msgs.msg import Bool, String
 
@@ -73,7 +74,13 @@ class BfmcParkingOrchestrator(Node):
         self._hardcoded_timer = None
         self._once_timer = None
 
-        self.create_subscription(Bool, self.sign_topic, self.on_sign, 10)
+        parking_sign_qos = QoSProfile(
+            depth=1,
+            history=HistoryPolicy.KEEP_LAST,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self.create_subscription(Bool, self.sign_topic, self.on_sign, parking_sign_qos)
         self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
         self.create_subscription(Odometry, self.odom_topic, self.on_odom, 10)
         self.create_subscription(String, self.detection_topic, self.on_detection, 10)
