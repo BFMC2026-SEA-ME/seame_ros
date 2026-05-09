@@ -356,13 +356,12 @@ def generate_launch_description() -> LaunchDescription:
         "launch",
         "ekf.launch.py",
     )
-    # Parking stack is launched separately when needed:
-    #   ros2 launch bfmc_parking_system bfmc_parking.launch.py
-    # parking_launch_file = os.path.join(
-    #     get_package_share_directory("bfmc_parking_system"),
-    #     "launch",
-    #     "bfmc_parking.launch.py",
-    # )
+
+    parking_launch_file = os.path.join(
+        get_package_share_directory("bfmc_parking_system"),
+        "launch",
+        "bfmc_parking.launch.py",
+    )
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -503,7 +502,7 @@ def generate_launch_description() -> LaunchDescription:
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(ekf_launch_file),
         ),
-        # IncludeLaunchDescription(
-        #     PythonLaunchDescriptionSource(parking_launch_file),
-        # ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(parking_launch_file),
+        ),
     ])
