@@ -55,6 +55,7 @@ class BfmcParkingOrchestrator(Node):
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.path_park_in_start_time = None
+        self.path_park_out_start_time = None
         self.detection_result: Optional[str] = None
         self.detection_stamp = None
         self.parking_side = "right"
@@ -137,7 +138,7 @@ class BfmcParkingOrchestrator(Node):
             "park_out_path_mode": "reverse_park_in",
             "park_shift_source_start_rows": [-1],
             "park_in_shift_ramp_done_rows": [-1],
-            "park_out_shift_ramp_start_rows": [-1],
+            "park_out_shift_ramp_done_rows": [-1],
             "park_shift_source_end_rows": [-1],
             "park_shift_y_offset_start": 0.0,
             "park_shift_y_offset_final": 0.35,
@@ -146,6 +147,7 @@ class BfmcParkingOrchestrator(Node):
             "parking_goal_stop_dist": 0.08,
             "path_park_in_timeout_sec": 12.0,
             "path_park_in_timeout_hardcoded_park_out": True,
+            "path_park_out_timeout_sec": 5.0,
             "use_path_based_park_in": True,
             "use_hardcoded_park_in": False,
             "use_hardcoded_park_out": True,
@@ -364,8 +366,8 @@ class BfmcParkingOrchestrator(Node):
         self.park_in_shift_ramp_done_rows = self._parse_nonnegative_int_list(
             list(self.get_parameter("park_in_shift_ramp_done_rows").value)
         )
-        self.park_out_shift_ramp_start_rows = self._parse_nonnegative_int_list(
-            list(self.get_parameter("park_out_shift_ramp_start_rows").value)
+        self.park_out_shift_ramp_done_rows = self._parse_nonnegative_int_list(
+            list(self.get_parameter("park_out_shift_ramp_done_rows").value)
         )
         self.park_shift_source_end_rows = self._parse_nonnegative_int_list(
             list(self.get_parameter("park_shift_source_end_rows").value)
@@ -384,6 +386,9 @@ class BfmcParkingOrchestrator(Node):
         )
         self.path_park_in_timeout_hardcoded_park_out = bool(
             self.get_parameter("path_park_in_timeout_hardcoded_park_out").value
+        )
+        self.path_park_out_timeout_sec = float(
+            self.get_parameter("path_park_out_timeout_sec").value
         )
         self.use_path_based_park_in = bool(self.get_parameter("use_path_based_park_in").value)
         self.use_hardcoded_park_in = bool(self.get_parameter("use_hardcoded_park_in").value)
@@ -774,6 +779,7 @@ class BfmcParkingOrchestrator(Node):
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.path_park_in_start_time = None
+        self.path_park_out_start_time = None
         self.detection_result = None
         self.detection_stamp = None
         self.parking_side = "right"
@@ -819,6 +825,7 @@ class BfmcParkingOrchestrator(Node):
         self.stop_start_time = None
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
+        self.path_park_out_start_time = None
         self.parking_side = "right"
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
@@ -986,6 +993,8 @@ class BfmcParkingOrchestrator(Node):
             if dist is not None and dist <= self.parking_goal_stop_dist:
                 self.get_logger().info(f"Park-out path goal reached (dist={dist:.3f})")
                 self._complete_park_out()
+            elif self._path_park_out_timed_out():
+                self._complete_park_out_after_timeout(dist)
             return
 
     def _advance_to_next_checkpoint(self, reason: str):
@@ -1172,19 +1181,21 @@ class BfmcParkingOrchestrator(Node):
         if slot_idx is None:
             self.get_logger().warn("No shifted park-out rows configured.")
             return None
-        if slot_idx >= len(self.park_out_shift_ramp_start_rows):
-            self.get_logger().warn(f"No park-out ramp_start row for slot_idx={slot_idx}.")
-            return None
-
         start_row = self.park_shift_source_start_rows[slot_idx]
         if self.current_shifted_park_start_row > 0:
             start_row = self.current_shifted_park_start_row
-        ramp_start_row = self.park_out_shift_ramp_start_rows[slot_idx]
+        ramp_start_row = start_row
+        ramp_done_row = (
+            self.park_out_shift_ramp_done_rows[slot_idx]
+            if slot_idx < len(self.park_out_shift_ramp_done_rows)
+            else self.park_shift_source_end_rows[slot_idx]
+        )
         end_row = self.park_shift_source_end_rows[slot_idx]
-        if not (start_row <= ramp_start_row <= end_row):
+        if not (start_row <= ramp_start_row <= ramp_done_row <= end_row):
             self.get_logger().warn(
                 f"Invalid shifted park-out rows for slot_idx={slot_idx}: "
-                f"start={start_row}, ramp_start={ramp_start_row}, end={end_row}"
+                f"start={start_row}, ramp_start={ramp_start_row}, "
+                f"ramp_done={ramp_done_row}, end={end_row}"
             )
             return None
         if start_row < 2 or end_row - 2 >= len(self.parking_path_points):
@@ -1195,18 +1206,20 @@ class BfmcParkingOrchestrator(Node):
             return None
 
         side = self._normal_side_for_parking()
-        ramp_len = max(1, end_row - ramp_start_row)
+        ramp_len = max(1, ramp_done_row - ramp_start_row)
         points: List[Tuple[float, float]] = []
         for row in range(start_row, end_row + 1):
             source_idx = row - 2
             x, y = self.parking_path_points[source_idx]
             if row <= ramp_start_row:
                 offset = self.park_shift_y_offset_final
-            else:
+            elif row < ramp_done_row:
                 t = float(row - ramp_start_row) / float(ramp_len)
                 offset = self.park_shift_y_offset_final + (
                     self.park_shift_y_offset_start - self.park_shift_y_offset_final
                 ) * self._smoothstep(t)
+            else:
+                offset = self.park_shift_y_offset_start
             nx, ny = self._path_normal_at_index(self.parking_path_points, source_idx, side)
             points.append((x + nx * offset, y + ny * offset))
 
@@ -1217,7 +1230,8 @@ class BfmcParkingOrchestrator(Node):
                 pose, points, yaws, reverse=False, samples=self.park_out_bridge_samples
             )
         self.get_logger().info(
-            f"Shifted park-out path: slot={slot_idx + 1}, side={side}, rows={start_row}->{end_row}, "
+            f"Shifted park-out path: slot={slot_idx + 1}, side={side}, "
+            f"rows={start_row}->{end_row}, ramp={ramp_start_row}->{ramp_done_row}, "
             f"offset={self.park_shift_y_offset_final:.3f}->{self.park_shift_y_offset_start:.3f}, "
             f"points={len(points)}, goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
         )
@@ -1449,6 +1463,23 @@ class BfmcParkingOrchestrator(Node):
         elapsed = (self.get_clock().now() - self.path_park_in_start_time).nanoseconds / 1e9
         return elapsed >= self.path_park_in_timeout_sec
 
+    def _path_park_out_timed_out(self) -> bool:
+        if self.path_park_out_timeout_sec <= 0.0 or self.path_park_out_start_time is None:
+            return False
+        elapsed = (self.get_clock().now() - self.path_park_out_start_time).nanoseconds / 1e9
+        return elapsed >= self.path_park_out_timeout_sec
+
+    def _complete_park_out_after_timeout(self, dist: Optional[float]):
+        elapsed = 0.0
+        if self.path_park_out_start_time is not None:
+            elapsed = (self.get_clock().now() - self.path_park_out_start_time).nanoseconds / 1e9
+        dist_text = "unknown" if dist is None else f"{dist:.3f}"
+        self.get_logger().warn(
+            f"Path-based park OUT timeout after {elapsed:.1f}s "
+            f"(goal_dist={dist_text}, side={self.parking_side}) -> force exit parking mode"
+        )
+        self._complete_park_out()
+
     def _fallback_to_hardcoded_park_out_after_park_in_timeout(self, dist: Optional[float]):
         elapsed = 0.0
         if self.path_park_in_start_time is not None:
@@ -1601,6 +1632,7 @@ class BfmcParkingOrchestrator(Node):
                 self.state = State.PARK_OUT
                 self._set_parking_maneuver_active(True)
                 self.park_out_goal_abs = abs_points[-1]
+                self.path_park_out_start_time = self.get_clock().now()
                 self._active_maneuver_path = abs_points
                 self._active_maneuver_yaws = abs_yaws
                 path_msg = self._build_path_msg(abs_points, abs_yaws)
@@ -1626,6 +1658,7 @@ class BfmcParkingOrchestrator(Node):
         self.state = State.PARK_OUT
         self._set_parking_maneuver_active(True)
         self.park_out_goal_abs = reversed_points[-1]
+        self.path_park_out_start_time = self.get_clock().now()
         self._active_maneuver_path = reversed_points
         self._active_maneuver_yaws = reversed_yaws
 
@@ -1639,6 +1672,7 @@ class BfmcParkingOrchestrator(Node):
         )
 
     def _complete_park_out(self):
+        self.path_park_out_start_time = None
         self._set_parking_maneuver_active(False)
         self.get_logger().info(f"Park OUT complete (side={self.parking_side}) -> exit parking mode")
         self.finish_mission(publish_stop=False)
