@@ -19,7 +19,7 @@ bfmc_parking_orchestrator:
     park_in_path_mode: shifted_default_path
     park_out_path_mode: shifted_default_path
     use_path_based_park_in: true
-    use_hardcoded_park_in: true
+    use_hardcoded_park_in: false
     use_hardcoded_park_out: true
     parking_goal_stop_dist: 0.05
     path_park_out_timeout_sec: 5.0
