@@ -7,8 +7,8 @@ bfmc_parking_orchestrator:
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
     checkpoint_x_values: [8.8455, 9.6345, 10.4235, 11.2125, 12.0015]
-    # forward_x_values: [10.229, 11.000, 11.857, 12.496, 13.385]
-    forward_x_values: [10.029, 10.800, 11.657, 12.296, 13.185]
+    forward_x_values: [10.229, 11.000, 11.857, 12.496, 13.385]
+    # forward_x_values: [10.029, 10.800, 11.657, 12.296, 13.185]
 
     # ============================================================
     # 2. Path 기반 주차 모드
