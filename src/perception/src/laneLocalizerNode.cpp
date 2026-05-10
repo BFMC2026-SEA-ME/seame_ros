@@ -3805,6 +3805,18 @@ private:
         (post_match_bad && match_dropped) ||
         path_got_worse
       );
+
+      // 추가: map_odom 초기화 후에는 pre_match와 무관하게 path 이탈 업데이트 reject
+      // 교차로/pts 저하로 mconf=0 된 상태에서 옆차선으로 수렴하는 경우를 차단
+      if (!reject_lane_update &&
+          local_map_odom_valid &&
+          has_pre_update_path_dist &&
+          has_post_update_path_dist &&
+          (post_update_path_dist >= 0.20) &&
+          ((post_update_path_dist - pre_update_path_dist) >=
+            cfg_.lane_update_reject_path_dist_increase_m)) {
+        reject_lane_update = true;
+      }
       if (reject_lane_update) {
         measurement_filter = predicted_filter;
         if (cfg_.debug) {
