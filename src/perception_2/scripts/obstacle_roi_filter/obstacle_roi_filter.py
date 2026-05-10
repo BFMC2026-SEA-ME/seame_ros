@@ -43,6 +43,7 @@ from .path_utils import (
     make_bl_to_map_transform,
     offset_point_with_normal,
     project_point_to_sd,
+    quat_to_yaw,
     sample_point_tangent_at_s,
     transform_to_path_frame,
 )
@@ -966,6 +967,11 @@ class ObstacleRoiFilter(Node):
             self._clear_vehicle_obstacles()
             return None
 
+        # Heading consistency 가드: closed-loop 트랙에서 detection projection 이
+        # 잘못된 segment 로 빨리는 것을 차단. 60° tolerance 는 PF yaw 노이즈 흡수.
+        ref_yaw = quat_to_yaw(pose.orientation)
+        heading_tol = math.radians(60.0)
+
         used_track_ids: set[int] = set()
         center_z = 0.5 * self.cfg.car_box_height_m
         lane_half = self.cfg.car_current_lane_half_width_m
@@ -1029,6 +1035,8 @@ class ObstacleRoiFilter(Node):
                 segments,
                 proj_min_seg,
                 proj_max_seg,
+                ref_yaw=ref_yaw,
+                heading_tol_rad=heading_tol,
             )
             need_fallback = primary is None
             if primary is not None:
@@ -1050,6 +1058,8 @@ class ObstacleRoiFilter(Node):
                 segments,
                 None,
                 None,
+                ref_yaw=ref_yaw,
+                heading_tol_rad=heading_tol,
             )
             if fallback is None:
                 return primary
@@ -1091,6 +1101,8 @@ class ObstacleRoiFilter(Node):
                 segments,
                 proj_min_seg,
                 proj_max_seg,
+                ref_yaw=ref_yaw,
+                heading_tol_rad=heading_tol,
             )
             need_fallback = primary is None or (
                 max_proj_dist > 0.0 and abs(float(primary[1])) > max_proj_dist
@@ -1107,6 +1119,8 @@ class ObstacleRoiFilter(Node):
                 segments,
                 None,
                 None,
+                ref_yaw=ref_yaw,
+                heading_tol_rad=heading_tol,
             )
             if fallback is None:
                 return primary

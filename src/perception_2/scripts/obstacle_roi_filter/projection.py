@@ -2,11 +2,18 @@
 # coding: utf-8
 """Projection helpers for obstacle_roi_filter."""
 
+import math
 from typing import Iterable, Optional, Tuple
 
 from .detection_utils import extract_class_id_and_score
 from .roi_checks import in_crosswalk_sign_rect
-from .path_utils import project_point_to_sd, transform_to_path_frame
+from .path_utils import project_point_to_sd, quat_to_yaw, transform_to_path_frame
+
+
+# Heading consistency 가드 임계 (60°). closed-loop 트랙에서 같은 path 위
+# 다른 방향 segment 로 projection 이 빨리는 것을 차단. control 의
+# heading_consistency_max_error_rad_ (35°) 보다 넓게 — roi 는 raw pf yaw 사용.
+_HEADING_TOL_RAD = math.radians(60.0)
 
 
 def project_vehicle_to_path(
@@ -35,6 +42,8 @@ def project_vehicle_to_path(
         cfg.search_window,
         last_car_seg,
         seg_cache,
+        ref_yaw=quat_to_yaw(pf_pose.orientation),
+        heading_tol_rad=_HEADING_TOL_RAD,
     )
     if car_proj is None:
         return None
@@ -71,6 +80,8 @@ def project_detection_to_path(
         cfg.search_window,
         seed_seg,
         seg_cache,
+        ref_yaw=quat_to_yaw(pf_pose.orientation),
+        heading_tol_rad=_HEADING_TOL_RAD,
     )
 
 

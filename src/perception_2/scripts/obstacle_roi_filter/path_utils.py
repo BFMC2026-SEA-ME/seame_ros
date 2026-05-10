@@ -281,6 +281,14 @@ def quat_to_yaw(q) -> float:
     return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
 
 
+def _normalize_angle(a: float) -> float:
+    while a > math.pi:
+        a -= 2.0 * math.pi
+    while a < -math.pi:
+        a += 2.0 * math.pi
+    return a
+
+
 def make_bl_to_map_transform(pf_pose) -> Optional[BlToMapTransform]:
     if not pf_pose:
         return None
@@ -323,6 +331,9 @@ def project_point_to_sd(
     segment_cache: Optional[Dict[str, List[float]]] = None,
     min_seg_idx: Optional[int] = None,
     max_seg_idx: Optional[int] = None,
+    *,
+    ref_yaw: Optional[float] = None,
+    heading_tol_rad: Optional[float] = None,
 ) -> Optional[Tuple[float, float, int]]:
     n = len(pts)
     if n < 2:
@@ -403,6 +414,10 @@ def project_point_to_sd(
                 continue
             inv_vv = 1.0 / vv
             seg_len = math.sqrt(vv)
+
+        if ref_yaw is not None and heading_tol_rad is not None:
+            if abs(_normalize_angle(math.atan2(vy, vx) - ref_yaw)) > heading_tol_rad:
+                continue
 
         wx = px - ax
         wy = py - ay
