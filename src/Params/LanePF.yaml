@@ -252,12 +252,12 @@ LanePFLocalizer:
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
-  use_low_confidence_path_recovery: true   # 재활성화: 완전 붕괴 (match≈0) 구간에만 동작하도록 임계값 엄격화
-  low_confidence_path_recovery_match_confidence_max: 0.20  # 0.08 → 0.20: mconf 0.10~0.14 구간에서도 counter 누적
-  low_confidence_path_recovery_min_path_dist_m: 0.0  # path_dist 조건 제거 — odom 신뢰 시 pose는 항상 path 근처라 0.05도 막힘
-  low_confidence_path_recovery_required_frames: 5   # 8 → 5: 15Hz 기준 ~333ms 연속 붕괴 후 발동
+  use_low_confidence_path_recovery: true
+  low_confidence_path_recovery_match_confidence_max: 0.80  # 0.20 → 0.80: 옆차선 mconf(~0.75)도 counter 누적. else-if 구조라 main block 발동 시 reset 미호출
+  low_confidence_path_recovery_min_path_dist_m: 0.20       # 0.0 → 0.20: 경로에서 0.20m+ 떨어진 경우만 트리거. 올바른 차선은 path_dist≈0.05m→필터됨
+  low_confidence_path_recovery_required_frames: 3          # 5 → 3: 옆차선 3프레임 연속(~200ms) 후 복구
   low_confidence_path_recovery_prior_sigma_m: 0.13  # 0.22 → 0.13: sigma=0.22m이면 잘못된 차선(0.35m)까지 파티클 도달. 0.13m로 줄여 wrong-lane 수렴 방지
-  low_confidence_path_recovery_prior_mix: 0.55  # 0.30 → 0.55: 700개 중 385개 주입 — dead zone 후 올바른 차선 파티클이 garbage 압도하도록
+  low_confidence_path_recovery_prior_mix: 0.70             # 0.55 → 0.70: 700개 중 490개 주입. 옆차선 잔류 파티클 210개를 압도
 
   # lane_fresh_timeout_s:
   # lane callback이 너무 오래 안 들어오면 lane 업데이트를 잠시 멈춘다.
