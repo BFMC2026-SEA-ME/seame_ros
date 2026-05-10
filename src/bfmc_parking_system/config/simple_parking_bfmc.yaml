@@ -30,7 +30,7 @@ bfmc_parking_orchestrator:
     # CSV 줄 번호는 header 줄을 포함한다.
     # detection=none/right -> left normal offset, detection=left -> right normal offset.
     # source_start row가 주차 최종 target 기준 row이고, source_end row는 forward_x_values와 대응된다.
-    park_shift_source_start_rows: [73, 97, 126, 154, 178]
+    park_shift_source_start_rows: [73, 97, 126, 154, 179]
     park_in_shift_ramp_done_rows: [80, 104, 133, 159, 185]
     # park-out은 초반 짧은 구간에서 원래 경로로 복귀한 뒤 직진한다.
     # ramp_done을 start에 가깝게 둘수록 더 빨리 꺾고 이후 일직선으로 유지한다.
