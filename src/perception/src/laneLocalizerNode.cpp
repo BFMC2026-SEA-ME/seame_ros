@@ -3093,6 +3093,8 @@ private:
     OdomMsg local_last_odom;
     std::deque<OdomMsg> local_odom_buffer;
     bool local_map_odom_valid = false;
+    double local_map_odom_x = 0.0;
+    double local_map_odom_y = 0.0;
     double local_map_odom_yaw = 0.0;
     bool local_last_gps_valid = false;
     GpsMeasurement local_last_gps;
@@ -3222,6 +3224,8 @@ private:
       local_last_odom = last_odom_;
       local_odom_buffer = odom_buffer_;
       local_map_odom_valid = map_odom_valid_;
+      local_map_odom_x = map_odom_x_;
+      local_map_odom_y = map_odom_y_;
       local_map_odom_yaw = map_odom_yaw_;
       local_last_gps_valid = last_gps_valid_;
       local_last_gps = last_gps_;
@@ -3229,6 +3233,48 @@ private:
       local_last_gps_relocalize_stamp_valid = last_gps_relocalize_stamp_valid_;
       local_low_confidence_path_recovery_count = low_confidence_path_recovery_count_;
       local_rng = rng_;
+    }
+
+    // lane_points를 path corridor로 필터링 (옆차선 포인트 제거)
+    // base_link 포인트 → map 좌표 변환 후 global_path에서 corridor_m 이상이면 제거
+    if (local_map_odom_valid && !local_path_points.empty() && !local_lane_points.empty()) {
+      constexpr double corridor_m = 0.25;
+      const double corridor_sq = corridor_m * corridor_m;
+      const double c = std::cos(local_map_odom_yaw);
+      const double s = std::sin(local_map_odom_yaw);
+      const int path_size = static_cast<int>(local_path_points.size());
+
+      // path 탐색 범위: nearest index 기준 ±window
+      const int ref = local_last_path_nearest_idx_valid ?
+        std::clamp(local_last_path_nearest_idx, 0, path_size - 1) : 0;
+      const int win = cfg_.path_local_search_window;
+      const int begin_idx = std::max(0, ref - win);
+      const int end_idx   = std::min(path_size, ref + win + 1);
+
+      auto nearest_sq = [&](double mx, double my) {
+        double best = std::numeric_limits<double>::infinity();
+        for (int j = begin_idx; j < end_idx; ++j) {
+          const auto &pp = local_path_points[static_cast<std::size_t>(j)];
+          const double dx = pp.x - mx;
+          const double dy = pp.y - my;
+          best = std::min(best, dx * dx + dy * dy);
+        }
+        return best;
+      };
+
+      local_lane_points.erase(
+        std::remove_if(
+          local_lane_points.begin(), local_lane_points.end(),
+          [&](const LanePointView::Point &p) {
+            const double mx = local_map_odom_x + c * p.x - s * p.y;
+            const double my = local_map_odom_y + s * p.x + c * p.y;
+            return nearest_sq(mx, my) > corridor_sq;
+          }),
+        local_lane_points.end());
+
+      const int n = static_cast<int>(local_lane_points.size());
+      local_lane_view.total = n;
+      local_lane_view.points_to_use = n;
     }
 
     auto lookup_local_odom_pose =
