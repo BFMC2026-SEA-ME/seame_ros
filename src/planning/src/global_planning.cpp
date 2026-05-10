@@ -525,7 +525,7 @@ public:
       parking_mode_exit_topic_, rclcpp::QoS(rclcpp::KeepLast(10)).best_effort(),
       std::bind(&GlobalPlanningNode::on_parking_mode_exit, this, std::placeholders::_1));
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
-      odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)),
+      odom_topic_, rclcpp::QoS(rclcpp::KeepLast(50)).best_effort(),
       std::bind(&GlobalPlanningNode::on_odom, this, std::placeholders::_1));
 
     // locked_obstacle_state 직접 구독 (in-process patch 생성). 기존 patch_path
