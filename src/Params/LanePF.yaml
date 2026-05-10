@@ -84,6 +84,10 @@ LanePFLocalizer:
   # path corridor gate: path 밖 파티클은 stopline score 이득 미적용
   stopline_path_corridor_m: 0.22    # path 기준 허용 횡방향 거리 [m] (차선 폭 0.35m의 절반)
   stopline_path_yaw_deg: 30.0       # path yaw 대비 허용 편차 [deg]
+  # path-ahead stopline gate: 내 경로 전방에 정지선이 없으면 stopline 업데이트 스킵
+  # 옆차선 정지선이 감지돼도 내 path에 없으면 PF에 영향 안 줌
+  stopline_use_path_lookahead: true
+  stopline_path_lookahead_m: 1.5
 
   # filter_partial_stoplines:
   # true면 x방향으로 밀집된 포인트 클러스터(정지선 후보) 중

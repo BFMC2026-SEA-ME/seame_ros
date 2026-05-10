@@ -222,6 +222,10 @@ struct LanePFConfig
   // 정지선 path corridor gate: path 밖 파티클은 stopline score 이득 미적용
   double stopline_path_corridor_m = 0.22;    // path 기준 허용 횡방향 거리 [m]
   double stopline_path_yaw_deg    = 30.0;    // path yaw 대비 허용 편차 [deg]
+  // path 전방 정지선 기대 게이트: 내 경로 전방에 정지선이 없으면 stopline 업데이트 스킵
+  // 옆차선 정지선이 보여도 내 경로에 없으면 PF에 영향 안 줌
+  bool   stopline_use_path_lookahead  = false;
+  double stopline_path_lookahead_m    = 1.5;
 
   // 부분 정지선 필터: x 방향으로 밀집된 클러스터 중
   // 한쪽 y방향만 있는 경우(부분 정지선)를 제거한다.
@@ -433,6 +437,8 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
       node, "stopline_point_max_abs_lateral_y", cfg.stopline_point_max_abs_lateral_y);
     assign_yaml_if_present(node, "stopline_path_corridor_m", cfg.stopline_path_corridor_m);
     assign_yaml_if_present(node, "stopline_path_yaw_deg",    cfg.stopline_path_yaw_deg);
+    assign_yaml_if_present(node, "stopline_use_path_lookahead", cfg.stopline_use_path_lookahead);
+    assign_yaml_if_present(node, "stopline_path_lookahead_m",   cfg.stopline_path_lookahead_m);
     assign_yaml_if_present(node, "filter_partial_stoplines", cfg.filter_partial_stoplines);
     assign_yaml_if_present(node, "stopline_x_bin_width", cfg.stopline_x_bin_width);
     assign_yaml_if_present(node, "stopline_min_cluster_points", cfg.stopline_min_cluster_points);
@@ -3560,8 +3566,55 @@ private:
 
     // 정지선 분리 매칭: stopline points를 stopline 전용 맵에 매칭해 weight에 곱함
     // path_points 가 있을 때만 실행 (corridor gate 동작 보장)
+    //
+    // path-ahead stopline gate: stopline_use_path_lookahead=true 이면
+    // 현재 PF 추정 위치에서 전방 stopline_path_lookahead_m 내에 stopline 이 없으면
+    // update_weights_stopline 을 완전히 스킵한다.
+    // → 옆차선 정지선이 보여도 내 경로에 없으면 PF 에 영향 안 줌.
+    bool stopline_on_path_ahead = true;  // gate 비활성화 시 항상 허용
+    if (cfg_.stopline_use_path_lookahead
+        && !local_path_points.empty()
+        && local_stopline_map_model.has_map()) {
+      stopline_on_path_ahead = false;
+      const int path_size = static_cast<int>(local_path_points.size());
+      // 현재 PF pose 에서 가장 가까운 path point 탐색 (local window 우선)
+      int nearest_idx = 0;
+      {
+        double best_d2 = std::numeric_limits<double>::max();
+        const int window = cfg_.path_local_search_window;
+        const int begin_idx = local_last_path_nearest_idx_valid
+          ? std::max(0, local_last_path_nearest_idx - window) : 0;
+        const int end_idx   = local_last_path_nearest_idx_valid
+          ? std::min(path_size, local_last_path_nearest_idx + window + 1) : path_size;
+        for (int pi = begin_idx; pi < end_idx; ++pi) {
+          const double dx = pre_update_pose.x - local_path_points[pi].x;
+          const double dy = pre_update_pose.y - local_path_points[pi].y;
+          const double d2 = dx * dx + dy * dy;
+          if (d2 < best_d2) { best_d2 = d2; nearest_idx = pi; }
+        }
+      }
+      // nearest_idx 부터 전방 lookahead_m 까지 stopline map 조회
+      double dist_acc = 0.0;
+      for (int pi = nearest_idx; pi < path_size; ++pi) {
+        double sl_score = 0.0;
+        if (local_stopline_map_model.score_at_world(
+              local_path_points[pi].x, local_path_points[pi].y, sl_score)
+            && sl_score > 0.3) {
+          stopline_on_path_ahead = true;
+          break;
+        }
+        if (pi > nearest_idx) {
+          const double dx = local_path_points[pi].x - local_path_points[pi - 1].x;
+          const double dy = local_path_points[pi].y - local_path_points[pi - 1].y;
+          dist_acc += std::sqrt(dx * dx + dy * dy);
+          if (dist_acc >= cfg_.stopline_path_lookahead_m) break;
+        }
+      }
+    }
+
     if (!local_stopline_view.empty() && local_stopline_map_model.has_map()
-        && !local_path_points.empty()) {
+        && !local_path_points.empty()
+        && stopline_on_path_ahead) {
       measurement_filter.update_weights_stopline(
         local_stopline_view, local_stopline_map_model, cfg_.stopline_likelihood_gain,
         local_path_points, cfg_.stopline_path_corridor_m, cfg_.stopline_path_yaw_deg);
