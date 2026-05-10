@@ -1,7 +1,7 @@
 /**:
   ros__parameters:
   
-    engine_path: "/home/dongmin/seame/seame_ros/src/perception_2/model/object.engine"
+    engine_path: "/home/team1/cmh/seame_ros/src/perception_2/model/object.engine"
     # engine_path: "/home/dongmin/seame/seame_simulation/src/perception/model/model.engine"
     score_threshold: 0.7
     nms_threshold: 0.45
