@@ -258,9 +258,11 @@ private:
   int branch_hop_max_index_jump_ = 24;
   bool branch_hop_allow_on_large_heading_change_ = true;
 
-  // Complementary yaw filter
-  double odom_yaw_       = 0.0;
-  bool   has_odom_yaw_   = false;
+  // Complementary yaw filter (angular velocity 기반, frame 독립)
+  double odom_wyaw_          = 0.0;   // /odometry/filtered twist.angular.z [rad/s]
+  bool   has_odom_yaw_       = false;
+  double blended_yaw_        = 0.0;   // 이전 루프에서 계산된 blended yaw
+  bool   has_blended_yaw_    = false;
   double yaw_complementary_beta_ = 0.40;  // 0=odom only, 1=PF only
 
   // --- reverse parking params ---

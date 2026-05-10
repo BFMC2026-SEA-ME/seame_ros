@@ -86,7 +86,7 @@ GlobalControlNode::GlobalControlNode()
   odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
     "/odometry/filtered", rclcpp::QoS(1).best_effort(),
     [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
-      odom_yaw_     = yaw_from_quat(msg->pose.pose.orientation);
+      odom_wyaw_    = msg->twist.twist.angular.z;
       has_odom_yaw_ = true;
     });
 
@@ -1458,12 +1458,17 @@ void GlobalControlNode::on_timer()
   const double pose_y = pose.pose.position.y;
   const double pose_yaw = yaw_from_quat(pose.pose.orientation);
 
-  // Complementary yaw: odom(IMU) 단기 안정성 + PF 장기 정확도 blend
+  // Complementary yaw: odom yaw rate(frame 독립) 단기 적분 + PF yaw 장기 보정
+  // blended(t) = odom_integrated(t) + β*(pose_yaw - odom_integrated(t))
+  // β=0 → odom yaw rate 100%, β=1 → PF yaw 100%
   double blended_yaw = pose_yaw;
-  if (has_odom_yaw_ && yaw_complementary_beta_ < 1.0 - 1e-6) {
-    const double diff = normalize_angle(pose_yaw - odom_yaw_);
-    blended_yaw = normalize_angle(odom_yaw_ + yaw_complementary_beta_ * diff);
+  if (has_odom_yaw_ && has_blended_yaw_ && yaw_complementary_beta_ < 1.0 - 1e-6) {
+    const double odom_integrated = normalize_angle(blended_yaw_ + odom_wyaw_ * dt);
+    const double diff = normalize_angle(pose_yaw - odom_integrated);
+    blended_yaw = normalize_angle(odom_integrated + yaw_complementary_beta_ * diff);
   }
+  blended_yaw_ = blended_yaw;
+  has_blended_yaw_ = true;
 
   // [REVERSE PATCH] speed command를 pose_yaw 직후에 먼저 읽어서 reverse 여부를 결정한다.
   // 기존에는 이 블록이 line ~1842 (steering 계산 이후)에 있었으나,
