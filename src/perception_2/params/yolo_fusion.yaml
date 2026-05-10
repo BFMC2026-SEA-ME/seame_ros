@@ -3,7 +3,7 @@
   
     engine_path: "/home/team1/dongmin_test/lab_environment/src/perception_2/model/model.engine"
     # engine_path: "/home/dongmin/seame/seame_simulation/src/perception/model/model.engine"
-    score_threshold: 0.6
+    score_threshold: 0.7
     nms_threshold: 0.45
     top_k: 100
 
@@ -49,7 +49,7 @@
     max_base_x_m: 3.0
     min_base_y_m: -1.0
     max_base_y_m: 1.0
-    min_base_z_m: -0.08
+    min_base_z_m: -0.07
     max_base_z_m: 1.0
 
     cam_height: 0.27
