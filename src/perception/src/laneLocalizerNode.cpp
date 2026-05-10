@@ -219,6 +219,9 @@ struct LanePFConfig
   double stopline_point_min_forward_x = 0.1;
   double stopline_point_max_forward_x = 1.5;
   double stopline_point_max_abs_lateral_y = 0.28;
+  // 정지선 path corridor gate: path 밖 파티클은 stopline score 이득 미적용
+  double stopline_path_corridor_m = 0.22;    // path 기준 허용 횡방향 거리 [m]
+  double stopline_path_yaw_deg    = 30.0;    // path yaw 대비 허용 편차 [deg]
 
   // 부분 정지선 필터: x 방향으로 밀집된 클러스터 중
   // 한쪽 y방향만 있는 경우(부분 정지선)를 제거한다.
@@ -428,6 +431,8 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
     assign_yaml_if_present(node, "stopline_point_max_forward_x", cfg.stopline_point_max_forward_x);
     assign_yaml_if_present(
       node, "stopline_point_max_abs_lateral_y", cfg.stopline_point_max_abs_lateral_y);
+    assign_yaml_if_present(node, "stopline_path_corridor_m", cfg.stopline_path_corridor_m);
+    assign_yaml_if_present(node, "stopline_path_yaw_deg",    cfg.stopline_path_yaw_deg);
     assign_yaml_if_present(node, "filter_partial_stoplines", cfg.filter_partial_stoplines);
     assign_yaml_if_present(node, "stopline_x_bin_width", cfg.stopline_x_bin_width);
     assign_yaml_if_present(node, "stopline_min_cluster_points", cfg.stopline_min_cluster_points);
@@ -1371,10 +1376,16 @@ public:
   // 정지선 포인트를 stopline_map 에만 매칭해 new_weights_ 에 곱셈 적용.
   // update_weights() 호출 후에 호출해야 한다.
   // stopline 포인트가 없으면 아무 것도 하지 않는다 (중립).
+  // path_points 가 비어 있지 않으면 path corridor gate 를 적용한다:
+  // path 에서 corridor_m 이상 멀거나 yaw 편차가 corridor_yaw_deg 이상인
+  // 파티클은 stopline score 이득을 받지 않는다 (옆차선 수렴 차단).
   void update_weights_stopline(
     const LanePointView &stopline,
     const LanePFMapModel &stopline_map,
-    double stopline_gain)
+    double stopline_gain,
+    const std::vector<LanePFPoseEstimate> &path_points,
+    double corridor_m,
+    double corridor_yaw_deg)
   {
     const auto *pts = stopline.points;
     if (pts == nullptr || pts->empty()) return;
@@ -1383,6 +1394,8 @@ public:
     const int M = static_cast<int>(pts->size());
     const int step = stopline.step;
     const int points_to_use = stopline.points_to_use;
+    const bool use_corridor = !path_points.empty();
+    const double corridor_yaw_rad = corridor_yaw_deg * M_PI / 180.0;
 
     const unsigned int hw = std::thread::hardware_concurrency();
     const unsigned int hw_threads = (hw == 0u) ? 1u : hw;
@@ -1393,6 +1406,26 @@ public:
 
     auto worker = [&](int start, int end) {
       for (int i = start; i < end; ++i) {
+        // path corridor gate: path 밖 파티클은 stopline score 미적용
+        if (use_corridor) {
+          double min_dist = std::numeric_limits<double>::max();
+          double nearest_yaw = particles_[i].yaw;
+          for (const auto &pp : path_points) {
+            const double dx = particles_[i].x - pp.x;
+            const double dy = particles_[i].y - pp.y;
+            const double d = std::sqrt(dx * dx + dy * dy);
+            if (d < min_dist) {
+              min_dist = d;
+              nearest_yaw = pp.yaw;
+            }
+          }
+          double dyaw = std::abs(particles_[i].yaw - nearest_yaw);
+          while (dyaw > M_PI) dyaw = std::abs(dyaw - 2.0 * M_PI);
+          if (min_dist > corridor_m || dyaw > corridor_yaw_rad) {
+            continue;  // stopline score 미적용, weight 그대로 유지
+          }
+        }
+
         const double X_i = particles_[i].x;
         const double Y_i = particles_[i].y;
         const double cos_y = std::cos(particles_[i].yaw);
@@ -3526,9 +3559,12 @@ private:
     measurement_filter.update_weights(local_lane_view, local_map_model);
 
     // 정지선 분리 매칭: stopline points를 stopline 전용 맵에 매칭해 weight에 곱함
-    if (!local_stopline_view.empty() && local_stopline_map_model.has_map()) {
+    // path_points 가 있을 때만 실행 (corridor gate 동작 보장)
+    if (!local_stopline_view.empty() && local_stopline_map_model.has_map()
+        && !local_path_points.empty()) {
       measurement_filter.update_weights_stopline(
-        local_stopline_view, local_stopline_map_model, cfg_.stopline_likelihood_gain);
+        local_stopline_view, local_stopline_map_model, cfg_.stopline_likelihood_gain,
+        local_path_points, cfg_.stopline_path_corridor_m, cfg_.stopline_path_yaw_deg);
     }
 
     if (cfg_.use_path_prior && !local_path_points.empty()) {

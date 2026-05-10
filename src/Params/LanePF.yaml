@@ -76,11 +76,14 @@ LanePFLocalizer:
   # 비어 있으면 정지선 분리 매칭 비활성화.
   stopline_mask_path: "stopline_mask.png"  # perception/share/maps/ 기준 상대경로
   stopline_likelihood_sigma: 0.04   # 정지선 map gaussian sigma [m]
-  stopline_likelihood_gain: 9.0     # 정지선 weight gain (차선과 동일)
+  stopline_likelihood_gain: 3.0     # 정지선 weight gain (9.0→3.0: 옆차선 수렴 억제)
   max_stopline_points: 15
   stopline_point_min_forward_x: 0.1
   stopline_point_max_forward_x: 1.5
   stopline_point_max_abs_lateral_y: 0.28
+  # path corridor gate: path 밖 파티클은 stopline score 이득 미적용
+  stopline_path_corridor_m: 0.22    # path 기준 허용 횡방향 거리 [m] (차선 폭 0.35m의 절반)
+  stopline_path_yaw_deg: 30.0       # path yaw 대비 허용 편차 [deg]
 
   # filter_partial_stoplines:
   # true면 x방향으로 밀집된 포인트 클러스터(정지선 후보) 중
