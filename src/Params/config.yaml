@@ -251,6 +251,11 @@ reverse_steer_sign: -1.0
 # 이 시간 이상 새 명령이 없으면 base_speed로 복귀한다.
 longitudinal_cmd_timeout_s: 0.8
 
+# Yaw complementary filter (global_control_node)
+# PF yaw noise → 조향 oscillation 완화용
+# 0.0 = odom yaw 100%, 1.0 = PF yaw 100%, 권장 시작값: 0.40
+yaw_complementary_beta: 0.40
+
 
 ############################# centerline-based 보정 #####################3
 # lane departure guard 사용 여부

@@ -60,6 +60,7 @@ def generate_launch_description():
             parameters=[
                 LaunchConfiguration('params_file'),
                 {'imu1': LaunchConfiguration('imu1_topic')},
+                {'qos_overrides./odometry/filtered.publisher.reliability': 'best_effort'},
             ],
            ),
 ])

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <sensor_msgs/point_cloud2_iterator.hpp>
+#include <nav_msgs/msg/odometry.hpp>
 
 // ld는 control point 기준으로 계산해야함
 
@@ -56,6 +57,8 @@ GlobalControlNode::GlobalControlNode()
   planning_mode_ = declare_parameter("planning_mode", planning_mode_);
   longitudinal_cmd_timeout_s_ =
     declare_parameter("longitudinal_cmd_timeout_s", longitudinal_cmd_timeout_s_);
+  yaw_complementary_beta_ =
+    declare_parameter("yaw_complementary_beta", yaw_complementary_beta_);
   // [SEAME_PATCH parking_cmd_split] Parking mode 전용 longitudinal topic override.
   parking_longitudinal_cmd_topic_ = declare_parameter(
     "parking_longitudinal_cmd_topic", parking_longitudinal_cmd_topic_);
@@ -79,6 +82,13 @@ GlobalControlNode::GlobalControlNode()
   pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
     pose_topic_, pose_qos,
     std::bind(&GlobalControlNode::on_pose, this, std::placeholders::_1));
+
+  odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+    "/odometry/filtered", rclcpp::QoS(1).best_effort(),
+    [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+      odom_yaw_     = yaw_from_quat(msg->pose.pose.orientation);
+      has_odom_yaw_ = true;
+    });
 
   centerline_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
     centerline_topic_, lane_qos,
@@ -1448,6 +1458,13 @@ void GlobalControlNode::on_timer()
   const double pose_y = pose.pose.position.y;
   const double pose_yaw = yaw_from_quat(pose.pose.orientation);
 
+  // Complementary yaw: odom(IMU) 단기 안정성 + PF 장기 정확도 blend
+  double blended_yaw = pose_yaw;
+  if (has_odom_yaw_ && yaw_complementary_beta_ < 1.0 - 1e-6) {
+    const double diff = normalize_angle(pose_yaw - odom_yaw_);
+    blended_yaw = normalize_angle(odom_yaw_ + yaw_complementary_beta_ * diff);
+  }
+
   // [REVERSE PATCH] speed command를 pose_yaw 직후에 먼저 읽어서 reverse 여부를 결정한다.
   // 기존에는 이 블록이 line ~1842 (steering 계산 이후)에 있었으나,
   // reverse_tracking 판단이 lookahead 계산보다 앞서야 하므로 여기로 이동.
@@ -1513,8 +1530,8 @@ void GlobalControlNode::on_timer()
                       (requested_speed < -kReverseEps);
 
   const double tracking_yaw = reverse_tracking_
-    ? normalize_angle(pose_yaw + M_PI)
-    : pose_yaw;
+    ? normalize_angle(blended_yaw + M_PI)
+    : blended_yaw;
   const bool parking_reverse_maneuver =
     reverse_tracking_ && parking_mode_active_ && parking_maneuver_active_;
   const bool parking_forward_maneuver =
@@ -2235,6 +2252,8 @@ void GlobalControlNode::LoadParam()
       parking_longitudinal_cmd_topic_ = node["parking_longitudinal_cmd_topic"].as<std::string>();
     if (node["longitudinal_cmd_timeout_s"])
       longitudinal_cmd_timeout_s_ = node["longitudinal_cmd_timeout_s"].as<double>();
+    if (node["yaw_complementary_beta"])
+      yaw_complementary_beta_ = node["yaw_complementary_beta"].as<double>();
     if (node["control_pause_topic"])
       pause_topic_ = node["control_pause_topic"].as<std::string>();
     if (node["planning_parking_mode_enter_topic"])

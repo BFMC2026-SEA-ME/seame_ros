@@ -2,6 +2,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 
+#include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <visualization_msgs/msg/marker.hpp>
@@ -257,6 +258,11 @@ private:
   int branch_hop_max_index_jump_ = 24;
   bool branch_hop_allow_on_large_heading_change_ = true;
 
+  // Complementary yaw filter
+  double odom_yaw_       = 0.0;
+  bool   has_odom_yaw_   = false;
+  double yaw_complementary_beta_ = 0.40;  // 0=odom only, 1=PF only
+
   // --- reverse parking params ---
   bool   parking_reverse_enable_          = true;
   double reverse_lookahead_distance_      = 0.35;   // 후진은 짧게
@@ -342,6 +348,7 @@ private:
   // --- ROS interface ---
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr centerline_sub_;
   rclcpp::Subscription<seame_msgs::msg::LongitudinalCommand>::SharedPtr longitudinal_cmd_sub_;
   // [SEAME_PATCH parking_cmd_split] parking 전용 longitudinal subscriber.
