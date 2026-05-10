@@ -65,7 +65,7 @@ bfmc_parking_orchestrator:
     # Checkpoint/forward cruise speed used by /longitudinal_cmd during parking mode.
     # In bfmc_sim, ackermann_to_automobile_command uses speed_scale=0.01,
     # so 30.0 here is about 0.3 m/s at /automobile/command.
-    checkpoint_target_speed: 25.0
+    checkpoint_target_speed: 20.0
 
     # none: checkpoint/forward cruise will not use parking reason in global_control.
     # parking: keep previous behavior.
