@@ -3064,7 +3064,11 @@ private:
       cfg_.max_stopline_points,
       cfg_.stopline_point_min_forward_x,
       cfg_.stopline_point_max_forward_x,
-      cfg_.stopline_point_max_abs_lateral_y);
+      cfg_.stopline_point_max_abs_lateral_y,
+      true,
+      cfg_.stopline_x_bin_width,
+      cfg_.stopline_min_cluster_points,
+      cfg_.stopline_symmetry_y_threshold);
     last_stopline_stamp_ = rclcpp::Time(msg->header.stamp);
     last_stopline_stamp_valid_ = true;
   }
@@ -3093,8 +3097,6 @@ private:
     OdomMsg local_last_odom;
     std::deque<OdomMsg> local_odom_buffer;
     bool local_map_odom_valid = false;
-    double local_map_odom_x = 0.0;
-    double local_map_odom_y = 0.0;
     double local_map_odom_yaw = 0.0;
     bool local_last_gps_valid = false;
     GpsMeasurement local_last_gps;
@@ -3224,8 +3226,6 @@ private:
       local_last_odom = last_odom_;
       local_odom_buffer = odom_buffer_;
       local_map_odom_valid = map_odom_valid_;
-      local_map_odom_x = map_odom_x_;
-      local_map_odom_y = map_odom_y_;
       local_map_odom_yaw = map_odom_yaw_;
       local_last_gps_valid = last_gps_valid_;
       local_last_gps = last_gps_;
@@ -3233,48 +3233,6 @@ private:
       local_last_gps_relocalize_stamp_valid = last_gps_relocalize_stamp_valid_;
       local_low_confidence_path_recovery_count = low_confidence_path_recovery_count_;
       local_rng = rng_;
-    }
-
-    // lane_points를 path corridor로 필터링 (옆차선 포인트 제거)
-    // base_link 포인트 → map 좌표 변환 후 global_path에서 corridor_m 이상이면 제거
-    if (local_map_odom_valid && !local_path_points.empty() && !local_lane_points.empty()) {
-      constexpr double corridor_m = 0.25;
-      const double corridor_sq = corridor_m * corridor_m;
-      const double c = std::cos(local_map_odom_yaw);
-      const double s = std::sin(local_map_odom_yaw);
-      const int path_size = static_cast<int>(local_path_points.size());
-
-      // path 탐색 범위: nearest index 기준 ±window
-      const int ref = local_last_path_nearest_idx_valid ?
-        std::clamp(local_last_path_nearest_idx, 0, path_size - 1) : 0;
-      const int win = cfg_.path_local_search_window;
-      const int begin_idx = std::max(0, ref - win);
-      const int end_idx   = std::min(path_size, ref + win + 1);
-
-      auto nearest_sq = [&](double mx, double my) {
-        double best = std::numeric_limits<double>::infinity();
-        for (int j = begin_idx; j < end_idx; ++j) {
-          const auto &pp = local_path_points[static_cast<std::size_t>(j)];
-          const double dx = pp.x - mx;
-          const double dy = pp.y - my;
-          best = std::min(best, dx * dx + dy * dy);
-        }
-        return best;
-      };
-
-      local_lane_points.erase(
-        std::remove_if(
-          local_lane_points.begin(), local_lane_points.end(),
-          [&](const LanePointView::Point &p) {
-            const double mx = local_map_odom_x + c * p.x - s * p.y;
-            const double my = local_map_odom_y + s * p.x + c * p.y;
-            return nearest_sq(mx, my) > corridor_sq;
-          }),
-        local_lane_points.end());
-
-      const int n = static_cast<int>(local_lane_points.size());
-      local_lane_view.total = n;
-      local_lane_view.points_to_use = n;
     }
 
     auto lookup_local_odom_pose =
@@ -3658,7 +3616,12 @@ private:
       }
     }
 
-    if (!local_stopline_view.empty() && local_stopline_map_model.has_map()
+    const bool stopline_lane_healthy =
+      has_pre_update_match &&
+      pre_update_match_metrics.weighted_score >= 0.40 &&
+      pre_update_match_metrics.inlier_ratio >= 0.45;
+    if (stopline_lane_healthy
+        && !local_stopline_view.empty() && local_stopline_map_model.has_map()
         && !local_path_points.empty()
         && stopline_on_path_ahead) {
       measurement_filter.update_weights_stopline(
@@ -3843,26 +3806,11 @@ private:
         has_pre_update_path_dist &&
         has_post_update_path_dist &&
         ((post_update_path_dist - pre_update_path_dist) >=
-          cfg_.lane_update_reject_path_dist_increase_m) &&
-        (post_update_path_dist >= 0.20);  // 절대 path 이탈 거리: 옆차선(0.35m)은 항상 해당
+          cfg_.lane_update_reject_path_dist_increase_m);
 
-      // path_got_worse는 match 품질과 무관하게 reject (옆차선 수렴 방지)
-      reject_lane_update = pre_match_good && (
-        (post_match_bad && match_dropped) ||
-        path_got_worse
-      );
+      reject_lane_update = pre_match_good && post_match_bad &&
+        (match_dropped || path_got_worse);
 
-      // 추가: map_odom 초기화 후에는 pre_match와 무관하게 path 이탈 업데이트 reject
-      // 교차로/pts 저하로 mconf=0 된 상태에서 옆차선으로 수렴하는 경우를 차단
-      if (!reject_lane_update &&
-          local_map_odom_valid &&
-          has_pre_update_path_dist &&
-          has_post_update_path_dist &&
-          (post_update_path_dist >= 0.20) &&
-          ((post_update_path_dist - pre_update_path_dist) >=
-            cfg_.lane_update_reject_path_dist_increase_m)) {
-        reject_lane_update = true;
-      }
       if (reject_lane_update) {
         measurement_filter = predicted_filter;
         if (cfg_.debug) {
