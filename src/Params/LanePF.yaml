@@ -212,13 +212,13 @@ LanePFLocalizer:
 
   # use_path_prior:
   # PF weight 계산 단계에서 path proximity prior를 직접 곱할지 여부.
-  use_path_prior: false
+  use_path_prior: true
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
-  path_prior_sigma_m: 0.14
-  path_prior_mix_base: 0.20
-  path_prior_uncertainty_gain: 0.40
+  path_prior_sigma_m: 0.13      # 차선 간격(0.35m) 절반보다 작게 → 옆차선 파티클 prior≈0
+  path_prior_mix_base: 0.12     # 약하게 적용 (이전 0.20에서 줄임)
+  path_prior_uncertainty_gain: 0.0  # 불확실할 때 강화 비활성 (이전 0.40에서 줄임)
 
   # path_downsample_stride:
   # path를 내부적으로 몇 점마다 샘플링해 사용할지.
