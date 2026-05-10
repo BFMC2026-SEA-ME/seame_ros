@@ -3797,9 +3797,14 @@ private:
         has_pre_update_path_dist &&
         has_post_update_path_dist &&
         ((post_update_path_dist - pre_update_path_dist) >=
-          cfg_.lane_update_reject_path_dist_increase_m);
+          cfg_.lane_update_reject_path_dist_increase_m) &&
+        (post_update_path_dist >= 0.20);  // 절대 path 이탈 거리: 옆차선(0.35m)은 항상 해당
 
-      reject_lane_update = pre_match_good && post_match_bad && (match_dropped || path_got_worse);
+      // path_got_worse는 match 품질과 무관하게 reject (옆차선 수렴 방지)
+      reject_lane_update = pre_match_good && (
+        (post_match_bad && match_dropped) ||
+        path_got_worse
+      );
       if (reject_lane_update) {
         measurement_filter = predicted_filter;
         if (cfg_.debug) {
