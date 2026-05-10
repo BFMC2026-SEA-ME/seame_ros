@@ -1820,12 +1820,19 @@ class BfmcParkingOrchestrator(Node):
         def _cb():
             elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
             pose = self.yaw_pose_for_checks()
-            yaw_err = 0.0
-            reached = False
-            if pose is not None:
-                yaw = self._quat_to_yaw(pose.orientation)
-                yaw_err = self._normalize_angle(target_yaw - yaw)
-                reached = abs(yaw_err) <= yaw_tol
+            if pose is None:
+                self._cancel_hardcoded_timer()
+                self._brake()
+                self.get_logger().warn(
+                    "Park-in IMU yaw align stopped: yaw pose unavailable"
+                )
+                if on_complete:
+                    on_complete()
+                return
+
+            yaw = self._quat_to_yaw(pose.orientation)
+            yaw_err = self._normalize_angle(target_yaw - yaw)
+            reached = abs(yaw_err) <= yaw_tol or abs(yaw_err) < 1e-6
 
             if reached or elapsed >= max_duration:
                 self._cancel_hardcoded_timer()
@@ -1834,10 +1841,7 @@ class BfmcParkingOrchestrator(Node):
                     on_complete()
                 return
 
-            if pose is None or abs(yaw_err) < 1e-6:
-                steer = 0.0
-            else:
-                steer = direction_sign * math.copysign(steer_abs, yaw_err)
+            steer = direction_sign * math.copysign(steer_abs, yaw_err)
             self._set_steer(steer)
             self._set_speed(speed_mps)
 
