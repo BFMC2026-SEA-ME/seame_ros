@@ -65,6 +65,10 @@ bag/*.mcap
 # Claude Code context files
 *.CLAUDE.md
 *.codex
+*.engine
 AGENTS.md
 CLAUDE.md
 Research/
+
+#object detection model
+src/perception_2/model/
