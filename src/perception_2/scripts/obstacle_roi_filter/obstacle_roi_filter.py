@@ -432,6 +432,12 @@ class ObstacleRoiFilter(Node):
             return False, False
         return bool(msg.in_highway_zone), True
 
+    def _path_crosswalk_zone_status(self, now_ns: int) -> tuple[bool, bool]:
+        msg, valid = self._zone_states_status(now_ns)
+        if not valid:
+            return False, False
+        return bool(msg.in_crosswalk_zone), True
+
     def _eval_zone_event_in_msg(self, zone_name: str, is_active: bool, now_ns: int):
         # rising edge 1회 발행. 머무는 동안 무발행. 재진입 정상 발행.
         # min_gap 안전망: 마지막 발행 후 N초 내 재 rising edge 는 chatter 로 무시.
@@ -2214,6 +2220,10 @@ class ObstacleRoiFilter(Node):
         self.state.set_path_highway_zone(
             in_highway_zone=in_hw_zone, valid=hw_zone_valid
         )
+        in_cw_zone, cw_zone_valid = self._path_crosswalk_zone_status(now_ns)
+        self.state.set_path_crosswalk_zone(
+            in_crosswalk_zone=in_cw_zone, valid=cw_zone_valid
+        )
         detections = msg.detections or []
         pose_for_sync = self._resolve_pose_for_stamp(msg.header.stamp)
         # detection stamp와 동기화된 pose를 우선 사용 — 기존 코드는 항상 최신 pf_pose를
@@ -2504,6 +2514,8 @@ class ObstacleRoiFilter(Node):
                 (blocking_vehicle is not None) and (not suppress_blocking)
             ),
         )
+        # zone rising-edge 기반 crosswalk 트리거. detection 무관하게 동작.
+        self.state.apply_crosswalk_zone_edge(now_ns, self.cfg)
 
         # Detection 처리 직후 즉시 lock state 반영 + 상태 변화 시 토픽 발행.
         # path projection/blocking 판정은 위의 _extract_vehicle_obstacles에서
@@ -2542,6 +2554,11 @@ class ObstacleRoiFilter(Node):
         self.state.set_path_highway_zone(
             in_highway_zone=in_hw_zone, valid=hw_zone_valid
         )
+        in_cw_zone, cw_zone_valid = self._path_crosswalk_zone_status(now_ns)
+        self.state.set_path_crosswalk_zone(
+            in_crosswalk_zone=in_cw_zone, valid=cw_zone_valid
+        )
+        self.state.apply_crosswalk_zone_edge(now_ns, self.cfg)
         self._publish_locked_obstacle_markers(now.to_msg())
         self._publish_car_blocking_window_markers(now.to_msg(), now_ns)
         self._publish_locked_obstacle_state(now.to_msg())

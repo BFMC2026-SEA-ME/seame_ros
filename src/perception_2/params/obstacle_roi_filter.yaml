@@ -87,10 +87,10 @@ obstacle_roi_filter:
     park_sign_roi_x_m: 1.0
     park_sign_roi_y_m: 1.4
     # crosswalk 전용 sign ROI. 보행자 분류 timing 확보 위해 공용 sign_roi보다 넓게.
-    crosswalk_sign_roi_x_m: 1.0
+    crosswalk_sign_roi_x_m: 0.8
     crosswalk_sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
-    crosswalk_fallback_distance_m: 1.5
+    crosswalk_fallback_distance_m: 1.2
     bl_x_min: 0.0
     bl_x_max: 1.5
     bl_y_half: 0.3

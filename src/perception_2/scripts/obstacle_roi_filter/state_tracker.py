@@ -94,6 +94,9 @@ class FilterState:
     path_in_highway_zone: bool = False
     path_highway_zone_valid: bool = False
     _highway_zone_was_active: bool = False
+    path_in_crosswalk_zone: bool = False
+    path_crosswalk_zone_valid: bool = False
+    _crosswalk_zone_was_active: bool = False
 
     car_s: float = 0.0
     _has_car_s: bool = False
@@ -143,6 +146,9 @@ class StateTracker:
         st.path_in_highway_zone = False
         st.path_highway_zone_valid = False
         st._highway_zone_was_active = False
+        st.path_in_crosswalk_zone = False
+        st.path_crosswalk_zone_valid = False
+        st._crosswalk_zone_was_active = False
         st._lane_change_true_start_ns = 0
         st._blocking_confirmed_last_ns = 0
         self.clear_locked_obstacle()
@@ -164,6 +170,38 @@ class StateTracker:
         st = self.state
         st.path_in_highway_zone = bool(in_highway_zone)
         st.path_highway_zone_valid = bool(valid)
+
+    def set_path_crosswalk_zone(
+        self, *, in_crosswalk_zone: bool, valid: bool
+    ) -> None:
+        st = self.state
+        st.path_in_crosswalk_zone = bool(in_crosswalk_zone)
+        st.path_crosswalk_zone_valid = bool(valid)
+
+    def apply_crosswalk_zone_edge(self, now_ns: int, cfg) -> None:
+        st = self.state
+
+        # Crosswalk zone rising-edge: zone 진입 자체를 트리거로 사용한다.
+        # 감지(image class) 와 무관하게 zone 진입 시 crosswalk_active=True 로
+        # 강제 감속. detection 경로(crosswalk_required→activate)는 그대로 병렬 동작.
+        # one-shot — apply_crosswalk_progress 가 timeout 또는 car_s 진행으로 해제.
+        cw_zone_active = bool(
+            st.path_crosswalk_zone_valid and st.path_in_crosswalk_zone
+        )
+        cw_zone_rising = cw_zone_active and not st._crosswalk_zone_was_active
+        if cw_zone_rising:
+            hold_ns = int(max(0.0, cfg.crosswalk_max_hold_sec) * 1e9)
+            st.crosswalk_active = True
+            st._crosswalk_active_until_ns = max(
+                st._crosswalk_active_until_ns, now_ns + hold_ns
+            )
+            # release point 미설정 시 fallback 거리로 초기화.
+            # 이미 detection 경로에서 설정돼 있으면 (>=0) 그대로 유지.
+            if st._has_car_s and st._crosswalk_release_s < 0.0:
+                st._crosswalk_release_s = (
+                    st.car_s + cfg.crosswalk_fallback_distance_m
+                )
+        st._crosswalk_zone_was_active = cw_zone_active
 
     def clear_locked_obstacle(self) -> None:
         st = self.state

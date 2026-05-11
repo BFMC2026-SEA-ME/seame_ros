@@ -19,4 +19,6 @@ global_planning_node:
     tunnel_node_ranges: "155 160 169 173"
     fog_node_ranges:    "115 116 127 128"
     ramp_node_ranges:   "430 435 412 417"
+    crosswalk_node_ranges: "252 254 258 259 284 285 176 177 263 264"
+
 

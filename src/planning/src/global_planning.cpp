@@ -327,6 +327,7 @@ public:
     std::vector<std::pair<int, int>> tunnel_node_ranges;
     std::vector<std::pair<int, int>> fog_node_ranges;
     std::vector<std::pair<int, int>> ramp_node_ranges;
+    std::vector<std::pair<int, int>> crosswalk_node_ranges;
   };
 
   struct ZoneResult {
@@ -335,6 +336,7 @@ public:
     bool in_tunnel_zone{false};
     bool in_fog_zone{false};
     bool in_ramp_zone{false};
+    bool in_crosswalk_zone{false};
     bool valid{false};
   };
 
@@ -351,20 +353,21 @@ public:
   bool empty() const { return points_.empty(); }
 
   // returns ZoneResult{in_lane_change_zone, in_highway_zone,
-  //                    in_tunnel_zone, in_fog_zone, in_ramp_zone, valid}
+  //                    in_tunnel_zone, in_fog_zone, in_ramp_zone,
+  //                    in_crosswalk_zone, valid}
   ZoneResult on_pose(double x, double y)
   {
-    if (points_.empty()) return {false, false, false, false, false, false};
+    if (points_.empty()) return {false, false, false, false, false, false, false};
 
     auto nearest = find_nearest_index(x, y);
     int idx = nearest.first;
     double dist2 = nearest.second;
-    if (idx < 0) return {false, false, false, false, false, false};
+    if (idx < 0) return {false, false, false, false, false, false, false};
 
     const double dist = std::sqrt(dist2);
     if (cfg_.reacquire_dist_threshold > 0.0 && dist > cfg_.reacquire_dist_threshold) {
       auto g = global_search(x, y);
-      if (g.first < 0) return {false, false, false, false, false, false};
+      if (g.first < 0) return {false, false, false, false, false, false, false};
       idx = g.first;
     }
 
@@ -392,7 +395,9 @@ public:
       && node_in_any_range(node_id, cfg_.fog_node_ranges);
     const bool in_ramp = (node_id >= 0)
       && node_in_any_range(node_id, cfg_.ramp_node_ranges);
-    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, true};
+    const bool in_cw = (node_id >= 0)
+      && node_in_any_range(node_id, cfg_.crosswalk_node_ranges);
+    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, in_cw, true};
   }
 
 private:
@@ -595,6 +600,7 @@ public:
       load_zone_ranges("tunnel_node_ranges", tcfg.tunnel_node_ranges, "tunnel");
       load_zone_ranges("fog_node_ranges",    tcfg.fog_node_ranges,    "fog");
       load_zone_ranges("ramp_node_ranges",   tcfg.ramp_node_ranges,   "ramp");
+      load_zone_ranges("crosswalk_node_ranges", tcfg.crosswalk_node_ranges, "crosswalk");
 
       path_progress_tracker_.set_config(tcfg);
     }
@@ -3263,6 +3269,7 @@ private:
       in_tunnel_zone_ = res.in_tunnel_zone;
       in_fog_zone_ = res.in_fog_zone;
       in_ramp_zone_ = res.in_ramp_zone;
+      in_crosswalk_zone_ = res.in_crosswalk_zone;
 
       seame_msgs::msg::ZoneStates zs;
       zs.header.stamp = msg->header.stamp;
@@ -3272,6 +3279,7 @@ private:
       zs.in_tunnel_zone      = res.in_tunnel_zone;
       zs.in_fog_zone         = res.in_fog_zone;
       zs.in_ramp_zone        = res.in_ramp_zone;
+      zs.in_crosswalk_zone   = res.in_crosswalk_zone;
       zone_states_pub_->publish(zs);
     }
   }
@@ -3651,6 +3659,7 @@ private:
   bool in_tunnel_zone_{false};
   bool in_fog_zone_{false};
   bool in_ramp_zone_{false};
+  bool in_crosswalk_zone_{false};
 
   // PathProgressTracker (edge_tracker 흡수)
   PathProgressTracker path_progress_tracker_;
