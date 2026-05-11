@@ -296,4 +296,4 @@ LanePFLocalizer:
 
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.
-  debug: false
+  debug: true
