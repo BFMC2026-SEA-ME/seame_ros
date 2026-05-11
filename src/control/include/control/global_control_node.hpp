@@ -265,6 +265,12 @@ private:
   bool   has_blended_yaw_    = false;
   double yaw_complementary_beta_ = 0.40;  // 0=odom only, 1=PF only
 
+  // 초기 path 방향 bootstrap (PF yaw 수렴 전 대체)
+  bool   has_bootstrap_yaw_      = false;
+  double bootstrap_yaw_          = 0.0;
+  int    bootstrap_pose_count_   = 0;
+  int    bootstrap_yaw_min_poses_ = 10;  // 이 횟수만큼 pose 수신 후 bootstrap 해제
+
   // --- reverse parking params ---
   bool   parking_reverse_enable_          = true;
   double reverse_lookahead_distance_      = 0.35;   // 후진은 짧게
