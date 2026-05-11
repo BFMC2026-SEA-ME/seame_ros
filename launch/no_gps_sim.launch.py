@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""
+BFMC Gazebo 시뮬레이션용 launch 파일.
+total_system.launch.py 와 동일한 구성 (perception_2: obj_detect / obstacle_roi_filter /
+traffic_light_selector 포함) 이나 아래 항목이 다르다:
+  - use_sim_time 기본값: true
+  - use_gps 기본값: true
+  - use_rviz 기본값: true
+  - ekf: ekf.launch.py 대신 gz_ekf.launch.py 사용 (use_sim_time 전달)
+
+GPU 메모리 충돌 회피를 위해 obj_detect 는 BiSeNet 로드 완료 이후(default 10s) 시작.
+
+Usage:
+  ros2 launch seame_ros sim.launch.py
+"""
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler, TimerAction
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessStart
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+import os
+from pathlib import Path
+from ament_index_python.packages import get_package_share_directory
+
+
+def _parse_bool(value: str) -> bool:
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _prompt_node_id(prompt: str) -> str:
+    while True:
+        raw = input(prompt).strip()
+        if raw:
+            return raw
+        print("Node ID cannot be empty. Please enter a valid node number.")
+
+
+def _create_obj_detect_node(context, yolo_params):
+    engine_path = LaunchConfiguration('engine_path').perform(context).strip()
+    yolo_params_file = yolo_params.perform(context)
+
+    parameters = [
+        yolo_params_file,
+        {'use_sim_time': LaunchConfiguration('use_sim_time')},
+    ]
+
+    if engine_path:
+        parameters.append({'engine_path': engine_path})
+
+    return [
+        Node(
+            package='perception_2',
+            executable='new_obj_detect_lane_node',
+            name='obj_detect',
+            output='screen',
+            emulate_tty=True,
+            parameters=parameters,
+        )
+    ]
+
+
+def _build_runtime_nodes(
+    context,
+    *,
+    lane_filtering_param: str,
+    model_pth_path: str,
+    map_image_name: str,
+    config_path: str,
+    rviz_config_path: str,
+):
+    use_sim_time = LaunchConfiguration("use_sim_time")
+    use_rviz = LaunchConfiguration("use_rviz")
+    device = LaunchConfiguration("device").perform(context).strip()
+
+    planning_mode = LaunchConfiguration("planning_mode").perform(context).strip().lower()
+    use_gps = _parse_bool(LaunchConfiguration("use_gps").perform(context))
+    manual_start_node_id = LaunchConfiguration("planning_manual_start_node_id").perform(context).strip()
+
+    if planning_mode == "default" and not use_gps:
+        if not manual_start_node_id:
+            print(
+                "\n[global_planning default mode] GPS is disabled. "
+                "Enter the start node ID (from track3.graphml)."
+            )
+            try:
+                manual_start_node_id = _prompt_node_id("  start node ID: ")
+            except EOFError as exc:
+                raise RuntimeError(
+                    "Manual start input is not available in this terminal. "
+                    "Pass planning_manual_start_node_id:=<node_id> instead."
+                ) from exc
+
+    bisenet_node = Node(
+        package="perception",
+        executable="bisenet_lane_node.py",
+        name="bisenet_lane_node",
+        output="screen",
+        parameters=[{
+            "use_sim_time": use_sim_time,
+            "model_path": model_pth_path,
+            "device": device,
+            "n_classes": 3,
+            "model_width": 640,
+            "model_height": 352,
+        }],
+    )
+
+    lane_detection_ipm = Node(
+        package="perception",
+        executable="ipm_lane_detection_model",
+        name="lane_detection",
+        parameters=[{
+            "use_sim_time": use_sim_time,
+            "config_file": lane_filtering_param,
+            "use_dl_mask": True,
+        }],
+    )
+
+    pf_localizer = Node(
+        package="perception",
+        executable="lane_pf_localizer",
+        name="LanePFLocalizer",
+        parameters=[{
+            "use_sim_time": use_sim_time,
+            "use_gps": LaunchConfiguration("use_gps"),
+            "publish_visual_debug_topics": use_rviz,
+        }],
+        remappings=[('/global_path', '/control_path')],
+    )
+
+    map_making = Node(
+        package="perception",
+        executable="bfmc_map_making.py",
+        name="map_making",
+        output="screen",
+        parameters=[{
+            "image_path": map_image_name,
+            "publish_map_to_odom_tf": False,
+            "use_sim_time": use_sim_time,
+        }],
+    )
+
+    repo_root = Path(__file__).resolve().parent.parent
+    params_dir = repo_root / "src" / "Params"
+    patcher_yaml_path = str(params_dir / "obstacle_path_patcher.yaml")
+
+    lane_change_yaml_path = LaunchConfiguration(
+        "lane_change_params_file"
+    ).perform(context)
+
+    planning_node = Node(
+        package="planning",
+        executable="global_planning",
+        name="global_planning_node",
+        output="screen",
+        parameters=[
+            patcher_yaml_path,
+            lane_change_yaml_path,
+            {
+                "use_sim_time": use_sim_time,
+                "config_file": config_path,
+                "use_gps": LaunchConfiguration("use_gps"),
+                "planning_manual_start_node_id": manual_start_node_id,
+                "publish_map_odom_tf": LaunchConfiguration("use_map_odom"),
+                "map_odom_x_offset": LaunchConfiguration("map_odom_x"),
+                "map_odom_y_offset": LaunchConfiguration("map_odom_y"),
+                "map_odom_yaw_offset": LaunchConfiguration("map_odom_yaw"),
+                "map_odom_use_path_yaw": LaunchConfiguration("map_odom_use_path_yaw"),
+                "planning_mode": LaunchConfiguration("planning_mode"),
+                "planning_parking_path_file": LaunchConfiguration("planning_parking_path_file"),
+                "planning_parking_mode_enter_topic": LaunchConfiguration("planning_parking_mode_enter_topic"),
+                "planning_parking_mode_exit_topic": LaunchConfiguration("planning_parking_mode_exit_topic"),
+                "publish_start_goal_markers": use_rviz,
+            },
+        ],
+    )
+
+    control_node = Node(
+        package="control",
+        executable="global_control_node",
+        name="global_control_node",
+        output="screen",
+        parameters=[{
+            "use_sim_time": use_sim_time,
+            "config_file": config_path,
+            "pose_topic": "/global_pose",
+            "path_topic": "/control_path",
+            "planning_mode": LaunchConfiguration("planning_mode"),
+            "parking_mode_enter_topic": LaunchConfiguration("planning_parking_mode_enter_topic"),
+            "parking_mode_exit_topic": LaunchConfiguration("planning_parking_mode_exit_topic"),
+            "publish_markers": use_rviz,
+            "control_debug_logs": LaunchConfiguration("control_debug_logs"),
+        }],
+    )
+
+    rviz_node = Node(
+        package="rviz2",
+        executable="rviz2",
+        name="rviz2",
+        output="screen",
+        arguments=["-d", LaunchConfiguration("rviz_config")],
+        condition=IfCondition(use_rviz),
+    )
+
+    # ── perception_2 노드 (sim.launch.py from perception_2 에서 이식) ──────────
+    yolo_params = LaunchConfiguration("yolo_params_file")
+    roi_filter_params = LaunchConfiguration("roi_filter_params_file")
+
+    obj_detect = OpaqueFunction(
+        function=lambda ctx: _create_obj_detect_node(ctx, yolo_params)
+    )
+
+    obstacle_roi_filter = Node(
+        package="perception_2",
+        executable="obstacle_roi_filter.py",
+        name="obstacle_roi_filter",
+        parameters=[
+            roi_filter_params,
+            {"use_sim_time": use_sim_time},
+        ],
+        output="screen",
+        emulate_tty=True,
+    )
+
+    traffic_light_selector = Node(
+        package="perception_2",
+        executable="traffic_light_selector.py",
+        name="traffic_light_selector",
+        parameters=[{
+            "raw_traffic_topic": "/traffic_color",
+            "nearest_color_topic": "/traffic_color_nearest",
+            "pf_pose_topic": "/global_pose",
+            "use_sim_time": use_sim_time,
+        }],
+        output="screen",
+        emulate_tty=True,
+    )
+
+    # tracking_node 는 perception_2/sim.launch.py 와 동일하게 미실행 (use_tracked_objects=false 운용).
+    # ──────────────────────────────────────────────────────────────────────────
+
+    bisenet_start_delay = float(
+        LaunchConfiguration("bisenet_start_delay").perform(context)
+    )
+    lane_detection_start_delay = float(
+        LaunchConfiguration("lane_detection_start_delay").perform(context)
+    )
+    pf_localizer_start_delay = float(
+        LaunchConfiguration("pf_localizer_start_delay").perform(context)
+    )
+    planning_start_delay = float(
+        LaunchConfiguration("planning_start_delay").perform(context)
+    )
+    control_start_delay = float(
+        LaunchConfiguration("control_start_delay").perform(context)
+    )
+    rviz_start_delay = float(
+        LaunchConfiguration("rviz_start_delay").perform(context)
+    )
+    obstacle_roi_filter_start_delay = float(
+        LaunchConfiguration("obstacle_roi_filter_start_delay").perform(context)
+    )
+    traffic_light_selector_start_delay = float(
+        LaunchConfiguration("traffic_light_selector_start_delay").perform(context)
+    )
+    obj_detect_start_delay = float(
+        LaunchConfiguration("obj_detect_start_delay").perform(context)
+    )
+
+    launch_remaining_nodes = RegisterEventHandler(
+        OnProcessStart(
+            target_action=map_making,
+            on_start=[
+                TimerAction(
+                    period=bisenet_start_delay,
+                    actions=[bisenet_node],
+                ),
+                TimerAction(
+                    period=lane_detection_start_delay,
+                    actions=[lane_detection_ipm],
+                ),
+                TimerAction(
+                    period=pf_localizer_start_delay,
+                    actions=[pf_localizer],
+                ),
+                TimerAction(
+                    period=planning_start_delay,
+                    actions=[planning_node],
+                ),
+                TimerAction(
+                    period=control_start_delay,
+                    actions=[control_node],
+                ),
+                TimerAction(
+                    period=rviz_start_delay,
+                    actions=[rviz_node],
+                ),
+                # perception_2: /global_pose 의존 노드는 PF·planning 직후 시작.
+                TimerAction(
+                    period=obstacle_roi_filter_start_delay,
+                    actions=[obstacle_roi_filter],
+                ),
+                TimerAction(
+                    period=traffic_light_selector_start_delay,
+                    actions=[traffic_light_selector],
+                ),
+                # obj_detect (TRT YOLO) 는 BiSeNet 로드 완료 후 시작 — GPU 메모리 충돌 회피.
+                TimerAction(
+                    period=obj_detect_start_delay,
+                    actions=[obj_detect],
+                ),
+            ],
+        )
+    )
+
+    return [map_making, launch_remaining_nodes]
+
+
+def generate_launch_description() -> LaunchDescription:
+
+    perception_share = get_package_share_directory("perception")
+    perception2_share = get_package_share_directory("perception_2")
+    repo_root = Path(__file__).resolve().parent.parent
+    params_dir = repo_root / "src" / "Params"
+
+    lane_filtering_param = str(params_dir / "lane_filtering.yaml")
+    if not os.path.exists(lane_filtering_param):
+        lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
+
+    model_pth_installed = os.path.join(perception_share, "models", "finetuned.pth")
+    model_pth_source = str(repo_root / "src" / "perception" / "models" / "finetuned.pth")
+    model_pth_path = model_pth_installed if os.path.exists(model_pth_installed) else model_pth_source
+
+    map_image_name = "bfmc_track.pgm"
+    config_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml")
+    )
+    rviz_config_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz")
+    )
+
+    default_lane_change_yaml = str(params_dir / "sim_lane_change.yaml")
+
+    # perception_2 sim.launch.py 와 동일한 default 경로
+    default_yolo_params = os.path.join(perception2_share, "params", "yolo_fusion _sim.yaml")
+    default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_sim.yaml")
+
+    gz_ekf_launch_file = os.path.join(
+        get_package_share_directory("robot_localization"),
+        "launch",
+        "gz_ekf.launch.py",
+    )
+
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            "device",
+            default_value="cuda",
+            description="BiSeNet 추론 장치: cpu 또는 cuda",
+        ),
+        DeclareLaunchArgument(
+            "use_rviz",
+            default_value="true",
+            description="Launch RViz for visualization",
+        ),
+        DeclareLaunchArgument(
+            "rviz_config",
+            default_value=rviz_config_path,
+            description="RViz config file",
+        ),
+        DeclareLaunchArgument(
+            "use_map_odom",
+            default_value="false",
+            description="Publish static map->odom transform from path start",
+        ),
+        DeclareLaunchArgument("map_odom_x", default_value="0.0"),
+        DeclareLaunchArgument("map_odom_y", default_value="0.0"),
+        DeclareLaunchArgument("map_odom_yaw", default_value="0.0"),
+        DeclareLaunchArgument("map_odom_use_path_yaw", default_value="true"),
+        DeclareLaunchArgument(
+            "use_sim_time",
+            default_value="true",
+            description="Use simulation time (Gazebo /clock)",
+        ),
+        DeclareLaunchArgument(
+            "control_debug_logs",
+            default_value="false",
+            description="Enable non-steer debug/info logs for global_control_node",
+        ),
+        DeclareLaunchArgument(
+            "bisenet_start_delay",
+            default_value="0.0",
+            description="BiSeNet 노드 시작 딜레이 [s]",
+        ),
+        DeclareLaunchArgument(
+            "lane_detection_start_delay",
+            default_value="5.0",
+            description="ipm_lane_detection_model 시작 딜레이 [s]",
+        ),
+        DeclareLaunchArgument(
+            "pf_localizer_start_delay",
+            default_value="5.5",
+            description="lane_pf_localizer 시작 딜레이 [s]",
+        ),
+        DeclareLaunchArgument(
+            "planning_start_delay",
+            default_value="6.0",
+            description="global_planning 시작 딜레이 [s]",
+        ),
+        DeclareLaunchArgument(
+            "control_start_delay",
+            default_value="6.5",
+            description="global_control_node 시작 딜레이 [s]",
+        ),
+        DeclareLaunchArgument(
+            "rviz_start_delay",
+            default_value="7.0",
+            description="RViz 시작 딜레이 [s]",
+        ),
+        DeclareLaunchArgument(
+            "obstacle_roi_filter_start_delay",
+            default_value="6.0",
+            description="obstacle_roi_filter 시작 딜레이 [s] — PF·planning 직후",
+        ),
+        DeclareLaunchArgument(
+            "traffic_light_selector_start_delay",
+            default_value="6.0",
+            description="traffic_light_selector 시작 딜레이 [s] — /global_pose 의존",
+        ),
+        DeclareLaunchArgument(
+            "obj_detect_start_delay",
+            default_value="10.0",
+            description="obj_detect (TRT YOLO) 시작 딜레이 [s] — BiSeNet 로드 완료 후 GPU 메모리 충돌 회피",
+        ),
+        DeclareLaunchArgument(
+            "yolo_params_file",
+            default_value=default_yolo_params,
+            description="Parameter file for new_obj_detect_lane_node (perception_2)",
+        ),
+        DeclareLaunchArgument(
+            "roi_filter_params_file",
+            default_value=default_roi_filter_params,
+            description="Parameter file for obstacle_roi_filter.py (perception_2)",
+        ),
+        DeclareLaunchArgument(
+            "engine_path",
+            default_value="",
+            description="Optional TensorRT engine path override for obj_detect",
+        ),
+        DeclareLaunchArgument(
+            "use_gps",
+            default_value="false",
+            description="Enable GPS-assisted localization in lane_pf_localizer",
+        ),
+        DeclareLaunchArgument(
+            "planning_mode",
+            default_value="default",
+            description="Planning mode: default | click_node | parking",
+        ),
+        DeclareLaunchArgument(
+            "planning_parking_path_file",
+            default_value="src/bfmc_parking_system/config/bfmc_parking_path.csv",
+        ),
+        DeclareLaunchArgument(
+            "planning_parking_mode_enter_topic",
+            default_value="/parking/mode_enter",
+        ),
+        DeclareLaunchArgument(
+            "planning_parking_mode_exit_topic",
+            default_value="/parking/mode_exit",
+        ),
+        DeclareLaunchArgument(
+            "planning_manual_start_node_id",
+            default_value="",
+            description="track3.graphml 노드 번호로 초기 위치 지정 (use_gps=false, planning_mode=default 시 사용)",
+        ),
+        DeclareLaunchArgument(
+            "lane_change_params_file",
+            default_value=default_lane_change_yaml,
+        ),
+        OpaqueFunction(
+            function=_build_runtime_nodes,
+            kwargs={
+                "lane_filtering_param": lane_filtering_param,
+                "model_pth_path": model_pth_path,
+                "map_image_name": map_image_name,
+                "config_path": config_path,
+                "rviz_config_path": rviz_config_path,
+            },
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(gz_ekf_launch_file),
+            launch_arguments={
+                "use_sim_time": LaunchConfiguration("use_sim_time"),
+            }.items(),
+        ),
+    ])
