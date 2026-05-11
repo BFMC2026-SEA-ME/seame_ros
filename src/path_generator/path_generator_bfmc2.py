@@ -21,7 +21,7 @@ import numpy as np
 # FILES
 # =========================
 MAP_IMAGE = "../map/bfmc/bfmc_track2.png"
-GRAPHML   = "../map/bfmc/track3.graphml"
+GRAPHML   = "../map/bfmc/track4.graphml"
 OUTPUT_CSV = "../map/bfmc/custom_path.csv"
 
 # =========================
