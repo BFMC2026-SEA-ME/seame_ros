@@ -186,16 +186,56 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   int reseed_idx = std::clamp(last_nearest_idx_, 0, std::max(0, N - 1));
   if (do_full_search && N > 0) {
     if (first_path) {
-      // path[0]는 global_planning이 보장하는 차량 초기 위치.
-      // PF pose가 아직 수렴 전일 수 있으므로 Euclidean 탐색 대신 0으로 고정.
-      reseed_idx = 0;
+      reseed_idx = 0;  // default fallback
 
-      // path[0]→path[1] 방향을 초기 tracking_yaw bootstrap으로 저장.
+      if (latest_pose_.has_value()) {
+        const double px = latest_pose_->pose.position.x;
+        const double py = latest_pose_->pose.position.y;
+        const double pyaw = yaw_from_quat(latest_pose_->pose.orientation);
+
+        constexpr int kInitReseedWindow = 60;       // 60 * 0.03m = 1.8m
+        constexpr double kInitReseedMaxDist = 0.80; // [m]
+        constexpr double kInitReseedMaxHeadingErr = 60.0 * M_PI / 180.0;
+
+        const int search_end = std::min(N - 1, kInitReseedWindow);
+        int best_i = 0;
+        double best_d2 = std::numeric_limits<double>::infinity();
+        bool found_candidate = false;
+
+        for (int i = 0; i <= search_end; ++i) {
+          double heading = 0.0;
+          if (!compute_path_segment_heading(*msg, i, heading)) continue;
+          if (std::abs(normalize_angle(heading - pyaw)) > kInitReseedMaxHeadingErr) continue;
+
+          const auto & p = msg->poses[static_cast<std::size_t>(i)].pose.position;
+          const double dx = p.x - px;
+          const double dy = p.y - py;
+          const double d2 = dx * dx + dy * dy;
+
+          if (d2 < best_d2) {
+            best_d2 = d2;
+            best_i = i;
+            found_candidate = true;
+          }
+        }
+
+        if (found_candidate && std::sqrt(best_d2) <= kInitReseedMaxDist) {
+          reseed_idx = best_i;
+        }
+      }
+
+      // 초기 tracking_yaw bootstrap은 reseed_idx 기준 path 방향으로 저장.
       double seg_heading = 0.0;
-      if (N >= 2 && compute_path_segment_heading(*msg, 0, seg_heading)) {
+      if (N >= 2 && compute_path_segment_heading(*msg, reseed_idx, seg_heading)) {
         bootstrap_yaw_ = seg_heading;
         has_bootstrap_yaw_ = true;
         bootstrap_pose_count_ = 0;
+      }
+
+      if (control_debug_logs_) {
+        RCLCPP_INFO(get_logger(),
+          "on_path first reseed: idx=%d bootstrap_yaw=%.1fdeg",
+          reseed_idx, bootstrap_yaw_ * 180.0 / M_PI);
       }
     } else if (latest_pose_.has_value()) {
       // size_changed (주행 중 경로 교체): 기존 Euclidean 탐색 유지.
@@ -1485,9 +1525,20 @@ void GlobalControlNode::on_timer()
     const double diff = normalize_angle(pose_yaw - odom_integrated);
     blended_yaw = normalize_angle(odom_integrated + yaw_complementary_beta_ * diff);
   }
-  // path[0]→path[1] 방향 bootstrap: PF yaw 수렴 전 초기 몇 프레임 동안 path 방향을 사용.
+  // path[reseed_idx]→path[reseed_idx+1] 방향 bootstrap: PF yaw 수렴 전 초기 몇 프레임 동안 path 방향을 사용.
   if (has_bootstrap_yaw_) {
-    blended_yaw = bootstrap_yaw_;
+    const double bootstrap_err = std::abs(normalize_angle(bootstrap_yaw_ - pose_yaw));
+    constexpr double kBootstrapMaxErr = 60.0 * M_PI / 180.0;
+    if (bootstrap_err <= kBootstrapMaxErr) {
+      blended_yaw = bootstrap_yaw_;
+    } else {
+      has_bootstrap_yaw_ = false;
+      if (control_debug_logs_) {
+        RCLCPP_INFO(get_logger(),
+          "bootstrap_yaw disabled: err=%.1fdeg exceeds %.1fdeg",
+          bootstrap_err * 180.0 / M_PI, kBootstrapMaxErr * 180.0 / M_PI);
+      }
+    }
   }
   blended_yaw_ = blended_yaw;
   has_blended_yaw_ = true;

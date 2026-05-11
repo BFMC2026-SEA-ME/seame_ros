@@ -315,12 +315,12 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "planning_start_delay",
-            default_value="6.0",
+            default_value="7.0",
             description="global_planning 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
             "control_start_delay",
-            default_value="6.5",
+            default_value="8.0",
             description="global_control_node 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
