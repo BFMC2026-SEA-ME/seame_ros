@@ -77,6 +77,15 @@ class ObstacleRoiFilterConfig:
     path_stop_s_max: float = 0.8
     search_window: int = 200
     resample_ds: float = 0.05
+    # ego projection 의 path-order 가드 (control 의 strict_path_order_ 와 동등).
+    # closed-loop / path 가 자신과 겹친 구간에서 ego_s 가 wrong segment 로
+    # 점프하는 것을 막는다. detection projection 에는 적용하지 않음.
+    projection_strict_path_order: bool = True
+    projection_max_index_advance_per_cycle: int = 12
+    projection_max_index_backtrack_per_cycle: int = 4
+    # _last_car_seg 가 이 시간 이상 갱신 안 되면 stale 로 간주, 다음 호출은 1회
+    # unrestricted full-search 허용 (start-up / 긴 detection drop 후 회복용).
+    projection_seed_stale_timeout_sec: float = 1.0
     sign_roi_x_m: float = 1.2
     lights_roi_x_m: float = 0.7
     sign_roi_y_m: float = 1.6
@@ -308,6 +317,16 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         path_stop_s_max=float(gp("path_stop_s_max")),
         search_window=int(gp("search_window")),
         resample_ds=float(gp("resample_ds")),
+        projection_strict_path_order=bool(gp("projection_strict_path_order")),
+        projection_max_index_advance_per_cycle=int(
+            gp("projection_max_index_advance_per_cycle")
+        ),
+        projection_max_index_backtrack_per_cycle=int(
+            gp("projection_max_index_backtrack_per_cycle")
+        ),
+        projection_seed_stale_timeout_sec=float(
+            gp("projection_seed_stale_timeout_sec")
+        ),
         sign_roi_x_m=float(gp("sign_roi_x_m")),
         lights_roi_x_m=float(gp("lights_roi_x_m")),
         sign_roi_y_m=float(gp("sign_roi_y_m")),
@@ -436,6 +455,13 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("crosswalk_release_margin_m must be >= 0")
     if cfg.crosswalk_fallback_distance_m < 0.0:
         raise ValueError("crosswalk_fallback_distance_m must be >= 0")
+    if cfg.projection_strict_path_order:
+        if cfg.projection_max_index_advance_per_cycle < 1:
+            raise ValueError("projection_max_index_advance_per_cycle must be >= 1")
+        if cfg.projection_max_index_backtrack_per_cycle < 0:
+            raise ValueError("projection_max_index_backtrack_per_cycle must be >= 0")
+    if cfg.projection_seed_stale_timeout_sec < 0.0:
+        raise ValueError("projection_seed_stale_timeout_sec must be >= 0")
     if cfg.bl_x_min > cfg.bl_x_max:
         raise ValueError("bl_x_min must be <= bl_x_max")
     if cfg.bl_y_half < 0.0:

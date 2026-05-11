@@ -34,6 +34,18 @@ def project_vehicle_to_path(
     if car_xy is None:
         return None
 
+    strict = bool(getattr(cfg, "projection_strict_path_order", False))
+    max_adv = (
+        int(getattr(cfg, "projection_max_index_advance_per_cycle", 0))
+        if strict
+        else None
+    )
+    max_back = (
+        int(getattr(cfg, "projection_max_index_backtrack_per_cycle", 0))
+        if strict
+        else None
+    )
+
     car_proj = project_point_to_sd(
         pts,
         s_list,
@@ -44,6 +56,8 @@ def project_vehicle_to_path(
         seg_cache,
         ref_yaw=quat_to_yaw(pf_pose.orientation),
         heading_tol_rad=_HEADING_TOL_RAD,
+        max_advance=max_adv,
+        max_backtrack=max_back,
     )
     if car_proj is None:
         return None
