@@ -334,6 +334,8 @@ def project_point_to_sd(
     *,
     ref_yaw: Optional[float] = None,
     heading_tol_rad: Optional[float] = None,
+    max_advance: Optional[int] = None,
+    max_backtrack: Optional[int] = None,
 ) -> Optional[Tuple[float, float, int]]:
     n = len(pts)
     if n < 2:
@@ -379,6 +381,12 @@ def project_point_to_sd(
         w = max(10, search_window)
         start = max(0, seed_idx - w)
         end = min(n - 2, seed_idx + w)
+        # strict path-order 가드: control 의 max_index_advance/backtrack_per_cycle 와
+        # 동등. seed 가 있을 때만 적용 — fresh full-search (seed_idx=None) 에는 무영향.
+        if max_backtrack is not None:
+            start = max(start, seed_idx - int(max(0, max_backtrack)))
+        if max_advance is not None:
+            end = min(end, seed_idx + int(max(0, max_advance)))
     if min_seg_idx is not None:
         start = max(start, int(min_seg_idx))
     if max_seg_idx is not None:

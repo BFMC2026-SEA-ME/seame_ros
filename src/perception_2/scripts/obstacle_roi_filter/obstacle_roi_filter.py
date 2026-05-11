@@ -162,6 +162,9 @@ class ObstacleRoiFilter(Node):
         self._prev_path_size = -1
         self._last_det_ns = 0
         self._last_car_seg = None
+        # path-order 가드용. _last_car_seg 가 stale 하면 1회 unrestricted full-search
+        # 허용. ego projection 성공 시마다 동기 갱신.
+        self._last_car_seg_update_ns = 0
         self._last_progress_car_seg = None
         self._last_progress_car_s = None
         self._last_progress_path_sig = None
@@ -465,6 +468,28 @@ class ObstacleRoiFilter(Node):
         self._lookahead_state = msg
         self._last_lookahead_state_ns = self.get_clock().now().nanoseconds
 
+    def _effective_car_seed(self, now_ns: int):
+        """Return _last_car_seg, or None if stale (forces full-search recovery)."""
+        seed = self._last_car_seg
+        if seed is None:
+            return None
+        stale_sec = float(self.cfg.projection_seed_stale_timeout_sec)
+        if stale_sec <= 0.0 or self._last_car_seg_update_ns <= 0:
+            return seed
+        age_ns = now_ns - self._last_car_seg_update_ns
+        if age_ns > int(stale_sec * NS_PER_SEC):
+            self.get_logger().warn(
+                f"projection seed stale ({age_ns / 1e9:.2f}s); "
+                "allowing full-search recovery",
+                throttle_duration_sec=2.0,
+            )
+            return None
+        return seed
+
+    def _update_car_seed(self, seg: int, now_ns: int) -> None:
+        self._last_car_seg = int(seg)
+        self._last_car_seg_update_ns = int(now_ns)
+
     def _build_pose_from_xy_yaw(self, x: float, y: float, yaw: float) -> Pose:
         pose = Pose()
         pose.position.x = float(x)
@@ -604,13 +629,14 @@ class ObstacleRoiFilter(Node):
             return None, False
 
         # Vehicle 자체를 path frame에 projection.
+        now_ns = self.get_clock().now().nanoseconds
         car_proj = project_vehicle_to_path(
-            path_cache, pose_for_path, self.cfg, self._last_car_seg
+            path_cache, pose_for_path, self.cfg, self._effective_car_seed(now_ns)
         )
         if car_proj is None:
             return None, False
         s_car, car_seg = car_proj
-        self._last_car_seg = int(car_seg)
+        self._update_car_seed(car_seg, now_ns)
 
         s_start = float(s_car) + float(self.cfg.car_min_s_ahead_m)
         s_end = float(s_car) + float(self.cfg.car_blocking_s_max_m)
@@ -837,6 +863,7 @@ class ObstacleRoiFilter(Node):
 
         if first_path or size_changed:
             self._last_car_seg = None
+            self._last_car_seg_update_ns = 0
             self._last_progress_car_seg = None
             self._last_progress_car_s = None
             self._last_progress_path_sig = None
@@ -1766,12 +1793,13 @@ class ObstacleRoiFilter(Node):
             self.car_blocking_window_marker_pub.publish(markers)
             return
         ego_proj = project_vehicle_to_path(
-            path_cache, pose_for_window, self.cfg, self._last_car_seg
+            path_cache, pose_for_window, self.cfg, self._effective_car_seed(now_ns)
         )
         if ego_proj is None:
             self.car_blocking_window_marker_pub.publish(markers)
             return
         ego_s = float(ego_proj[0])
+        self._update_car_seed(int(ego_proj[1]), now_ns)
 
         lifetime_sec = max(0.0, float(self.cfg.car_blocking_window_lifetime_sec))
         # Keep markers alive for at least two publish cycles to avoid visual flicker
@@ -2239,7 +2267,7 @@ class ObstacleRoiFilter(Node):
             path,
             pose_for_path,
             self.cfg,
-            self._last_car_seg,
+            self._effective_car_seed(now_ns),
             CUSTOM_CLASS_NAMES,
             collect_debug=collect_debug,
         )
@@ -2253,7 +2281,10 @@ class ObstacleRoiFilter(Node):
                 self._reset_progress_tracking()
             return
 
-        self._last_car_seg = result.last_car_seg
+        if result.last_car_seg is not None:
+            self._update_car_seed(int(result.last_car_seg), now_ns)
+        else:
+            self._last_car_seg = result.last_car_seg
         progress_car_s = result.car_s
         progress_crosswalk_release_s = result.crosswalk_release_s
         progress_path = path
