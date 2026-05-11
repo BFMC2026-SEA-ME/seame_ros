@@ -138,18 +138,32 @@ class BiSeNetLaneNode(Node):
 
 
 def main():
+    import signal
+    import threading
+    import os
+
     rclpy.init()
     node = BiSeNetLaneNode()
-    try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        node.destroy_node()
+    executor = rclpy.executors.SingleThreadedExecutor()
+    executor.add_node(node)
+
+    # spin을 별도 스레드에서 실행: 메인 스레드가 signal을 즉시 처리할 수 있게 함
+    spin_thread = threading.Thread(target=executor.spin, daemon=True)
+    spin_thread.start()
+
+    def _shutdown(sig, frame):
+        executor.shutdown(timeout_sec=1.0)
         try:
+            node.destroy_node()
             rclpy.shutdown()
         except Exception:
             pass
+        os._exit(0)
+
+    signal.signal(signal.SIGINT, _shutdown)
+    signal.signal(signal.SIGTERM, _shutdown)
+
+    spin_thread.join()
 
 
 if __name__ == '__main__':
