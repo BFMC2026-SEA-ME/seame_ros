@@ -71,6 +71,8 @@ class BfmcParkingOrchestrator(Node):
         self.mission_done = False
         self.parking_mode_active = False
         self.parking_maneuver_active = False
+        self.post_parking_checkpoint_detection_logging = False
+        self.post_parking_logged_checkpoint_indices = set()
 
         self._hardcoded_timer = None
         self._once_timer = None
@@ -791,6 +793,8 @@ class BfmcParkingOrchestrator(Node):
         self._last_park_in_path = None
         self._last_park_in_yaws = None
         self.current_shifted_park_start_row = -1
+        self.post_parking_checkpoint_detection_logging = False
+        self.post_parking_logged_checkpoint_indices.clear()
 
         if self.current_idx >= len(self.checkpoints_xy):
             self.get_logger().info("All checkpoints are already behind current position. Mission done.")
@@ -835,6 +839,8 @@ class BfmcParkingOrchestrator(Node):
         self._last_park_in_path = None
         self._last_park_in_yaws = None
         self.current_shifted_park_start_row = -1
+        self.post_parking_checkpoint_detection_logging = True
+        self.post_parking_logged_checkpoint_indices.clear()
         self.get_logger().info("Mission complete.")
 
     def on_speed_timer(self):
@@ -863,6 +869,8 @@ class BfmcParkingOrchestrator(Node):
             self._publish_longitudinal(float(abs(self.parking_target_speed)))
 
     def on_timer(self):
+        self._log_post_parking_checkpoint_detection_if_needed()
+
         if not self.mission_started:
             return
 
@@ -949,6 +957,10 @@ class BfmcParkingOrchestrator(Node):
             if elapsed < self.checkpoint_stop_sec:
                 return
 
+            self.get_logger().info(
+                f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)}: "
+                f"vehicle_detector detect={self._format_detection_for_log()}"
+            )
             det = self._fresh_normalized_detection()
             if det == "both":
                 self._advance_to_next_checkpoint("both")
@@ -1422,6 +1434,9 @@ class BfmcParkingOrchestrator(Node):
             return
         self.mode_enter_pub.publish(Bool(data=True))
         self.parking_mode_active = True
+        self.get_logger().info(
+            f"Parking mode entered -> publish {self.parking_mode_enter_topic}=true"
+        )
 
     def _set_parking_maneuver_active(self, active: bool):
         active = bool(active)
@@ -1429,6 +1444,34 @@ class BfmcParkingOrchestrator(Node):
             return
         self.parking_maneuver_active = active
         self.maneuver_active_pub.publish(Bool(data=active))
+
+    def _log_post_parking_checkpoint_detection_if_needed(self):
+        if not self.post_parking_checkpoint_detection_logging:
+            return
+        if self.parking_mode_active:
+            return
+        if not self.checkpoints_xy:
+            return
+
+        pose = self.pose_for_checks()
+        if pose is None:
+            return
+
+        use_euclidean = self.distance_mode == "euclidean"
+        for idx, (tx, ty) in enumerate(self.checkpoints_xy):
+            if idx in self.post_parking_logged_checkpoint_indices:
+                continue
+            dist = self._distance_to_point(tx, ty, use_euclidean=use_euclidean)
+            if dist is None or dist > self.checkpoint_reach_dist:
+                continue
+
+            self.post_parking_logged_checkpoint_indices.add(idx)
+            self.get_logger().info(
+                f"Post-parking checkpoint {idx + 1}/{len(self.checkpoints_xy)} reached "
+                f"(target=({tx:.4f}, {ty:.4f}), dist={dist:.3f}): "
+                f"vehicle_detector detect={self._format_detection_for_log()}"
+            )
+            return
 
     def _on_park_in_complete(self):
         self.publish_stop_speed()
@@ -1907,6 +1950,18 @@ class BfmcParkingOrchestrator(Node):
             )
             return None
         return det
+
+    def _format_detection_for_log(self) -> str:
+        det = self._normalized_detection(self.detection_result)
+        if det is None or self.detection_stamp is None:
+            return "unknown (no /vehicle_detection message)"
+
+        age = (self.get_clock().now() - self.detection_stamp).nanoseconds / 1e9
+        freshness = "fresh" if age <= self.detection_fresh_timeout_sec else "stale"
+        return (
+            f"{det} ({freshness}, age={age:.3f}s, "
+            f"timeout={self.detection_fresh_timeout_sec:.3f}s)"
+        )
 
     def pose_for_checks(self) -> Optional[Pose]:
         if self.current_map_pose is not None:
