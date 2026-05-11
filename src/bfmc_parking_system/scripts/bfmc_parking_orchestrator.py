@@ -920,16 +920,20 @@ class BfmcParkingOrchestrator(Node):
             dist = self._distance_to_point(fx, fy, use_euclidean=True)
             if dist is None:
                 return
-            if dist <= self.checkpoint_reach_dist:
+            reached_by_distance = dist <= self.checkpoint_reach_dist
+            overshot_by_x = self._forward_target_overshot_by_x(fx)
+            if reached_by_distance or overshot_by_x:
                 self.state = State.WAIT_FORWARD_STOP
                 self.forward_stop_start_time = self.get_clock().now()
                 self.control_pause_pub.publish(Bool(data=False))
                 self.publish_stop_speed()
+                reach_reason = "distance" if reached_by_distance else "x_overshoot"
                 self.get_logger().info(
                     f"Forward target reached idx={self.current_forward_target_idx + 1}/"
                     f"{len(self.forward_targets_xy)} "
                     f"(path_idx={self.current_forward_path_idx}, "
-                    f"target=({fx:.4f}, {fy:.4f}), dist={dist:.3f}) -> stop {self.forward_stop_sec:.1f}s"
+                    f"target=({fx:.4f}, {fy:.4f}), dist={dist:.3f}, "
+                    f"reason={reach_reason}) -> stop {self.forward_stop_sec:.1f}s"
                 )
             return
 
@@ -1962,6 +1966,24 @@ class BfmcParkingOrchestrator(Node):
             f"{det} ({freshness}, age={age:.3f}s, "
             f"timeout={self.detection_fresh_timeout_sec:.3f}s)"
         )
+
+    def _forward_target_overshot_by_x(self, target_x: float) -> bool:
+        if self.current_idx < 0 or self.current_idx >= len(self.checkpoints_xy):
+            return False
+
+        pose = self.pose_for_checks()
+        if pose is None:
+            return False
+
+        start_x = float(self.checkpoints_xy[self.current_idx][0])
+        current_x = float(pose.position.x)
+        direction_x = float(target_x) - start_x
+        if abs(direction_x) < 1e-6:
+            return False
+
+        if direction_x > 0.0:
+            return current_x >= float(target_x)
+        return current_x <= float(target_x)
 
     def pose_for_checks(self) -> Optional[Pose]:
         if self.current_map_pose is not None:
