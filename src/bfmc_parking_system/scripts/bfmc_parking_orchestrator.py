@@ -29,8 +29,9 @@ class State(Enum):
     PARK_IN = 6
     PARK_IN_ALIGN = 7
     PARK_IN_POST_MOVE = 8
-    PARK_OUT = 9
-    DONE = 10
+    WAIT_PARK_OUT = 9
+    PARK_OUT = 10
+    DONE = 11
 
 
 class BfmcParkingOrchestrator(Node):
@@ -853,7 +854,11 @@ class BfmcParkingOrchestrator(Node):
             State.WAIT_SIGN_STOP,
             State.WAIT_STOP,
             State.WAIT_FORWARD_STOP,
+            State.WAIT_PARK_OUT,
         ):
+            if self.state == State.WAIT_PARK_OUT:
+                self.control_pause_pub.publish(Bool(data=True))
+                self._brake()
             self.publish_stop_speed()
             return
         if self.state == State.PARK_IN and self._active_maneuver_path:
@@ -1491,6 +1496,10 @@ class BfmcParkingOrchestrator(Node):
         self._begin_wait_park_out()
 
     def _begin_wait_park_out(self):
+        self.state = State.WAIT_PARK_OUT
+        self._set_parking_maneuver_active(False)
+        self.control_pause_pub.publish(Bool(data=True))
+        self._brake()
         self.publish_stop_speed()
         self.park_in_goal_abs = None
         self.get_logger().info(
@@ -1537,7 +1546,9 @@ class BfmcParkingOrchestrator(Node):
         self._active_maneuver_yaws = None
         self.park_in_goal_abs = None
         self._set_parking_maneuver_active(False)
+        self.state = State.WAIT_PARK_OUT
         self.control_pause_pub.publish(Bool(data=True))
+        self._brake()
         dist_text = "unknown" if dist is None else f"{dist:.3f}"
         self.get_logger().warn(
             f"Path-based park IN timeout after {elapsed:.1f}s "
