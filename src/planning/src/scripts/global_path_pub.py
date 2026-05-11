@@ -12,7 +12,6 @@ from nav_msgs.msg import Path as NavPath
 from geometry_msgs.msg import PoseStamped
 
 # ============================================================
-# ✅ CONFIG: 여기만 수정하면 됨
 # ============================================================
 GRAPHML_PATH = "/home/team1/cmh/seame_ros/src/map/lab/lab_track_v1.graphml"  # TODO: 절대경로로 수정
 FRAME_ID = "map"            # Path 메시지의 frame_id
