@@ -1502,17 +1502,34 @@ void GlobalControlNode::on_timer()
     return (longitudinal_cmd_timeout_s_ <= 0.0 || (age >= 0.0 && age <= longitudinal_cmd_timeout_s_));
   };
   const seame_msgs::msg::LongitudinalCommand * selected_long_cmd = nullptr;
-  if (parking_mode_active_) {
-    if (latest_parking_longitudinal_cmd_.has_value() &&
-        is_cmd_fresh(latest_parking_longitudinal_cmd_stamp_))
-    {
-      selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
-    }
-  } else {
-    if (latest_longitudinal_cmd_.has_value() && is_cmd_fresh(latest_longitudinal_cmd_stamp_)) {
-      selected_long_cmd = &latest_longitudinal_cmd_.value();
-    }
+
+  const bool perc_fresh = latest_longitudinal_cmd_.has_value() &&
+                          is_cmd_fresh(latest_longitudinal_cmd_stamp_);
+  const bool park_fresh = latest_parking_longitudinal_cmd_.has_value() &&
+                          is_cmd_fresh(latest_parking_longitudinal_cmd_stamp_);
+
+  // 1) maneuver 진행 중: parking 명령이 최우선. 안전 STOP 차단.
+  //    단, parking cmd 가 fresh 할 때만 maneuver 를 유지한다.
+  if (parking_mode_active_ && parking_maneuver_active_ && park_fresh) {
+    selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
   }
+  // 2) 안전 STOP: perception 의 STOP 은 parking cruise 를 override.
+  else if (perc_fresh &&
+           latest_longitudinal_cmd_->command ==
+               seame_msgs::msg::LongitudinalCommand::COMMAND_STOP)
+  {
+    selected_long_cmd = &latest_longitudinal_cmd_.value();
+  }
+  // 3) parking 모드 cruise: checkpoint 주행 등.
+  else if (parking_mode_active_ && park_fresh) {
+    selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
+  }
+  // 4) 일반 주행. parking 모드일 때는 perception cruise 끼어들지 못함.
+  else if (!parking_mode_active_ && perc_fresh) {
+    selected_long_cmd = &latest_longitudinal_cmd_.value();
+  }
+  // 그 외: selected_long_cmd = nullptr → 초기 디폴트 적용 (parking_mode 면 0)
+  // 특히 parking maneuver 중 park_cmd stale 이면 perception cruise 로 대체하지 않고 안전 정지.
   bool parking_reason_override = false;
   if (selected_long_cmd) {
     const auto & long_cmd = *selected_long_cmd;
