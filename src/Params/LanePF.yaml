@@ -216,9 +216,9 @@ LanePFLocalizer:
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
-  path_prior_sigma_m: 0.14
-  path_prior_mix_base: 0.20
-  path_prior_uncertainty_gain: 0.40
+  path_prior_sigma_m: 0.13
+  path_prior_mix_base: 0.18
+  path_prior_uncertainty_gain: 0.42
 
   # path_downsample_stride:
   # path를 내부적으로 몇 점마다 샘플링해 사용할지.
@@ -256,7 +256,7 @@ LanePFLocalizer:
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
-  use_low_confidence_path_recovery: true
+  use_low_confidence_path_recovery: false
   low_confidence_path_recovery_match_confidence_max: 0.80  # 0.20 → 0.80: 옆차선 mconf(~0.75)도 counter 누적. else-if 구조라 main block 발동 시 reset 미호출
   low_confidence_path_recovery_min_path_dist_m: 0.20       # 0.0 → 0.20: 경로에서 0.20m+ 떨어진 경우만 트리거. 올바른 차선은 path_dist≈0.05m→필터됨
   low_confidence_path_recovery_required_frames: 3          # 5 → 3: 옆차선 3프레임 연속(~200ms) 후 복구
