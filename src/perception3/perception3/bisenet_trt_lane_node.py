@@ -232,10 +232,9 @@ class BiSeNetTRTLaneNode(Node):
             if k in model_sd and v.shape == model_sd[k].shape
         }
         self.model.load_state_dict(filtered, strict=False)
-        self.model.half()
         self.model.to(self.device)
         self.model.eval()
-        self.use_fp16 = True
+        self.use_fp16 = False
 
     def cb_camera_info(self, msg: CameraInfo) -> None:
         if self.cam_ready:
@@ -302,10 +301,10 @@ class BiSeNetTRTLaneNode(Node):
             return self.trt_engine.infer(x_np)
 
         torch = self.torch
-        with torch.inference_mode():
-            dtype = self.torch.float16 if self.use_fp16 else self.torch.float32
-            tensor = self.torch.from_numpy(x_np).to(self.device, dtype=dtype, non_blocking=True)
-            logits = self.model(tensor)[0]
+        with self.torch.inference_mode():
+            tensor = self.torch.from_numpy(x_np).to(self.device, non_blocking=True)
+            with self.torch.autocast("cuda", enabled=self.use_fp16):
+                logits = self.model(tensor)[0]
             pred = logits.argmax(dim=1)[0].detach().cpu().numpy().astype(np.uint8)
         return pred
 
