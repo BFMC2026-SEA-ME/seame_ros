@@ -825,6 +825,18 @@ private:
       load_double(max_turn_deg_, {"planning_max_turn_deg", "max_turn_deg"});
       load_bool(forbid_backtrack_, {"planning_forbid_backtrack", "forbid_backtrack"});
       load_double(turn_penalty_, {"planning_turn_penalty", "turn_penalty"});
+      load_double(
+        default_start_match_dist_m_,
+        {"planning_default_start_match_dist_m", "default_start_match_dist_m"});
+      load_double(
+        default_start_direct_dist_m_,
+        {"planning_default_start_direct_dist_m", "default_start_direct_dist_m"});
+      load_double(
+        default_connector_merge_dist_m_,
+        {"planning_default_connector_merge_dist_m", "default_connector_merge_dist_m"});
+      load_double(
+        default_connector_trim_search_dist_m_,
+        {"planning_default_connector_trim_search_dist_m", "default_connector_trim_search_dist_m"});
 
       graphml_path_ = resolve_repo_relative_path(config_file_, graphml_path_);
       default_path_file_ = resolve_repo_relative_path(config_file_, default_path_file_);
@@ -2119,13 +2131,15 @@ private:
   bool try_build_default_entry_connector(const geometry_msgs::msg::PoseStamped& start_pose)
   {
     const double start_dist = pose_point_distance(start_pose, path_start_);
-    if (start_dist <= default_start_match_dist_m_) {
+    const double direct_dist = std::max(0.0, default_start_direct_dist_m_);
+    if (start_dist <= direct_dist) {
       set_active_path_from_global();
       default_connector_resolved_ = true;
       RCLCPP_INFO(
         get_logger(),
-        "default mode: current pose already near path start (dist=%.3f). use default path directly.",
-        start_dist);
+        "default mode: current pose already at path start (dist=%.3f <= %.3f). use default path directly.",
+        start_dist,
+        direct_dist);
       return true;
     }
 
@@ -2159,13 +2173,14 @@ private:
     }
 
     if (connector_start_id == default_start_id &&
-        start_dist <= default_start_match_dist_m_) {
+        start_dist <= direct_dist) {
       set_active_path_from_global();
       default_connector_resolved_ = true;
       RCLCPP_INFO(
         get_logger(),
-        "default mode: current pose already near path start (dist=%.3f, start_node=%s). use default path directly.",
+        "default mode: current pose already at path start (dist=%.3f <= %.3f, start_node=%s). use default path directly.",
         start_dist,
+        direct_dist,
         default_start_id.c_str());
       return true;
     }
@@ -3698,6 +3713,7 @@ private:
   double manual_start_y_{0.0};
   std::string manual_start_node_id_;
   double default_start_match_dist_m_{0.30};
+  double default_start_direct_dist_m_{0.05};
   double default_connector_merge_dist_m_{0.35};
   double default_connector_trim_search_dist_m_{2.00};
   bool default_connector_resolved_{false};
