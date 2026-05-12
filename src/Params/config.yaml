@@ -31,6 +31,13 @@ planning_graphml_path: "src/map/bfmc/track4.graphml"
 # 랜덤포인트 
 planning_default_path_file: "src/map/bfmc/random_point.csv" # 랜덤포인트 
 
+# default path 시작점과 manual/GPS 시작점이 이 거리 이내면 connector 후보로 인정한다.
+planning_default_start_match_dist_m: 0.30
+
+# 이 거리 이내일 때만 /control_path 첫 점을 CSV 첫 점 그대로 둔다.
+# 그보다 멀면 connector를 붙여 PF 초기 pose가 manual/GPS 시작점에 latch되게 한다.
+planning_default_start_direct_dist_m: 0.05
+
 
 
 # Parking Test
