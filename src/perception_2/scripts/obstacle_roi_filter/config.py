@@ -86,6 +86,22 @@ class ObstacleRoiFilterConfig:
     # _last_car_seg 가 이 시간 이상 갱신 안 되면 stale 로 간주, 다음 호출은 1회
     # unrestricted full-search 허용 (start-up / 긴 detection drop 후 회복용).
     projection_seed_stale_timeout_sec: float = 1.0
+    # seed 없는 초기 projection 은 path 시작 구간으로만 제한한다.
+    # 차량이 항상 route 시작 근처에서 출발한다는 운용 전제를 사용.
+    projection_initial_search_max_s: float = 2.0
+    # stale seed 를 full-search 로 풀지 않고 마지막 progress 주변에서 복구한다.
+    # forward = stale_timeout × max_speed × margin 으로 산출 (1.0s × 0.6 m/s × 2.0).
+    projection_stale_recovery_back_m: float = 0.3
+    projection_stale_recovery_forward_m: float = 1.2
+    # rollback 용: True 면 seed 없음/stale 시 기존 full-search 허용.
+    projection_allow_unseeded_full_search: bool = False
+    # ROI ego projection 기준점 (base_link). control 의 control_point_x_offset_ 와
+    # 맞추려면 0.2 로 실험 가능 (1차에선 0.0 유지).
+    projection_ego_x_bl: float = 0.0
+    projection_ego_y_bl: float = 0.0
+    # ROI heading guard. control 의 heading_consistency 와 맞추려면 35.0 으로 실험
+    # 가능 (1차에선 60.0 유지).
+    projection_heading_tol_deg: float = 60.0
     sign_roi_x_m: float = 1.2
     lights_roi_x_m: float = 0.7
     sign_roi_y_m: float = 1.6
@@ -327,6 +343,21 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         projection_seed_stale_timeout_sec=float(
             gp("projection_seed_stale_timeout_sec")
         ),
+        projection_initial_search_max_s=float(
+            gp("projection_initial_search_max_s")
+        ),
+        projection_stale_recovery_back_m=float(
+            gp("projection_stale_recovery_back_m")
+        ),
+        projection_stale_recovery_forward_m=float(
+            gp("projection_stale_recovery_forward_m")
+        ),
+        projection_allow_unseeded_full_search=bool(
+            gp("projection_allow_unseeded_full_search")
+        ),
+        projection_ego_x_bl=float(gp("projection_ego_x_bl")),
+        projection_ego_y_bl=float(gp("projection_ego_y_bl")),
+        projection_heading_tol_deg=float(gp("projection_heading_tol_deg")),
         sign_roi_x_m=float(gp("sign_roi_x_m")),
         lights_roi_x_m=float(gp("lights_roi_x_m")),
         sign_roi_y_m=float(gp("sign_roi_y_m")),
@@ -462,6 +493,14 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
             raise ValueError("projection_max_index_backtrack_per_cycle must be >= 0")
     if cfg.projection_seed_stale_timeout_sec < 0.0:
         raise ValueError("projection_seed_stale_timeout_sec must be >= 0")
+    if cfg.projection_initial_search_max_s <= 0.0:
+        raise ValueError("projection_initial_search_max_s must be > 0")
+    if cfg.projection_stale_recovery_back_m < 0.0:
+        raise ValueError("projection_stale_recovery_back_m must be >= 0")
+    if cfg.projection_stale_recovery_forward_m <= 0.0:
+        raise ValueError("projection_stale_recovery_forward_m must be > 0")
+    if cfg.projection_heading_tol_deg <= 0.0 or cfg.projection_heading_tol_deg > 180.0:
+        raise ValueError("projection_heading_tol_deg must be in (0, 180]")
     if cfg.bl_x_min > cfg.bl_x_max:
         raise ValueError("bl_x_min must be <= bl_x_max")
     if cfg.bl_y_half < 0.0:

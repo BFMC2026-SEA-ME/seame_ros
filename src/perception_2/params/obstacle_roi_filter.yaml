@@ -78,8 +78,23 @@ obstacle_roi_filter:
     projection_strict_path_order: true
     projection_max_index_advance_per_cycle: 12
     projection_max_index_backtrack_per_cycle: 4
-    # _last_car_seg 가 이 시간 이상 갱신 안 되면 stale → 1회 unrestricted full-search 허용.
+    # _last_car_seg 가 이 시간 이상 갱신 안 되면 stale → bounded recovery search 진입.
     projection_seed_stale_timeout_sec: 1.0
+    # seed 없는 초기 projection 은 path 시작 구간으로만 제한 (route 시작 근처 출발 전제).
+    projection_initial_search_max_s: 2.0
+    # stale seed 를 full-search 로 풀지 않고 마지막 progress 주변에서 복구.
+    # forward = stale_timeout(1.0s) × max_speed(0.6 m/s) × 안전 마진(2.0).
+    projection_stale_recovery_back_m: 0.3
+    projection_stale_recovery_forward_m: 1.2
+    # rollback 용: true 면 seed 없음/stale 시 기존 full-search 허용.
+    projection_allow_unseeded_full_search: false
+    # ROI ego projection 기준점 (base_link). control 의 control_point_x_offset_ 와
+    # 맞추려면 0.2 로 실험 가능 (1차에선 0.0 유지).
+    projection_ego_x_bl: 0.0
+    projection_ego_y_bl: 0.0
+    # ROI heading guard. control 의 heading_consistency 와 맞추려면 35.0 으로 실험
+    # 가능 (1차에선 60.0 유지).
+    projection_heading_tol_deg: 60.0
     sign_roi_x_m: 0.5
     lights_roi_x_m: 0.6
     sign_roi_y_m: 1.4
