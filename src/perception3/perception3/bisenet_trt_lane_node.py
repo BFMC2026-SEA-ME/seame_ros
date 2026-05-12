@@ -5,6 +5,7 @@ import os
 import site
 import subprocess
 import sys
+import time
 from typing import Optional, Tuple
 
 import cv2
@@ -212,6 +213,7 @@ class BiSeNetTRTLaneNode(Node):
         self.device_str = self.declare_parameter("device", "cuda").value
 
         self.process_every_n = max(1, int(self.declare_parameter("process_every_n", 1).value))
+        self.profile_every_n = max(0, int(self.declare_parameter("profile_every_n", 0).value))
         self.publish_debug = bool(self.declare_parameter("publish_debug", False).value)
         self.publish_perspective_masks = bool(
             self.declare_parameter("publish_perspective_masks", False).value)
@@ -382,18 +384,34 @@ class BiSeNetTRTLaneNode(Node):
         self.frame_count += 1
         if (self.frame_count - 1) % self.process_every_n != 0:
             return
+        do_profile = self.profile_every_n > 0 and self.frame_count % self.profile_every_n == 0
+        t0 = time.perf_counter() if do_profile else 0.0
 
         try:
             image, input_is_rgb = self._image_to_array(msg)
         except Exception as exc:
             self.get_logger().error(f"image conversion: {exc}")
             return
+        t1 = time.perf_counter() if do_profile else 0.0
 
-        pred = self._infer(self._preprocess(image, input_is_rgb))
+        x_np = self._preprocess(image, input_is_rgb)
+        t2 = time.perf_counter() if do_profile else 0.0
+        pred = self._infer(x_np)
+        t3 = time.perf_counter() if do_profile else 0.0
         if self.publish_class_map:
             self._publish_class_map(pred, msg)
         if self.publish_perspective_masks:
             self._publish_perspective_masks(pred, msg)
+        if do_profile:
+            t4 = time.perf_counter()
+            self.get_logger().info(
+                "profile ms: "
+                f"image={(t1 - t0) * 1000.0:.1f} "
+                f"pre={(t2 - t1) * 1000.0:.1f} "
+                f"infer={(t3 - t2) * 1000.0:.1f} "
+                f"publish={(t4 - t3) * 1000.0:.1f} "
+                f"total={(t4 - t0) * 1000.0:.1f}"
+            )
 
 
 def main(args=None):
