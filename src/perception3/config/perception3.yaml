@@ -20,6 +20,7 @@ bisenet_trt_lane_node:
     polar_bins: 120
     target_points: 150
     process_every_n: 1
+    profile_every_n: 0
     publish_debug: false
     publish_pointclouds: false
     publish_perspective_masks: false

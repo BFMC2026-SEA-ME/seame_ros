@@ -77,6 +77,8 @@ def _build_runtime_nodes(
             "model_height": 352,
             "process_every_n": ParameterValue(
                 LaunchConfiguration("process_every_n"), value_type=int),
+            "profile_every_n": ParameterValue(
+                LaunchConfiguration("profile_every_n"), value_type=int),
             "publish_perspective_masks": False,
             "publish_class_map": True,
         }],
@@ -290,6 +292,11 @@ def generate_launch_description() -> LaunchDescription:
             "process_every_n",
             default_value="1",
             description="N 프레임마다 1회 추론 (2=30fps→15fps)",
+        ),
+        DeclareLaunchArgument(
+            "profile_every_n",
+            default_value="0",
+            description="N 처리 프레임마다 perception3 timing 로그 출력 (0=비활성)",
         ),
         DeclareLaunchArgument(
             "use_rviz",
