@@ -34,6 +34,11 @@ class TRTEngine:
         logger = trt.Logger(trt.Logger.WARNING)
         with open(engine_path, "rb") as f:
             runtime = trt.Runtime(logger)
+            try:
+                runtime.engine_host_code_allowed = True
+            except Exception:
+                if hasattr(runtime, "set_engine_host_code_allowed"):
+                    runtime.set_engine_host_code_allowed(True)
             self.engine = runtime.deserialize_cuda_engine(f.read())
         if self.engine is None:
             raise RuntimeError(f"Failed to deserialize TensorRT engine: {engine_path}")
@@ -267,10 +272,11 @@ class BiSeNetTRTLaneNode(Node):
 
         sin_p = np.float32(np.sin(self.cam_pitch))
         cos_p = np.float32(np.cos(self.cam_pitch))
-        denom = cos_p * yn - sin_p
-        x_base = self.cam_x + self.cam_height * (sin_p * yn + cos_p) / denom
+        denom = yn * cos_p + sin_p
+        ground_x = self.cam_height * (cos_p - yn * sin_p) / denom
+        x_base = self.cam_x + ground_x
         x_base = np.broadcast_to(x_base, (self.model_height, self.model_width))
-        y_base = self.cam_y - self.cam_height * xn / denom
+        y_base = self.cam_y - xn * (ground_x * cos_p + self.cam_height * sin_p)
         y_base = np.broadcast_to(y_base, (self.model_height, self.model_width))
         valid = np.broadcast_to(
             denom > np.float32(1e-6),
@@ -384,8 +390,18 @@ class BiSeNetTRTLaneNode(Node):
             return
 
         pred = self._infer(self._preprocess(bgr))
-        lane_points, lane_pixels = self._project_mask(pred == 1)
-        stop_points, stop_pixels = self._project_mask(pred == 2)
+        lane_mask = pred == 1
+        stopline_mask = pred == 2
+        lane_points, lane_pixels = self._project_mask(lane_mask)
+        stop_points, stop_pixels = self._project_mask(stopline_mask)
+
+        if self.frame_count % 30 == 1:
+            self.get_logger().info(
+                "seg/project: "
+                f"lane_px={int(np.count_nonzero(lane_mask))} "
+                f"stop_px={int(np.count_nonzero(stopline_mask))} "
+                f"lane_pts={lane_points.shape[0]} stop_pts={stop_points.shape[0]}"
+            )
 
         if lane_points.size:
             self.pub_lane.publish(self._points_to_msg(lane_points, msg.header.stamp))
