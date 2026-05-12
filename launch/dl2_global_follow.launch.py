@@ -260,7 +260,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "engine_path",
-            default_value="",
+            default_value="/home/team1/cmh/seame_ros/bisenet.trt",
             description="TRT .engine 파일 절대 경로. 비어있으면 PyTorch 사용",
         ),
         DeclareLaunchArgument(
