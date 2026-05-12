@@ -1,7 +1,38 @@
 #!/usr/bin/env python3
 import argparse
+import subprocess
+import sys
 
-import tensorrt as trt
+
+def standard_tensorrt_importable() -> bool:
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", "import tensorrt"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5.0,
+            check=False,
+        )
+    except Exception:
+        return False
+    return result.returncode == 0
+
+
+def import_tensorrt(module: str):
+    module = module.strip().lower()
+    if module in ("lean", "tensorrt_lean"):
+        import tensorrt_lean as trt
+        return trt, "tensorrt_lean"
+    if module in ("standard", "tensorrt"):
+        if not standard_tensorrt_importable():
+            raise RuntimeError("standard TensorRT import failed in a subprocess")
+        import tensorrt as trt
+        return trt, "tensorrt"
+    if standard_tensorrt_importable():
+        import tensorrt as trt
+        return trt, "tensorrt"
+    import tensorrt_lean as trt
+    return trt, "tensorrt_lean"
 
 
 def main():
@@ -12,7 +43,16 @@ def main():
         default="/home/team1/cmh/seame_ros/bisenet.trt",
         help="Path to TensorRT engine file",
     )
+    parser.add_argument(
+        "--module",
+        default="auto",
+        choices=("auto", "standard", "lean", "tensorrt", "tensorrt_lean"),
+        help="TensorRT Python module to use",
+    )
     args = parser.parse_args()
+
+    trt, module_name = import_tensorrt(args.module)
+    print(f"module: {module_name}")
 
     logger = trt.Logger(trt.Logger.WARNING)
     with open(args.engine_path, "rb") as f:
