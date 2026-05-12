@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""
-BiSeNet/TRT 기반 차선 검출을 사용하는 global planning/control launch 파일.
-bisenet_trt_lane_node가 perspective mask를 발행하고, direct_mask_projector가
-IPM 없이 원본 mask 픽셀을 base_link PointCloud2로 직접 투영한다.
 
-Usage:
-  ros2 launch seame_ros dl2_global_follow.launch.py [device:=cuda] [use_rviz:=true]
-"""
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, RegisterEventHandler, TimerAction
 from launch.conditions import IfCondition
@@ -76,19 +69,8 @@ def _build_runtime_nodes(
             "n_classes": 3,
             "model_width": 640,
             "model_height": 352,
-            "cam_height": 0.27,
-            "cam_pitch": 0.3735,
-            "cam_x": -0.042,
-            "cam_y": 0.0,
-            "x_min": 0.0,
-            "x_max": 1.5,
-            "y_min": -0.35,
-            "y_max": 0.35,
-            "polar_bins": 120,
-            "target_points": 150,
             "process_every_n": ParameterValue(
                 LaunchConfiguration("process_every_n"), value_type=int),
-            "publish_pointclouds": False,
             "publish_perspective_masks": False,
             "publish_class_map": True,
         }],
@@ -110,6 +92,8 @@ def _build_runtime_nodes(
             "y_max": 0.35,
             "polar_bins": 120,
             "target_points": 150,
+            "mask_width": 640,
+            "mask_height": 352,
         }],
     )
 

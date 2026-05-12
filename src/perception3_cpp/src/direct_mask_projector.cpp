@@ -58,6 +58,8 @@ public:
     y_max_ = declare_parameter<double>("y_max", 0.35);
     polar_bins_ = std::max(1, static_cast<int>(declare_parameter<int>("polar_bins", 120)));
     target_points_ = std::max(1, static_cast<int>(declare_parameter<int>("target_points", 150)));
+    mask_width_ = std::max(1, static_cast<int>(declare_parameter<int>("mask_width", 640)));
+    mask_height_ = std::max(1, static_cast<int>(declare_parameter<int>("mask_height", 352)));
 
     point_fields_ = {make_field("x", 0), make_field("y", 4), make_field("z", 8)};
     resize_buffers();
@@ -110,12 +112,16 @@ private:
       return;
     }
 
-    width_ = static_cast<int>(msg->width);
-    height_ = static_cast<int>(msg->height);
-    fx_ = msg->k[0];
-    fy_ = msg->k[4];
-    cx_ = msg->k[2];
-    cy_ = msg->k[5];
+    const int camera_width = static_cast<int>(msg->width);
+    const int camera_height = static_cast<int>(msg->height);
+    const double sx = static_cast<double>(mask_width_) / static_cast<double>(camera_width);
+    const double sy = static_cast<double>(mask_height_) / static_cast<double>(camera_height);
+    width_ = mask_width_;
+    height_ = mask_height_;
+    fx_ = msg->k[0] * sx;
+    fy_ = msg->k[4] * sy;
+    cx_ = msg->k[2] * sx;
+    cy_ = msg->k[5] * sy;
     build_lut();
     lut_ready_ = true;
 
@@ -316,6 +322,8 @@ private:
   double y_max_{};
   int polar_bins_{};
   int target_points_{};
+  int mask_width_{};
+  int mask_height_{};
 
   int width_{};
   int height_{};
