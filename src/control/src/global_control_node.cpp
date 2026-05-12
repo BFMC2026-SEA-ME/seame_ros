@@ -2139,12 +2139,14 @@ void GlobalControlNode::on_timer()
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "steer_dbg pp=%.3f guard=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
+      "steer_dbg pp=%.3f guard=%.3f total=%.3f target=(lat=%.3f,fwd=%.3f) nidx=%d tidx=%d lane=(ok=%d,x=%.3f,y=%.3f,hdg=%.3f,pts=%d,age=%.3f,reason=%s)",
       pp_steer,
       lane_steer_lp_,
       steer_cmd,
       target_base.x,
       target_base.y,
+      last_nearest_idx_,
+      last_target_idx_,
       lane_debug_ok ? 1 : 0,
       lane_debug_x,
       lane_debug_y,
@@ -2293,14 +2295,16 @@ void GlobalControlNode::on_timer()
   if (steer_debug_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 200,
-      "speed_dbg req=%.2f scale=%.2f target=%.2f cmd=%.2f kappa=%.4f v_reg=%.2f reason=%s",
+      "speed_dbg req=%.2f scale=%.2f target=%.2f cmd=%.2f kappa=%.4f v_reg=%.2f reason=%s nidx=%d tidx=%d",
       requested_speed,
       speed_scale,
       target_v,
       v,
       path_kappa,
       v_regulated,
-      speed_debug_reason.c_str());
+      speed_debug_reason.c_str(),
+      last_nearest_idx_,
+      last_target_idx_);
   }
 
   ackermann_msgs::msg::AckermannDriveStamped cmd;

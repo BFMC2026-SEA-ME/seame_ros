@@ -90,6 +90,7 @@ def evaluate_detections(
     class_names: List[str],
     *,
     collect_debug: bool = False,
+    projection_bounds: Optional[Tuple[int, int]] = None,
 ) -> Optional[EvaluationResult]:
     use_path_roi = bool(cfg.use_path_roi)
     s_car: Optional[float] = None
@@ -97,7 +98,14 @@ def evaluate_detections(
     if use_path_roi:
         if not path_cache:
             return None
-        car_proj = project_vehicle_to_path(path_cache, pf_pose, cfg, last_car_seg)
+        if projection_bounds is not None:
+            min_seg, max_seg = projection_bounds
+            car_proj = project_vehicle_to_path(
+                path_cache, pf_pose, cfg, last_car_seg,
+                min_seg_idx=min_seg, max_seg_idx=max_seg,
+            )
+        else:
+            car_proj = project_vehicle_to_path(path_cache, pf_pose, cfg, last_car_seg)
         if car_proj is None:
             return None
         s_car, car_seg = car_proj

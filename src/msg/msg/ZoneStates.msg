@@ -13,3 +13,4 @@ bool in_highway_zone
 bool in_tunnel_zone
 bool in_fog_zone
 bool in_ramp_zone
+bool in_crosswalk_zone

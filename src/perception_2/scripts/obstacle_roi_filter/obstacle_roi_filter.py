@@ -5,6 +5,7 @@ import json
 import math
 import bisect
 from collections import deque
+from typing import Optional
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -162,8 +163,11 @@ class ObstacleRoiFilter(Node):
         self._prev_path_size = -1
         self._last_det_ns = 0
         self._last_car_seg = None
-        # path-order 가드용. _last_car_seg 가 stale 하면 1회 unrestricted full-search
-        # 허용. ego projection 성공 시마다 동기 갱신.
+        # ego projection 의 path arc-length seed. stale recovery 시 bounded s range
+        # 의 중심으로 사용. _last_progress_car_s 와 별도 (생명주기 다름).
+        self._last_car_s = None
+        # path-order 가드용. _last_car_seg / _last_car_s 가 stale 하면 bounded
+        # recovery search 진입. ego projection 성공 시마다 동기 갱신.
         self._last_car_seg_update_ns = 0
         self._last_progress_car_seg = None
         self._last_progress_car_s = None
@@ -432,6 +436,12 @@ class ObstacleRoiFilter(Node):
             return False, False
         return bool(msg.in_highway_zone), True
 
+    def _path_crosswalk_zone_status(self, now_ns: int) -> tuple[bool, bool]:
+        msg, valid = self._zone_states_status(now_ns)
+        if not valid:
+            return False, False
+        return bool(msg.in_crosswalk_zone), True
+
     def _eval_zone_event_in_msg(self, zone_name: str, is_active: bool, now_ns: int):
         # rising edge 1회 발행. 머무는 동안 무발행. 재진입 정상 발행.
         # min_gap 안전망: 마지막 발행 후 N초 내 재 rising edge 는 chatter 로 무시.
@@ -468,26 +478,75 @@ class ObstacleRoiFilter(Node):
         self._lookahead_state = msg
         self._last_lookahead_state_ns = self.get_clock().now().nanoseconds
 
-    def _effective_car_seed(self, now_ns: int):
-        """Return _last_car_seg, or None if stale (forces full-search recovery)."""
-        seed = self._last_car_seg
-        if seed is None:
-            return None
+    def _seed_is_stale(self, now_ns: int) -> bool:
+        """Return True if the cached ego projection seed has aged out."""
         stale_sec = float(self.cfg.projection_seed_stale_timeout_sec)
         if stale_sec <= 0.0 or self._last_car_seg_update_ns <= 0:
-            return seed
+            return False
         age_ns = now_ns - self._last_car_seg_update_ns
-        if age_ns > int(stale_sec * NS_PER_SEC):
-            self.get_logger().warn(
-                f"projection seed stale ({age_ns / 1e9:.2f}s); "
-                "allowing full-search recovery",
-                throttle_duration_sec=2.0,
-            )
-            return None
-        return seed
+        return age_ns > int(stale_sec * NS_PER_SEC)
 
-    def _update_car_seed(self, seg: int, now_ns: int) -> None:
+    def _bounds_for_s_range(self, path_cache, s_lo: float, s_hi: float):
+        """Map an s range to (min_seg_idx, max_seg_idx). Returns None if invalid."""
+        if not isinstance(path_cache, dict):
+            return None
+        s_list = path_cache.get("s")
+        if not isinstance(s_list, list) or len(s_list) < 2:
+            return None
+        n_seg = len(s_list) - 1
+        s_min_path = float(s_list[0])
+        s_max_path = float(s_list[-1])
+        lo = max(s_min_path, float(s_lo))
+        hi = min(s_max_path, float(s_hi))
+        if hi < lo:
+            return None
+        min_idx = bisect.bisect_right(s_list, lo) - 1
+        max_idx = bisect.bisect_left(s_list, hi)
+        min_idx = max(0, min(min_idx, n_seg - 1))
+        max_idx = max(0, min(max_idx, n_seg - 1))
+        if max_idx < min_idx:
+            return None
+        return (min_idx, max_idx)
+
+    def _resolve_projection_inputs(self, path_cache, now_ns: int):
+        """Decide projection seed/bounds/mode for the current cycle.
+
+        Returns dict {mode, seed, bounds}. See plan §5 for mode semantics.
+        """
+        allow_legacy = bool(self.cfg.projection_allow_unseeded_full_search)
+
+        # initial: seed 없음 (first path 또는 reset 직후)
+        if self._last_car_seg is None or self._last_car_s is None:
+            if allow_legacy:
+                return {"mode": "legacy_unseeded", "seed": None, "bounds": None}
+            bounds = self._bounds_for_s_range(
+                path_cache, 0.0, float(self.cfg.projection_initial_search_max_s)
+            )
+            if bounds is None:
+                return {"mode": "disabled", "seed": None, "bounds": None}
+            return {"mode": "initial", "seed": None, "bounds": bounds}
+
+        # stale: seed 존재하지만 timestamp 오래됨
+        if self._seed_is_stale(now_ns):
+            if allow_legacy:
+                return {"mode": "legacy_unseeded", "seed": None, "bounds": None}
+            s0 = float(self._last_car_s)
+            bounds = self._bounds_for_s_range(
+                path_cache,
+                s0 - float(self.cfg.projection_stale_recovery_back_m),
+                s0 + float(self.cfg.projection_stale_recovery_forward_m),
+            )
+            if bounds is None:
+                return {"mode": "disabled", "seed": None, "bounds": None}
+            return {"mode": "stale_recovery", "seed": None, "bounds": bounds}
+
+        # seeded: 정상 주행
+        return {"mode": "seeded", "seed": int(self._last_car_seg), "bounds": None}
+
+    def _update_car_seed(self, seg: int, s: Optional[float], now_ns: int) -> None:
         self._last_car_seg = int(seg)
+        if s is not None:
+            self._last_car_s = float(s)
         self._last_car_seg_update_ns = int(now_ns)
 
     def _build_pose_from_xy_yaw(self, x: float, y: float, yaw: float) -> Pose:
@@ -630,13 +689,27 @@ class ObstacleRoiFilter(Node):
 
         # Vehicle 자체를 path frame에 projection.
         now_ns = self.get_clock().now().nanoseconds
-        car_proj = project_vehicle_to_path(
-            path_cache, pose_for_path, self.cfg, self._effective_car_seed(now_ns)
-        )
+        inputs = self._resolve_projection_inputs(path_cache, now_ns)
+        if inputs["mode"] == "disabled":
+            self.get_logger().warn(
+                "tracked_obj projection: bounds unresolved; skipping cycle",
+                throttle_duration_sec=2.0,
+            )
+            return None, False
+        bounds = inputs["bounds"]
+        if bounds is not None:
+            car_proj = project_vehicle_to_path(
+                path_cache, pose_for_path, self.cfg, inputs["seed"],
+                min_seg_idx=bounds[0], max_seg_idx=bounds[1],
+            )
+        else:
+            car_proj = project_vehicle_to_path(
+                path_cache, pose_for_path, self.cfg, inputs["seed"]
+            )
         if car_proj is None:
             return None, False
         s_car, car_seg = car_proj
-        self._update_car_seed(car_seg, now_ns)
+        self._update_car_seed(car_seg, s_car, now_ns)
 
         s_start = float(s_car) + float(self.cfg.car_min_s_ahead_m)
         s_end = float(s_car) + float(self.cfg.car_blocking_s_max_m)
@@ -863,6 +936,7 @@ class ObstacleRoiFilter(Node):
 
         if first_path or size_changed:
             self._last_car_seg = None
+            self._last_car_s = None
             self._last_car_seg_update_ns = 0
             self._last_progress_car_seg = None
             self._last_progress_car_s = None
@@ -1792,14 +1866,25 @@ class ObstacleRoiFilter(Node):
         if pose_for_window is None:
             self.car_blocking_window_marker_pub.publish(markers)
             return
-        ego_proj = project_vehicle_to_path(
-            path_cache, pose_for_window, self.cfg, self._effective_car_seed(now_ns)
-        )
+        inputs = self._resolve_projection_inputs(path_cache, now_ns)
+        if inputs["mode"] == "disabled":
+            self.car_blocking_window_marker_pub.publish(markers)
+            return
+        bounds = inputs["bounds"]
+        if bounds is not None:
+            ego_proj = project_vehicle_to_path(
+                path_cache, pose_for_window, self.cfg, inputs["seed"],
+                min_seg_idx=bounds[0], max_seg_idx=bounds[1],
+            )
+        else:
+            ego_proj = project_vehicle_to_path(
+                path_cache, pose_for_window, self.cfg, inputs["seed"]
+            )
         if ego_proj is None:
             self.car_blocking_window_marker_pub.publish(markers)
             return
         ego_s = float(ego_proj[0])
-        self._update_car_seed(int(ego_proj[1]), now_ns)
+        self._update_car_seed(int(ego_proj[1]), ego_s, now_ns)
 
         lifetime_sec = max(0.0, float(self.cfg.car_blocking_window_lifetime_sec))
         # Keep markers alive for at least two publish cycles to avoid visual flicker
@@ -2214,6 +2299,10 @@ class ObstacleRoiFilter(Node):
         self.state.set_path_highway_zone(
             in_highway_zone=in_hw_zone, valid=hw_zone_valid
         )
+        in_cw_zone, cw_zone_valid = self._path_crosswalk_zone_status(now_ns)
+        self.state.set_path_crosswalk_zone(
+            in_crosswalk_zone=in_cw_zone, valid=cw_zone_valid
+        )
         detections = msg.detections or []
         pose_for_sync = self._resolve_pose_for_stamp(msg.header.stamp)
         # detection stamp와 동기화된 pose를 우선 사용 — 기존 코드는 항상 최신 pf_pose를
@@ -2262,14 +2351,29 @@ class ObstacleRoiFilter(Node):
         collect_debug = (
             self.debug_pub is not None and self.debug_pub.get_subscription_count() > 0
         )
+        # full path ego projection: resolver 가 seed/bounds/mode 결정.
+        proj_inputs = self._resolve_projection_inputs(path, now_ns)
+        if proj_inputs["mode"] == "disabled":
+            self.get_logger().warn(
+                "ego projection inputs unresolved (bounded search failed); skipping cycle",
+                throttle_duration_sec=2.0,
+            )
+            self._clear_vehicle_obstacles()
+            self._reset_progress_tracking()
+            return
+        self.get_logger().debug(
+            f"roi_projection mode={proj_inputs['mode']} "
+            f"seed={proj_inputs['seed']} bounds={proj_inputs['bounds']}"
+        )
         result = evaluate_detections(
             detections,
             path,
             pose_for_path,
             self.cfg,
-            self._effective_car_seed(now_ns),
+            proj_inputs["seed"],
             CUSTOM_CLASS_NAMES,
             collect_debug=collect_debug,
+            projection_bounds=proj_inputs["bounds"],
         )
         if result is None:
             if self.cfg.use_path_roi:
@@ -2282,9 +2386,14 @@ class ObstacleRoiFilter(Node):
             return
 
         if result.last_car_seg is not None:
-            self._update_car_seed(int(result.last_car_seg), now_ns)
+            self._update_car_seed(
+                int(result.last_car_seg),
+                None if result.car_s is None else float(result.car_s),
+                now_ns,
+            )
         else:
             self._last_car_seg = result.last_car_seg
+            self._last_car_s = None
         progress_car_s = result.car_s
         progress_crosswalk_release_s = result.crosswalk_release_s
         progress_path = path
@@ -2371,12 +2480,22 @@ class ObstacleRoiFilter(Node):
                         and not wraparound
                         and candidate_s < (float(prev_s) - regression_threshold)
                     ):
-                        reproj = project_vehicle_to_path(
+                        # full-search 금지: prev_s 주변 bounded window 에서만 reproj.
+                        recovery_bounds = self._bounds_for_s_range(
                             progress_path,
-                            pose_for_path,
-                            self.cfg,
-                            None,
+                            float(prev_s) - float(self.cfg.projection_stale_recovery_back_m),
+                            float(prev_s) + float(self.cfg.projection_stale_recovery_forward_m),
                         )
+                        reproj = None
+                        if recovery_bounds is not None:
+                            reproj = project_vehicle_to_path(
+                                progress_path,
+                                pose_for_path,
+                                self.cfg,
+                                None,
+                                min_seg_idx=recovery_bounds[0],
+                                max_seg_idx=recovery_bounds[1],
+                            )
                         if reproj is not None:
                             reproj_s, reproj_seg = reproj
                             if float(reproj_s) > candidate_s:
@@ -2384,7 +2503,7 @@ class ObstacleRoiFilter(Node):
                                     (
                                         "Progress s regressed "
                                         f"({candidate_s:.2f} -> {float(reproj_s):.2f}); "
-                                        "using full-search reprojection."
+                                        "using bounded reprojection."
                                     ),
                                     throttle_duration_sec=1.0,
                                 )
@@ -2408,12 +2527,24 @@ class ObstacleRoiFilter(Node):
             near_path = self._build_projection_path(progress_path, progress_car_s)
             if near_path is not progress_path:
                 projection_path = near_path
-                near_proj = project_vehicle_to_path(
-                    projection_path,
-                    pose_for_path,
-                    self.cfg,
-                    None,
+                # near_path 는 progress_car_s 주변으로 잘린 local cache.
+                # global _last_car_seg 를 seed 로 쓰면 의미 깨짐 → seed=None +
+                # local index 전 범위 (또는 s-range bounded) 로 projection.
+                near_s_list = (
+                    projection_path.get("s")
+                    if isinstance(projection_path, dict)
+                    else None
                 )
+                near_proj = None
+                if isinstance(near_s_list, list) and len(near_s_list) >= 2:
+                    near_proj = project_vehicle_to_path(
+                        projection_path,
+                        pose_for_path,
+                        self.cfg,
+                        None,
+                        min_seg_idx=0,
+                        max_seg_idx=len(near_s_list) - 2,
+                    )
                 if near_proj is not None:
                     progress_car_s = float(near_proj[0])
                     projection_ego_seg = int(near_proj[1])
@@ -2504,6 +2635,8 @@ class ObstacleRoiFilter(Node):
                 (blocking_vehicle is not None) and (not suppress_blocking)
             ),
         )
+        # zone rising-edge 기반 crosswalk 트리거. detection 무관하게 동작.
+        self.state.apply_crosswalk_zone_edge(now_ns, self.cfg)
 
         # Detection 처리 직후 즉시 lock state 반영 + 상태 변화 시 토픽 발행.
         # path projection/blocking 판정은 위의 _extract_vehicle_obstacles에서
@@ -2542,6 +2675,11 @@ class ObstacleRoiFilter(Node):
         self.state.set_path_highway_zone(
             in_highway_zone=in_hw_zone, valid=hw_zone_valid
         )
+        in_cw_zone, cw_zone_valid = self._path_crosswalk_zone_status(now_ns)
+        self.state.set_path_crosswalk_zone(
+            in_crosswalk_zone=in_cw_zone, valid=cw_zone_valid
+        )
+        self.state.apply_crosswalk_zone_edge(now_ns, self.cfg)
         self._publish_locked_obstacle_markers(now.to_msg())
         self._publish_car_blocking_window_markers(now.to_msg(), now_ns)
         self._publish_locked_obstacle_state(now.to_msg())

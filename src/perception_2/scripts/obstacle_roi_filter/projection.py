@@ -10,9 +10,7 @@ from .roi_checks import in_crosswalk_sign_rect
 from .path_utils import project_point_to_sd, quat_to_yaw, transform_to_path_frame
 
 
-# Heading consistency 가드 임계 (60°). closed-loop 트랙에서 같은 path 위
-# 다른 방향 segment 로 projection 이 빨리는 것을 차단. control 의
-# heading_consistency_max_error_rad_ (35°) 보다 넓게 — roi 는 raw pf yaw 사용.
+# detection projection 전용 heading tol. ego projection 은 cfg 기반 override 사용.
 _HEADING_TOL_RAD = math.radians(60.0)
 
 
@@ -21,6 +19,12 @@ def project_vehicle_to_path(
     pf_pose,
     cfg,
     last_car_seg: Optional[int],
+    *,
+    min_seg_idx: Optional[int] = None,
+    max_seg_idx: Optional[int] = None,
+    ego_x_bl: Optional[float] = None,
+    ego_y_bl: Optional[float] = None,
+    heading_tol_rad: Optional[float] = None,
 ) -> Optional[tuple[float, int]]:
     if not path_cache:
         return None
@@ -30,19 +34,27 @@ def project_vehicle_to_path(
     seg_cache = path_cache.get("segments")
     frame_id = path_cache["frame_id"]
 
-    car_xy = transform_to_path_frame(0.0, 0.0, frame_id, pf_pose)
+    ego_x = float(ego_x_bl if ego_x_bl is not None else cfg.projection_ego_x_bl)
+    ego_y = float(ego_y_bl if ego_y_bl is not None else cfg.projection_ego_y_bl)
+    heading_tol = heading_tol_rad
+    if heading_tol is None:
+        heading_tol = math.radians(float(cfg.projection_heading_tol_deg))
+
+    car_xy = transform_to_path_frame(ego_x, ego_y, frame_id, pf_pose)
     if car_xy is None:
         return None
 
+    # seed 가 있을 때만 strict advance/backtrack limit 적용. seed=None 으로 호출되면
+    # min/max_seg_idx 가 search 범위 역할을 한다.
     strict = bool(getattr(cfg, "projection_strict_path_order", False))
     max_adv = (
         int(getattr(cfg, "projection_max_index_advance_per_cycle", 0))
-        if strict
+        if strict and last_car_seg is not None
         else None
     )
     max_back = (
         int(getattr(cfg, "projection_max_index_backtrack_per_cycle", 0))
-        if strict
+        if strict and last_car_seg is not None
         else None
     )
 
@@ -54,8 +66,10 @@ def project_vehicle_to_path(
         cfg.search_window,
         last_car_seg,
         seg_cache,
+        min_seg_idx,
+        max_seg_idx,
         ref_yaw=quat_to_yaw(pf_pose.orientation),
-        heading_tol_rad=_HEADING_TOL_RAD,
+        heading_tol_rad=heading_tol,
         max_advance=max_adv,
         max_backtrack=max_back,
     )
