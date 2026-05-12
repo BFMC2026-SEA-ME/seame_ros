@@ -18,8 +18,11 @@ from sensor_msgs.msg import CameraInfo, Image, PointCloud2, PointField
 class TRTEngine:
     def __init__(self, engine_path: str):
         try:
-            import tensorrt as trt
             import torch
+            try:
+                import tensorrt_lean as trt
+            except ImportError:
+                import tensorrt as trt
         except Exception as exc:
             raise RuntimeError(f"TensorRT/PyTorch import failed: {exc}") from exc
 
