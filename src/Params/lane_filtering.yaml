@@ -31,14 +31,14 @@
 
     # bev_width / bev_height:
     # IPM 결과 이미지 크기 [px]. 너무 크면 느려지고, 너무 작으면 디테일이 줄어든다.
-    bev_width: 240
-    bev_height: 180
+    bev_width: 180
+    bev_height: 240
 
     # x_filter_min / x_filter_max:
     # 최종 lane point를 퍼블리시할 때 유효한 전방거리 범위 [m].
     # 너무 가까운 점이나 너무 먼 점을 버리는 필터다.
     x_filter_min: 0.0  # 최소 유효 x값. 이보다 가까운 점은 노이즈로 간주하고 제거한다.(포인트)
-    x_filter_max: 0.8 # 최대 유효 x값. 이보다 먼 점은 노이즈로 간주하고 제거한다.(포인트)
+    x_filter_max: 1.1 # 최대 유효 x값. 이보다 먼 점은 노이즈로 간주하고 제거한다.(포인트)
 
     ########################### Ipm mask 전처리 ###########################
     # vehicle_mask_enable:
