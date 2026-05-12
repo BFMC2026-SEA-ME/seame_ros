@@ -701,6 +701,8 @@ bool GlobalControlNode::build_target_from_index(
   double map_yaw,
   int nearest_idx,
   int target_idx,
+  double min_forward,
+  double min_actual_ld,
   TargetSelection & selection) const
 {
   const int N = static_cast<int>(path_map.poses.size());
@@ -712,7 +714,7 @@ bool GlobalControlNode::build_target_from_index(
   const int clamped_target = std::clamp(target_idx, 0, N - 1);
   const auto & tp = path_map.poses[static_cast<std::size_t>(clamped_target)].pose.position;
   const Point2D target_base = map_point_to_base(map_x, map_y, map_yaw, tp);
-  if (target_base.y < 0.03) {
+  if (target_base.y < std::max(0.03, min_forward)) {
     return false;
   }
 
@@ -721,7 +723,7 @@ bool GlobalControlNode::build_target_from_index(
   selection.target_map = tp;
   selection.target_base = target_base;
   selection.actual_ld = std::hypot(target_base.x, target_base.y);
-  return selection.actual_ld > 1e-3;
+  return selection.actual_ld >= std::max(1e-3, min_actual_ld);
 }
 
 bool GlobalControlNode::try_reuse_previous_target(
@@ -729,6 +731,8 @@ bool GlobalControlNode::try_reuse_previous_target(
   double map_x,
   double map_y,
   double map_yaw,
+  double min_forward,
+  double min_actual_ld,
   TargetSelection & selection) const
 {
   const int N = static_cast<int>(path_map.poses.size());
@@ -745,7 +749,8 @@ bool GlobalControlNode::try_reuse_previous_target(
   for (int idx = start_idx; idx <= end_idx; ++idx) {
     TargetSelection candidate;
     if (!build_target_from_index(
-          path_map, map_x, map_y, map_yaw, nearest_idx, idx, candidate))
+          path_map, map_x, map_y, map_yaw, nearest_idx, idx,
+          min_forward, min_actual_ld, candidate))
     {
       continue;
     }
@@ -764,6 +769,27 @@ bool GlobalControlNode::try_reuse_previous_target(
   }
 
   return false;
+}
+
+void GlobalControlNode::compute_target_geometry_thresholds(
+  double lookahead_dist,
+  double min_lookahead_for_call,
+  double & min_forward,
+  double & min_actual_ld) const
+{
+  const double Ld_min = std::max(0.0, min_lookahead_for_call);
+  const double Ld_max = std::max(Ld_min, max_lookahead_);
+  const double Ld = std::clamp(lookahead_dist, Ld_min, Ld_max);
+  const bool low_lookahead_call = Ld_min + 1e-6 < min_lookahead_;
+
+  if (low_lookahead_call) {
+    min_forward = 0.03;
+    min_actual_ld = 1e-3;
+    return;
+  }
+
+  min_forward = std::max(0.0, target_min_forward_distance_);
+  min_actual_ld = std::max(0.0, target_min_actual_ld_ratio_) * Ld;
 }
 
 bool GlobalControlNode::find_nearest_index_windowed(
@@ -873,6 +899,11 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
   const double Ld_min = std::max(0.0, min_lookahead_for_call);
   const double Ld_max = std::max(Ld_min, max_lookahead_);
   const double Ld = std::clamp(lookahead_dist, Ld_min, Ld_max);
+  double min_target_forward = 0.03;
+  double min_target_actual_ld = 1e-3;
+  compute_target_geometry_thresholds(
+    lookahead_dist, min_lookahead_for_call,
+    min_target_forward, min_target_actual_ld);
   const int prev_nearest = std::clamp(last_nearest_idx_, 0, N - 1);
   const int prev_target = std::clamp(last_target_idx_, 0, N - 1);
 
@@ -1077,7 +1108,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
 
       TargetSelection candidate;
       if (!build_target_from_index(
-            path_map, map_x, map_y, map_yaw, nearest_idx, cand_idx, candidate))
+            path_map, map_x, map_y, map_yaw, nearest_idx, cand_idx,
+            min_target_forward, min_target_actual_ld, candidate))
       {
         continue;
       }
@@ -1120,7 +1152,8 @@ bool GlobalControlNode::compute_lookahead_target_base_windowed(
 
       TargetSelection candidate;
       if (!build_target_from_index(
-            path_map, map_x, map_y, map_yaw, nearest_idx, cand_idx, candidate))
+            path_map, map_x, map_y, map_yaw, nearest_idx, cand_idx,
+            min_target_forward, min_target_actual_ld, candidate))
       {
         return false;
       }
@@ -1752,6 +1785,11 @@ void GlobalControlNode::on_timer()
 	  const double active_min_lookahead = low_lookahead_allowed
 	    ? std::min(std::max(0.0, Ld_cmd), min_lookahead_)
 	    : min_lookahead_;
+  double min_target_forward = 0.03;
+  double min_target_actual_ld = 1e-3;
+  compute_target_geometry_thresholds(
+    Ld_cmd, active_min_lookahead,
+    min_target_forward, min_target_actual_ld);
 
   TargetSelection selection;
   if (!compute_lookahead_target_base_windowed(
@@ -1759,7 +1797,10 @@ void GlobalControlNode::on_timer()
         extra_adv_limit, extra_tgt_limit,
         selection))
   {
-    if (!try_reuse_previous_target(path, ctrl_x, ctrl_y, tracking_yaw, selection)) {
+    if (!try_reuse_previous_target(
+          path, ctrl_x, ctrl_y, tracking_yaw,
+          min_target_forward, min_target_actual_ld, selection))
+    {
       if (strict_path_order_) {
         return;
       }
@@ -1840,7 +1881,10 @@ void GlobalControlNode::on_timer()
 
         if (pending_target_flip_cycles_ < std::max(1, sign_flip_required_cycles)) {
           TargetSelection held_selection;
-          if (try_reuse_previous_target(path, ctrl_x, ctrl_y, tracking_yaw, held_selection)) {
+          if (try_reuse_previous_target(
+                path, ctrl_x, ctrl_y, tracking_yaw,
+                min_target_forward, min_target_actual_ld, held_selection))
+          {
             held_selection.used_branch_hop_fallback = selection.used_branch_hop_fallback;
             held_selection.used_nearest_heading_fallback = selection.used_nearest_heading_fallback;
             held_selection.used_target_heading_fallback = selection.used_target_heading_fallback;
@@ -2543,6 +2587,10 @@ void GlobalControlNode::LoadParam()
       max_target_advance_per_cycle_ = node["max_target_advance_per_cycle"].as<int>();
     if (node["max_target_backtrack_per_cycle"])
       max_target_backtrack_per_cycle_ = node["max_target_backtrack_per_cycle"].as<int>();
+    if (node["target_min_forward_distance"])
+      target_min_forward_distance_ = node["target_min_forward_distance"].as<double>();
+    if (node["target_min_actual_ld_ratio"])
+      target_min_actual_ld_ratio_ = node["target_min_actual_ld_ratio"].as<double>();
 
     if (node["path_topic"])
       path_topic_         = node["path_topic"].as<std::string>();

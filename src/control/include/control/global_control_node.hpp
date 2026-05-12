@@ -130,6 +130,8 @@ private:
     double map_yaw,
     int nearest_idx,
     int target_idx,
+    double min_forward,
+    double min_actual_ld,
     TargetSelection & selection) const;
 
   bool try_reuse_previous_target(
@@ -137,7 +139,15 @@ private:
     double map_x,
     double map_y,
     double map_yaw,
+    double min_forward,
+    double min_actual_ld,
     TargetSelection & selection) const;
+
+  void compute_target_geometry_thresholds(
+    double lookahead_dist,
+    double min_lookahead_for_call,
+    double & min_forward,
+    double & min_actual_ld) const;
 
   // [RAPP P1-2] 경로 3점 Menger 곡률 계산 (nearest_idx 기준)
   double compute_path_curvature(
@@ -317,8 +327,10 @@ private:
   int max_index_advance_per_cycle_{12}; // 한 제어주기 최대 인덱스 전진량
   int max_index_backtrack_per_cycle_{4}; // 한 제어주기 최대 최근접 인덱스 후진량
   int last_target_idx_{0};
-  int max_target_advance_per_cycle_{20};
+  int max_target_advance_per_cycle_{26};
   int max_target_backtrack_per_cycle_{4};
+  double target_min_forward_distance_{0.12};
+  double target_min_actual_ld_ratio_{0.55};
   bool has_prev_target_base_{false};
   Point2D prev_target_base_{0.0, 0.0};
   int pending_target_flip_sign_{0};

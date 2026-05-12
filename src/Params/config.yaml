@@ -451,10 +451,15 @@ max_index_advance_per_cycle: 8
 max_index_backtrack_per_cycle: 4
 
 # 한 제어 주기당 lookahead target 인덱스가 앞으로 진행할 수 있는 최대 양
-max_target_advance_per_cycle: 14
+max_target_advance_per_cycle: 26
 
 # 한 제어 주기당 lookahead target 인덱스가 뒤로 복구할 수 있는 최대 양
 max_target_backtrack_per_cycle: 4
+
+# 일반 주행 target 후보가 차량 기준 너무 가깝거나 거의 옆/뒤면 건너뛴다.
+# path 누적거리상 Ld를 만족해도 실제 base-frame target이 짧으면 초기 조향 포화가 난다.
+target_min_forward_distance: 0.12
+target_min_actual_ld_ratio: 0.55
 
 # pose가 늦을 때 strict index clamp를 약간 완화할지 여부
 pose_age_relax_index_limit_enable: true
