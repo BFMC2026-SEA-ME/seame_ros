@@ -1,0 +1,558 @@
+########################################global planning params #############################################################
+# 이 파일은 현재 global_follow.launch.py에서
+# - global_planning
+# - global_control_node
+# 두 노드가 함께 읽는 공용 설정 파일이다.
+#
+# 원칙:
+# - 자주 디버깅/실험하는 값만 launch/ROS param으로 override
+# - 토픽/튜닝/스무딩처럼 비교적 고정인 값은 여기서 관리
+
+# global_planning이 클릭 모드로 그래프 경로를 만들 때 기본 시작 노드 id
+planning_start_node_id: "91"
+
+# global_planning 기본 목표 노드 id(click_node모드 기본 목적지 값)
+# click_node 모드에서는 이후 /global_planning/goal_node_id 입력으로 바뀔 수 있다.
+planning_goal_node_id: "187"
+
+# 그래프 기반 planning에 사용할 GraphML 파일 경로
+# click_node 모드에서 사용한다.
+planning_graphml_path: "src/map/bfmc/track4.graphml"
+
+# default/local 모드에서 사용할 precomputed path 파일 경로
+# 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
+
+# 91번 시작 체크포인트 2개 스킵, 167m 
+planning_default_path_file: "src/map/bfmc/optimal_path1.csv"
+
+# 91번 시작 체크포인트 3개 스킵, 159m 
+# planning_default_path_file: "src/map/bfmc/optimal_path2.csv"
+
+# 회전교차로 
+# planning_default_path_file: "src/map/bfmc/rotary_path.csv" # 로터리 - 고속도로 
+
+# 랜덤포인트 
+# planning_default_path_file: "src/map/bfmc/random_point.csv" # 랜덤포인트 
+
+# default path 시작점과 manual/GPS 시작점이 이 거리 이내면 connector 후보로 인정한다.
+planning_default_start_match_dist_m: 0.30
+
+# 이 거리 이내일 때만 /control_path 첫 점을 CSV 첫 점 그대로 둔다.
+# 그보다 멀면 connector를 붙여 PF 초기 pose가 manual/GPS 시작점에 latch되게 한다.
+planning_default_start_direct_dist_m: 0.05
+
+
+
+# Parking Test
+# planning_default_path_file: "src/lab_parking_system/config/parking_path_391_536.csv"
+# parking 모드 진입 시 강제로 스위칭할 path 파일 경로
+# 비우면 parking 모드에서도 planning_default_path_file을 그대로 사용한다.
+planning_parking_path_file: "src/bfmc_parking_system/config/bfmc_parking_path.csv"
+
+# planning_default_path_file 안 경로의 frame_id
+planning_default_path_frame: "map"
+
+# 경로 계획 시 시작 pose를 받을 토픽
+# 현재 global_follow에서는 PF가 만든 /global_pose를 시작점으로 사용한다.
+planning_start_pose_topic: "/global_pose"
+
+# 목표 노드 id를 문자열로 받는 토픽
+planning_goal_topic: "/global_planning/goal_node_id"
+
+# parking 모드 진입 이벤트 토픽
+planning_parking_mode_enter_topic: "/parking/mode_enter"
+
+# parking 모드 종료(복귀) 이벤트 토픽
+planning_parking_mode_exit_topic: "/parking/mode_exit"
+
+# 주기적 replanning 주파수 [Hz]
+# 0.0이면 목표 변경/이벤트가 있을 때만 다시 경로를 계산한다.
+planning_replan_rate_hz: 0.0
+
+# true면 CSV로 저장된 precomputed/default/parking path에도 smoothing을 다시 적용한다.
+# 이미 오프라인에서 만든 path는 보통 이중 smoothing이 corner exit에서 overshoot를 만든다.
+planning_path_file_apply_smoothing: false
+
+# 경로 smoothing 반복 횟수
+# 값 ↑ : 더 부드러워질 수 있지만 원래 그래프 형상에서 더 멀어질 수 있다.
+planning_smoothing_iterations: 1
+
+# 경로 smoothing 방법
+# "none", "chaikin", "cubic", "catmull", "bspline" 중 코드가 지원하는 방식을 사용
+planning_smoothing_method: "bspline"
+
+# spline/bspline 재샘플 간격 [m]
+# 값 ↓ : 경로 점이 촘촘해짐, 값 ↑ : 경로 점이 듬성듬성해짐
+planning_spline_sample_ds: 0.01
+
+# Catmull-Rom 파라미터 alpha
+# 0.5는 centripetal 계열로 급격한 overshoot를 줄이는 쪽이다.
+planning_spline_alpha: 0.5
+
+# global_planning이 사용하는 map frame 이름
+planning_map_frame: "map"
+
+# odom 입력 frame 이름
+planning_odom_frame: "odom"
+
+# odom 입력 토픽
+# map->odom 정렬과 raw global pose 계산에 사용한다.
+planning_odom_topic: "/odometry/filtered"
+
+# 그래프 경로에서 허용할 최대 꺾임 각도 [deg]
+# 값 ↓ : 급회전 edge를 더 공격적으로 배제
+planning_max_turn_deg: 120.0
+
+# true면 직전 노드로 되돌아가는 backtrack edge를 금지
+planning_forbid_backtrack: true
+
+# 회전에 추가로 부과하는 비용
+# 값 ↑ : 직진 위주 경로 선호, 값 ↓ : 거리 위주 경로 선호
+planning_turn_penalty: 0.0
+
+
+########################################## global control params ##############################################################
+# global_control_node 설정
+# 핵심 역할:
+# - global path 기반 pure pursuit 조향
+# - centerline 기반 lane correction 보정
+
+# [RAPP] Speed-proportional Adaptive Lookahead
+# 실제 사용 Ld = min_lookahead + (v - min_speed) / (max_speed - min_speed) * (max_lookahead - min_lookahead)
+#
+# min_lookahead: 최저속도(min_speed)일 때 적용되는 lookahead [m]
+#   값 ↓ → 저속에서 경로를 가까이 보며 정밀 추종 (주차, 교차로)
+#   값 ↑ → 저속에서도 부드럽게 (과민 조향 방지)
+min_lookahead: 0.52
+
+# max_lookahead: 최고속도(max_speed)일 때 적용되는 lookahead [m]
+#   값 ↑ → 고속에서 멀리 보며 안정적 추종
+#   값 ↓ → 고속에서도 코너 반응 빠름 (단, 진동 위험)
+max_lookahead: 0.8
+
+# parking mode exit 직후 일반 주행으로 넘어갈 때 조향/속도 튐을 줄이기 위한 ramp.
+# mode_exit 이후 post_parking_exit_transition_s 동안 lookahead와 요청 속도 상한을
+# parking park-out 값에서 일반 adaptive/default 값으로 선형 복귀시킨다.
+post_parking_exit_transition_enable: true
+post_parking_exit_transition_s: 1.2
+post_parking_exit_start_lookahead: 0.12
+post_parking_exit_start_speed: 18.0
+
+# 차량 wheelbase(축간거리) [m]
+# Pure Pursuit 곡률 -> 조향각 변환에 직접 사용, 차량 실측값과 맞아야 함
+car_L: 0.26
+
+# speed: cmd_vel.linear.x = 0 ~ 50 근처 사용
+# 기본 주행 속도(기본값) - longitudinal command 없을 때 사용
+base_speed: 35.0
+# 최소 속도 제한 (너무 느리면 조향 제어가 불안정해질 수 있음)
+min_speed: 30.0
+# 최대 속도 제한 (하드웨어/안전 상한)
+max_speed: 50.0
+
+# 조향 최대각 (rad). 25deg = 0.436332 rad
+# 최종 조향 커맨드 clamp 상한/하한 [rad]
+# 값 ↑ : 급조향 가능(코너 대응 ↑) / 값 ↓ : 안정적이나 코너 추종 실패 가능
+max_angular_z: 0.436332
+# Ackermann 조향각 상한(노드 구현에 따라 동일하게 사용됨)
+max_steering_angle: 0.523599
+
+# control point offset along heading (+ forward, - backward)
+# base_link가 rear axle보다 뒤라면 +값으로 앞쪽 기준점을 사용하면 조향이 빨라짐
+# control_point_x_offset: 0.025
+control_point_x_offset: -0.09
+
+# control loop 주기 [Hz]
+# 값 ↑ : 더 자주 조향 계산 / 값 ↓ : CPU 부담은 줄지만 반응이 느려질 수 있음
+control_rate_hz: 40.0
+
+# pose가 이 시간 이상 늦기 시작하면 aging으로 본다 [s]
+pose_aging_threshold_s: 0.06
+
+# pose가 이 시간 이상 늦으면 stale로 보고 보수적인 속도 제한을 건다 [s]
+pose_stale_threshold_s: 0.16
+
+# pose가 이 시간보다 더 늦으면 제어를 멈추고 안전 정지 명령을 보낸다 [s]
+pose_stop_threshold_s: 0.35
+
+# 조향 부호 반전용 gain
+# 하드웨어 조향 방향이 반대로 연결된 경우 -1.0으로 사용
+steer_sign: 1.0
+
+# 경로 마지막 점 정지 옵션
+# true: 마지막 구간 인덱스 + 거리조건 둘 다 만족하면 정지
+# false: 정지 로직 비활성
+stop_at_goal: true
+
+# 마지막 점까지 거리 임계값 [m]
+# 값 ↑ : 일찍 멈춤 / 값 ↓ : 더 끝까지 진입 후 멈춤
+goal_stop_dist: 0.10
+
+# parking maneuver_active 중에는 일반 goal_stop_dist 대신 이 값을 사용
+# 주차 기동 경로 끝에서 더 정밀하게 멈추기 위한 별도 임계값 [m]
+parking_goal_stop_dist: 0.05
+
+# 경로 끝 인근으로 들어왔을 때만 정지를 허용하는 인덱스 윈도우
+# 값 ↑ : 더 이른 시점부터 stop_at_goal 조건을 허용
+goal_stop_index_window: 20
+
+# global path 구독 토픽
+# launch에서 path_topic ROS param으로 override 가능
+path_topic: "/global_path"
+
+# 제어 기준 pose 구독 토픽
+# launch에서 pose_topic ROS param으로 override 가능
+pose_topic: "/global_pose"
+
+# Ackermann 조향 명령 publish 토픽
+cmd_topic: "/ackermann_cmd"
+
+# 외부 모드(예: parking)에서 global_control를 잠시 멈추는 토픽
+control_pause_topic: "/parking/control_pause"
+parking_maneuver_active_topic: "/parking/maneuver_active"
+
+# parking 기동(maneuver) 중임을 알리는 토픽
+# parking_system이 실제 주차 동작 중일 때 true를 publish한다.
+parking_maneuver_active_topic: "/parking/maneuver_active"
+
+# lane centerline steering correction
+# center_line_points는 base_link 프레임 기준 사용한다.
+center_line_topic: "/center_line_points"
+
+# longitudinal speed 명령을 받을 토픽
+longitudinal_cmd_topic: "/longitudinal_cmd"
+# [SEAME_PATCH parking_cmd_split] parking 모드에서만 읽는 C 전용 longitudinal topic
+parking_longitudinal_cmd_topic: "/longitudinal_cmd/parking"
+
+############################# reverse parking params #############################
+# 후진 Pure Pursuit 활성화 여부
+# true면 parking_mode + 음수 속도 명령 수신 시 자동으로 후진 추적 모드로 전환된다.
+parking_reverse_enable: true
+
+# 일반 후진 시 사용하는 lookahead 거리 [m]
+# maneuver_active가 false인 후진 구간(예: 진입 후 직선 후진)에 적용된다.
+reverse_lookahead_distance: 0.25
+
+# parking_maneuver_active=true 중 후진 시 lookahead 거리 [m]
+# 좁은 공간에서 더 짧게 보도록 일반 후진보다 작게 설정한다.
+parking_maneuver_reverse_lookahead_distance: 0.12
+
+# parking_maneuver_active=true 중 전진 시 lookahead 거리 [m]
+# park-out 동작처럼 기동 중 전진할 때 사용한다.
+parking_maneuver_forward_lookahead_distance: 0.12
+
+# 후진 시 제어점 오프셋 [m] (음수 = 차량 뒤쪽)
+# 후진 목표점 탐색 기준을 차량 후방 축 방향으로 이동한다.
+reverse_control_point_x_offset: -0.15
+
+# 후진 시 최대 속도 제한 (base_speed와 동일 단위: cm/s)
+# 실차 bridge 단위에 맞춰 조정한다.
+reverse_max_speed: 15.0
+
+# 후진 중 차선 중심선 보정(lane guard)을 끌지 여부
+# 후진 시 base_link 전방 centerline이 의미없으므로 비활성화를 권장한다.
+reverse_disable_lane_guard: true
+
+# 후진 전용 조향 부호 (forward steer_sign과 별개)
+# tracking_yaw가 이미 180도 뒤집혀 있으므로 하드웨어 반전이 필요할 때만 -1.0으로 바꾼다.
+reverse_steer_sign: -1.0
+
+# longitudinal speed 명령 유효 시간 [s]
+# 이 시간 이상 새 명령이 없으면 base_speed로 복귀한다.
+longitudinal_cmd_timeout_s: 0.8
+
+# Yaw complementary filter (global_control_node)
+# PF yaw noise → 조향 oscillation 완화용
+# 0.0 = odom yaw 100%, 1.0 = PF yaw 100%, 권장 시작값: 0.40
+yaw_complementary_beta: 0.40
+
+
+############################# centerline-based 보정 #####################3
+# lane departure guard 사용 여부
+# true면 centerline을 이용해 PP 조향이 차선 밖으로 더 가려 할 때만 제한한다.
+lane_enable: false
+
+# lane departure guard 기본 강도
+# 값 ↑ : centerline에서 멀어지는 PP steer를 더 빠르게 줄인다.
+lane_kp: 1.4
+
+# lane guard가 한 번에 깎아낼 수 있는 기준 steer 크기 [rad]
+# 값 ↑ : 차선 이탈 억제가 강해짐 / 값 ↓ : global path 우선
+lane_max_add: 0.08
+
+# lane 데이터 타임아웃 [s]
+# 이 시간보다 오래된 centerline은 stale 데이터로 보고 무효 처리
+lane_timeout_s: 0.22
+
+# lane centerline 대표값으로 사용할 x 범위 최소값 [m]
+# 차량 기준 전방거리 x가 이 값보다 작은 포인트는 무시한다.
+# 너무 작으면 차량 바로 앞 노이즈를 따라 흔들릴 수 있다.
+lane_min_x: 0.41
+
+# lane centerline 대표값으로 사용할 x 범위 최대값 [m]
+# 너무 먼 점(원근 왜곡/오검출)을 제외하기 위한 상한
+# 0 이하이면 상한 필터를 사실상 끈다.
+lane_max_x: 0.85
+
+# lane centerline 대표값을 뽑을 목표 전방거리 [m]
+# base_link 기준 이 거리 근처의 centerline 포인트를 우선 사용한다.
+# control이 "어느 거리의 차선을 대표값으로 볼지"를 정하는 값이다.
+lane_target_x: 0.55
+
+# lane_target_x 주변에서 평균낼 반폭 [m]
+# 값 ↑ : 더 넓은 구간을 평균내므로 부드러워짐
+# 값 ↓ : 더 국소적인 형태를 따라가지만 노이즈에 민감해짐
+lane_target_window: 0.14
+
+# lane guard에 사용하기 위한 최소 centerline 포인트 수
+# 이 수보다 적으면 centerline을 신뢰하지 않고 guard를 끈다.
+lane_min_points: 5
+
+# 후보 |y| 최대값 [m]
+# centerline 후보가 차량 중심에서 너무 멀면 비정상으로 보고 제거
+lane_max_abs_y: 0.24
+
+# centerline heading을 departure guard에 반영하는 gain [rad/rad]
+# 값 ↑ : heading mismatch에도 더 민감하게 PP steer를 제한한다.
+lane_heading_kp: 0.02
+
+# 작은 중심선 좌우 오차는 무시하는 deadband [m]
+# |y|가 이 값 이하이면 중앙으로 본다.
+# 직선에서 잔진동을 줄이는 데 사용한다.
+lane_lateral_deadband: 0.01
+
+# lane 대표값 자체를 시간적으로 완만하게 반영하는 alpha (0~1)
+# lane 대표값(best_x, best_y, heading)을 급변하지 않게 블렌딩하는 계수
+lane_measurement_alpha: 0.45
+
+# 직전 lane 대비 이 정도 lateral 점프가 나면 우선 완만하게 블렌딩 [m]
+# 이전 프레임 대비 y가 조금 튀면 바로 쓰지 않고 부드럽게 섞는다.
+lane_blend_y_jump: 0.025
+
+# 이보다 큰 lateral 점프는 오검출로 보고 lane 업데이트 거부 [m]
+# 이전 프레임 대비 y가 너무 많이 튀면 해당 프레임 lane 측정을 버린다.
+lane_reject_y_jump: 0.08
+
+# 직전 lane 대비 heading 점프가 이 값보다 크면 우선 완만하게 블렌딩 [rad]
+# heading 변화가 중간 정도면 완만하게 섞는다.
+lane_blend_heading_jump_rad: 0.10
+
+# 이보다 큰 heading 점프는 오검출로 보고 lane 업데이트 거부 [rad]
+# heading이 너무 많이 튀면 해당 프레임 lane heading을 버린다.
+lane_reject_heading_jump_rad: 0.30
+
+# centerline 포인트를 직선으로 근사했을 때 허용하는 RMS 오차 [m]
+# centerline 점들이 직선으로 잘 맞지 않으면 noisy하다고 보고 거부한다.
+lane_max_fit_rms: 0.05
+
+# centerline 기반 departure guard 활성화
+lane_consistency_enable: false
+
+# pure pursuit 조향 절대값이 이 값 이상일 때만 lane guard 적용
+lane_consistency_min_pp_rad: 0.06
+
+# centerline에서 계산한 guard 값이 이 값 이상일 때만 lane guard 적용
+lane_consistency_min_lane_rad: 0.03
+
+# centerline heading을 steer guard에 반영할 때 쓰는 축소 배율
+# heading은 lateral offset보다 noisy할 수 있어서 보수적으로 반영한다.
+lane_turn_heading_scale: 0.25
+
+# 이 값보다 작으면 lane은 PP 조향에 개입하지 않고 path 추종을 우선한다 [m]
+lane_guard_activation_y: 0.05
+
+# 이 정도 lateral 오차부터 PP departure guard를 시작 [m]
+lane_inside_guard_y: 0.02
+
+# path가 차선 가장자리로 붙어 있어도 centerline 방향으로 추가 조향을 줄지 여부
+lane_centering_assist_enable: false
+
+# 이 lateral 오차 이상이면 centerline 기반 추가 조향 시작 [m]
+lane_centering_assist_y: 0.035
+
+# centerline 기반 추가 조향 gain
+lane_centering_assist_gain: 0.95
+
+# centerline 기반 추가 조향 최대치 [rad]
+lane_centering_assist_max_add: 0.05
+
+# departure guard가 활성화됐을 때 reduction을 얼마나 증폭할지
+# 값 ↑ : 차선 밖으로 더 가려는 steer를 더 강하게 깎는다.
+lane_departure_reduction_gain: 1.0
+
+# hard departure 구간에서 유지할 수 있는 PP steer 비율 상한
+# 값 ↓ : 심하게 벗어날 때 더 강하게 steering을 죽인다.
+lane_departure_hard_cap_ratio: 0.55
+
+# centerline local curvature 기반 steer cap 사용 여부
+lane_use_curve_cap: false
+
+# centerline local curvature가 허용하는 steer 위에 더 허용할 여유 [rad]
+# 값 ↓ : 코너 안쪽으로 파고들 때 PP steer를 더 빨리 제한한다.
+lane_curve_cap_margin_rad: 0.05
+
+# 이 정도 lateral 오차부터 curved-centerline steer cap 적용 [m]
+lane_curve_cap_inside_y: 0.025
+
+
+# [RAPP P1-3] 물리 기반 곡률 감속 파라미터
+# v_regulated = sqrt(max_lateral_accel / max(κ, min_curvature))
+# requested_speed는 v_regulated 이하로 제한됨
+#
+# 단위 주의: speed가 firmware 단위(25~50)이므로 SI 물리값과 다름
+# v_regulated = sqrt(max_lateral_accel / kappa)
+# 역산 공식: max_lateral_accel = (원하는_fw)² × kappa
+# 역산: 원하는_fw² × kappa
+# 예) kappa=1.25 코너에서 fw=25(min_speed)로 제한: 25²×1.25 = 781
+# 값이 크면 코너에서도 감속 없음, 작으면 과도한 감속 → 실차 튜닝 필수
+
+max_lateral_accel: 681.0
+
+# 직선 구간(κ≈0) 0 나눔 방지용 최소 곡률 [1/m]
+min_curvature: 0.001
+
+# 전방 곡률 예측 거리 [m]
+# nearest_idx에서 이 거리 앞까지 스캔해 최대 kappa를 찾아 선제 감속
+# 값이 크면 더 일찍 감속 시작, 작으면 늦게 감속 (너무 크면 직선에서도 감속)
+curvature_preview_dist: 0.75
+
+# |lane_center_y|가 이 값보다 크면 hard departure 구간으로 보고
+# PP guard와 추가 감속을 함께 강하게 건다.
+lane_large_error_y: 0.10
+
+# 조향 명령 저역통과 alpha (0~1)
+steer_cmd_alpha: 0.65
+
+# 조향 명령 기본 rate limit [rad/s]
+steer_cmd_max_rate: 2.6
+
+# 조향 부호가 바뀔 때 적용하는 더 보수적인 rate limit [rad/s]
+steer_cmd_flip_rate: 1.8
+
+# 속도 명령 저역통과 alpha (0~1)
+speed_cmd_alpha: 0.78
+
+# 속도 명령 상승 rate limit [m/s^2]
+speed_cmd_max_up_per_s: 4.0
+
+# 속도 명령 하강 rate limit [fw/s] — 클수록 빠르게 감속
+# 30Hz 기준: 30fw/s → 사이클당 1fw → 35→25 도달 10사이클(0.33초)
+speed_cmd_max_down_per_s: 12.0
+
+
+# 차선 중심 오프셋 보정 [m] (base_link 기준)
+# ly_bias = ly + lane_y_bias
+# 카메라 장착 오차나 기준축 불일치로 lane center가 상시 한쪽으로 치우칠 때
+# 수동으로 상쇄하는 보정값이다.
+lane_y_bias: -0.0
+
+# global path(PP) 조향 gain
+# 값 ↑ : global path 추종 힘 증가 (lane 보정 상대 약화)
+# 값 ↓ : lane 보정 상대 강화 (과하면 global 경로 형상 무시 가능)
+g_steergain: 1.00
+
+# 최근접/타겟 인덱스가 갑자기 크게 점프하지 않게 막는 보호 옵션
+strict_path_order: true
+
+# 한 제어 주기당 최근접 인덱스가 앞으로 진행할 수 있는 최대 양
+max_index_advance_per_cycle: 8
+
+# 한 제어 주기당 최근접 인덱스가 뒤로 복구할 수 있는 최대 양
+max_index_backtrack_per_cycle: 4
+
+# 한 제어 주기당 lookahead target 인덱스가 앞으로 진행할 수 있는 최대 양
+max_target_advance_per_cycle: 26
+
+# 한 제어 주기당 lookahead target 인덱스가 뒤로 복구할 수 있는 최대 양
+max_target_backtrack_per_cycle: 4
+
+# 일반 주행 target 후보가 차량 기준 너무 가깝거나 거의 옆/뒤면 건너뛴다.
+# path 누적거리상 Ld를 만족해도 실제 base-frame target이 짧으면 초기 조향 포화가 난다.
+target_min_forward_distance: 0.12
+target_min_actual_ld_ratio: 0.55
+
+# pose가 늦을 때 strict index clamp를 약간 완화할지 여부
+pose_age_relax_index_limit_enable: true
+
+# pose age 초과분을 index 추가 allowance로 바꾸는 gain
+pose_age_relax_gain: 0.8
+
+# 최근접 인덱스에 추가로 허용할 최대 전진량
+pose_age_relax_extra_adv_max: 10
+
+# target 인덱스에 추가로 허용할 최대 전진량
+pose_age_relax_extra_tgt_max: 20
+
+# stale pose일 때 최종 속도를 제한할지 여부
+pose_stale_limit_speed_enable: true
+
+# stale pose일 때 허용할 최종 속도 상한 [m/s]
+pose_stale_limit_speed_mps: 0.5
+
+# parking reverse speed limit.
+# Same command unit as base_speed/parking_target_speed: real car bridge treats this as cm/s.
+reverse_max_speed: 15.0
+
+# Reverse lookahead used only while /parking/maneuver_active is true.
+# Keep reverse_lookahead_distance for normal reverse tracking.
+parking_maneuver_reverse_lookahead_distance: 0.12
+
+# Forward lookahead used only while /parking/maneuver_active is true.
+# This affects path-based park-out, not normal global driving.
+parking_maneuver_forward_lookahead_distance: 0.12
+
+# reverse parking steering sign.
+# keep steer_sign for forward/default driving and use this only during reverse_tracking.
+reverse_steer_sign: -1.0
+
+# nearest/target 후보의 local path heading이 현재 차의 heading 또는
+# 직전 경로 진행 heading과 너무 다르면 branch/segment hop 후보로 보고 우선 제외
+heading_consistency_enable: true
+
+# heading consistency에서 허용할 최대 heading 오차 [deg]
+heading_consistency_max_error_deg: 32.0
+
+# target lateral sign이 갑자기 뒤집히는 경우 즉시 받아들이지 않고
+# 몇 cycle 동안 같은 방향 후보가 지속되는지 확인할지 여부
+target_sign_flip_suppression_enable: true
+
+# 이 값보다 작은 lateral은 부호 flip 판단에서 무시 [m]
+target_sign_flip_min_abs_lat: 0.025
+
+# 이전 accepted target 대비 lateral jump가 이 값 이상일 때만 급격한 flip로 본다 [m]
+target_sign_flip_lateral_jump_thresh: 0.045
+
+# sign-flip를 즉시 허용할 수 있는 target heading 오차 상한 [deg]
+target_sign_flip_max_heading_error_deg: 14.0
+
+# sign-flip 후보가 이 횟수만큼 연속 관측돼야 억제를 해제
+target_sign_flip_required_cycles: 2
+
+# Parking maneuver 전용 target sign-flip guard.
+# default 주행 target_sign_flip_* 값은 그대로 두고, park in/out path 추종 중에만 사용한다.
+parking_target_sign_flip_suppression_enable: true
+parking_target_sign_flip_min_abs_lat: 0.008
+parking_target_sign_flip_lateral_jump_thresh: 0.015
+parking_target_sign_flip_max_heading_error_deg: 14.0
+parking_target_sign_flip_required_cycles: 3
+
+# 최근 accepted target/nearest 주변 branch를 우선 유지하고
+# 멀리 떨어진 후보는 추가 조건 없이는 막을지 여부
+branch_hop_block_enable: true
+
+# nearest index는 우선 이 neighborhood 안에서만 찾는다 [index]
+branch_hop_neighborhood_nearest: 14
+
+# target index는 우선 이 neighborhood 안에서만 찾는다 [index]
+branch_hop_neighborhood_target: 26
+
+# 넓은 fallback search 결과가 이 index jump를 넘으면 branch hop로 의심
+branch_hop_max_index_jump: 18
+
+# 실제 차량 heading이 직전 path heading에서 크게 바뀐 경우에는
+# branch hop block을 부분적으로 풀어준다
+branch_hop_allow_on_large_heading_change: true
+
+# steer_debug를 true로 두면 pp/lane/total 조향과 centerline 대표값이 로그에 찍힌다.
+steer_debug: true
+control_debug_logs: true
