@@ -8,7 +8,7 @@ import numpy as np
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Benchmark perception3 TensorRT inference.")
+    parser = argparse.ArgumentParser(description="Benchmark perception TensorRT inference.")
     parser.add_argument(
         "engine_path",
         nargs="?",
@@ -21,8 +21,8 @@ def main():
     parser.add_argument("--iters", type=int, default=30)
     args = parser.parse_args()
 
-    repo_module_dir = "/home/team1/cmh/seame_ros/src/perception3/perception3"
-    local_module_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "perception3"))
+    repo_module_dir = "/home/team1/cmh/seame_ros/src/perception/src"
+    local_module_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src"))
     for path in (repo_module_dir, local_module_dir):
         if path not in sys.path:
             sys.path.insert(0, path)

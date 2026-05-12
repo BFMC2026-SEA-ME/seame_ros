@@ -411,12 +411,12 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "planning_start_delay",
-            default_value="6.0",
+            default_value="7.0",
             description="global_planning 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
             "control_start_delay",
-            default_value="6.5",
+            default_value="8.0",
             description="global_control_node 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
@@ -426,12 +426,12 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "obstacle_roi_filter_start_delay",
-            default_value="6.0",
+            default_value="7.0",
             description="obstacle_roi_filter 시작 딜레이 [s] — PF·planning 직후",
         ),
         DeclareLaunchArgument(
             "traffic_light_selector_start_delay",
-            default_value="6.0",
+            default_value="7.0",
             description="traffic_light_selector 시작 딜레이 [s] — /global_pose 의존",
         ),
         DeclareLaunchArgument(

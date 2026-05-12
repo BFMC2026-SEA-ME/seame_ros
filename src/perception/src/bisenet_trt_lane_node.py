@@ -22,7 +22,7 @@ class TRTEngine:
     def __init__(self, engine_path: str):
         try:
             import torch
-            trt_module = os.environ.get("PERCEPTION3_TRT_MODULE", "auto").strip().lower()
+            trt_module = os.environ.get("PERCEPTION_TRT_MODULE", "auto").strip().lower()
             if trt_module in ("lean", "tensorrt_lean"):
                 trt = self._import_trt_module("tensorrt_lean")
             elif trt_module in ("standard", "tensorrt"):
@@ -252,7 +252,7 @@ class BiSeNetTRTLaneNode(Node):
 
         mode = "TensorRT" if self.trt_engine is not None else "PyTorch"
         self.get_logger().info(
-            f"perception3 ready: mode={mode} input={self.model_width}x{self.model_height}")
+            f"perception ready: mode={mode} input={self.model_width}x{self.model_height}")
 
     def _init_inference(self) -> None:
         if self.engine_path:

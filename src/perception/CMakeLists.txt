@@ -20,6 +20,59 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
+find_package(CUDA QUIET)
+
+set(TENSORRT_ROOT "$ENV{TENSORRT_ROOT}" CACHE PATH "Root directory of TensorRT installation")
+
+find_path(TENSORRT_INCLUDE_DIR
+  NvInfer.h
+  HINTS
+    ${TENSORRT_ROOT}
+    ${TENSORRT_ROOT}/include
+    /usr/include/aarch64-linux-gnu
+    /usr/include/x86_64-linux-gnu
+    /usr/include
+    /usr/local/include
+)
+
+find_library(TENSORRT_NVINFER_LIB
+  NAMES nvinfer
+  HINTS
+    ${TENSORRT_ROOT}
+    ${TENSORRT_ROOT}/lib
+    ${TENSORRT_ROOT}/lib64
+    ${TENSORRT_ROOT}/targets/aarch64-linux-gnu/lib
+    ${TENSORRT_ROOT}/targets/x86_64-linux-gnu/lib
+    /lib/aarch64-linux-gnu
+    /lib/x86_64-linux-gnu
+    /usr/lib/aarch64-linux-gnu
+    /usr/lib/x86_64-linux-gnu
+    /usr/lib
+    /usr/local/lib
+)
+
+find_library(TENSORRT_PLUGIN_LIB
+  NAMES nvinfer_plugin
+  HINTS
+    ${TENSORRT_ROOT}
+    ${TENSORRT_ROOT}/lib
+    ${TENSORRT_ROOT}/lib64
+    ${TENSORRT_ROOT}/targets/aarch64-linux-gnu/lib
+    ${TENSORRT_ROOT}/targets/x86_64-linux-gnu/lib
+    /lib/aarch64-linux-gnu
+    /lib/x86_64-linux-gnu
+    /usr/lib/aarch64-linux-gnu
+    /usr/lib/x86_64-linux-gnu
+    /usr/lib
+    /usr/local/lib
+)
+
+set(PERCEPTION_TRT_AVAILABLE FALSE)
+if(CUDA_FOUND AND TENSORRT_INCLUDE_DIR AND TENSORRT_NVINFER_LIB AND TENSORRT_PLUGIN_LIB)
+  set(PERCEPTION_TRT_AVAILABLE TRUE)
+else()
+  message(WARNING "CUDA/TensorRT not found. bisenet_trt_projector will not be built.")
+endif()
 
 # 메시지 인터페이스 생성
 rosidl_generate_interfaces(${PROJECT_NAME}
@@ -152,13 +205,55 @@ target_link_libraries(ipm_lane_detection_model
   ${OpenCV_LIBRARIES}
 )
 
-ament_export_dependencies(rosidl_default_runtime)
+add_executable(direct_mask_projector
+  src/direct_mask_projector.cpp
+)
 
-install(TARGETS
+ament_target_dependencies(direct_mask_projector
+  rclcpp
+  sensor_msgs
+)
+
+set(PERCEPTION_TARGETS
   CameraProcessing
   lane_pf_localizer
   ipm_lane_detection_cpp
   ipm_lane_detection_model
+  direct_mask_projector
+)
+
+if(PERCEPTION_TRT_AVAILABLE)
+  add_executable(bisenet_trt_projector
+    src/bisenet_trt_projector.cpp
+  )
+
+  target_include_directories(bisenet_trt_projector
+    PRIVATE
+      include
+      ${OpenCV_INCLUDE_DIRS}
+      ${CUDA_INCLUDE_DIRS}
+      ${TENSORRT_INCLUDE_DIR}
+  )
+
+  ament_target_dependencies(bisenet_trt_projector
+    rclcpp
+    sensor_msgs
+  )
+
+  target_link_libraries(bisenet_trt_projector
+    ${OpenCV_LIBRARIES}
+    ${CUDA_CUDART_LIBRARY}
+    ${TENSORRT_NVINFER_LIB}
+    ${TENSORRT_PLUGIN_LIB}
+  )
+
+  list(APPEND PERCEPTION_TARGETS bisenet_trt_projector)
+endif()
+
+ament_export_dependencies(rosidl_default_runtime)
+
+install(TARGETS
+  ${PERCEPTION_TARGETS}
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -166,8 +261,16 @@ install(PROGRAMS
   scripts/checkerboard_extrinsics_calibrator.py
   scripts/bfmc_map_making.py
   scripts/lab_map_making.py
+  scripts/check_engine.py
+  scripts/bench_trt.py
   src/bisenet_lane_node.py
   DESTINATION lib/${PROJECT_NAME}
+)
+
+install(PROGRAMS
+  src/bisenet_trt_lane_node.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME bisenet_trt_lane_node
 )
 
 install(FILES

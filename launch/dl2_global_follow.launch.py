@@ -63,7 +63,7 @@ def _build_runtime_nodes(
 
     # BiSeNet/TRT 추론 노드: perspective mask만 발행하고 후처리는 C++ direct projector에 맡긴다.
     bisenet_node = Node(
-        package="perception3",
+        package="perception",
         executable="bisenet_trt_lane_node",
         name="bisenet_trt_lane_node",
         output="screen",
@@ -84,12 +84,12 @@ def _build_runtime_nodes(
         }],
         additional_env={
             "LD_LIBRARY_PATH": clean_ld_library_path,
-            "PERCEPTION3_TRT_MODULE": "standard",
+            "PERCEPTION_TRT_MODULE": "standard",
         },
     )
 
     direct_projector = Node(
-        package="perception3_cpp",
+        package="perception",
         executable="direct_mask_projector",
         name="direct_mask_projector",
         parameters=[{
@@ -296,7 +296,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "profile_every_n",
             default_value="0",
-            description="N 처리 프레임마다 perception3 timing 로그 출력 (0=비활성)",
+            description="N 처리 프레임마다 perception timing 로그 출력 (0=비활성)",
         ),
         DeclareLaunchArgument(
             "use_rviz",
