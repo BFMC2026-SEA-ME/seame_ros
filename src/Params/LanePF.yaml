@@ -294,6 +294,16 @@ LanePFLocalizer:
   pose_jump_accept_dominance_thresh: 0.05
   pose_jump_accept_cluster_mass_thresh: 0.55
 
+  # block_backward_right_xy_update:
+  # raw map->odom 보정이 차량 기준 오른쪽-후방으로 당기면 XY update/coast를 막는다.
+  # 좌회전 진입 중 global pose가 오른쪽 뒤로 끌려 옆차선으로 들어가는 케이스 방지용.
+  block_backward_right_xy_update: true
+  backward_right_block_min_backward_m: 0.035
+  backward_right_block_min_right_m: 0.035
+  backward_right_block_release_match_confidence: 0.82
+  backward_right_block_release_score: 0.85
+  backward_right_block_release_inlier: 0.90
+
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.
   debug: true

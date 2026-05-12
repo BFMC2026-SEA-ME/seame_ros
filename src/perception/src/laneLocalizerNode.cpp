@@ -327,6 +327,12 @@ struct LanePFConfig
   int pose_jump_accept_min_lane_points = 0;
   double pose_jump_accept_dominance_thresh = 0.18;
   double pose_jump_accept_cluster_mass_thresh = 0.72;
+  bool block_backward_right_xy_update = true;
+  double backward_right_block_min_backward_m = 0.035;
+  double backward_right_block_min_right_m = 0.035;
+  double backward_right_block_release_match_confidence = 0.82;
+  double backward_right_block_release_score = 0.85;
+  double backward_right_block_release_inlier = 0.90;
   bool debug = false;                     // 디버그 로그 출력 여부
 };
 
@@ -573,6 +579,23 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
       node, "pose_jump_accept_dominance_thresh", cfg.pose_jump_accept_dominance_thresh);
     assign_yaml_if_present(
       node, "pose_jump_accept_cluster_mass_thresh", cfg.pose_jump_accept_cluster_mass_thresh);
+    assign_yaml_if_present(
+      node, "block_backward_right_xy_update", cfg.block_backward_right_xy_update);
+    assign_yaml_if_present(
+      node, "backward_right_block_min_backward_m",
+      cfg.backward_right_block_min_backward_m);
+    assign_yaml_if_present(
+      node, "backward_right_block_min_right_m",
+      cfg.backward_right_block_min_right_m);
+    assign_yaml_if_present(
+      node, "backward_right_block_release_match_confidence",
+      cfg.backward_right_block_release_match_confidence);
+    assign_yaml_if_present(
+      node, "backward_right_block_release_score",
+      cfg.backward_right_block_release_score);
+    assign_yaml_if_present(
+      node, "backward_right_block_release_inlier",
+      cfg.backward_right_block_release_inlier);
     assign_yaml_if_present(node, "debug", cfg.debug);
   } catch (const YAML::Exception &e) {
     throw std::runtime_error(
@@ -741,6 +764,18 @@ LanePFConfig load_lane_pf_config(std::string &config_path)
     std::clamp(cfg.pose_jump_accept_dominance_thresh, 0.0, 1.0);
   cfg.pose_jump_accept_cluster_mass_thresh =
     std::clamp(cfg.pose_jump_accept_cluster_mass_thresh, 0.0, 1.0);
+  if (cfg.backward_right_block_min_backward_m < 0.0) {
+    cfg.backward_right_block_min_backward_m = 0.0;
+  }
+  if (cfg.backward_right_block_min_right_m < 0.0) {
+    cfg.backward_right_block_min_right_m = 0.0;
+  }
+  cfg.backward_right_block_release_match_confidence =
+    std::clamp(cfg.backward_right_block_release_match_confidence, 0.0, 1.0);
+  cfg.backward_right_block_release_score =
+    std::clamp(cfg.backward_right_block_release_score, 0.0, 1.0);
+  cfg.backward_right_block_release_inlier =
+    std::clamp(cfg.backward_right_block_release_inlier, 0.0, 1.0);
 
   return cfg;
 }
@@ -4782,6 +4817,31 @@ private:
         allow_yaw_coast = false;
       }
 
+      double backward_right_delta_forward = 0.0;
+      double backward_right_delta_lateral = 0.0;
+      bool backward_right_block = false;
+      if (cfg_.block_backward_right_xy_update && map_odom_valid_) {
+        const double dx = raw_map_odom_x - map_odom_x_;
+        const double dy = raw_map_odom_y - map_odom_y_;
+        const double cyaw = std::cos(est.yaw);
+        const double syaw = std::sin(est.yaw);
+        backward_right_delta_forward = cyaw * dx + syaw * dy;
+        backward_right_delta_lateral = -syaw * dx + cyaw * dy;
+        const bool pulls_backward_right =
+          (backward_right_delta_forward <= -cfg_.backward_right_block_min_backward_m) &&
+          (backward_right_delta_lateral <= -cfg_.backward_right_block_min_right_m);
+        const bool release_backward_right_block =
+          has_pose_match &&
+          (pose_match_confidence >= cfg_.backward_right_block_release_match_confidence) &&
+          (pose_match_metrics.weighted_score >= cfg_.backward_right_block_release_score) &&
+          (pose_match_metrics.inlier_ratio >= cfg_.backward_right_block_release_inlier);
+        backward_right_block = pulls_backward_right && !release_backward_right_block;
+        if (backward_right_block) {
+          allow_xy_update = false;
+          allow_xy_coast = false;
+        }
+      }
+
       // 상태 요약 로그: 2초마다 핵심 값만 출력
       RCLCPP_INFO_THROTTLE(
         this->get_logger(), *this->get_clock(), 2000,
@@ -4806,12 +4866,22 @@ private:
           jump_hold_active_ ? 1 : 0,
           allow_xy_update ? 1 : 0);
       }
+      if (backward_right_block) {
+        RCLCPP_WARN_THROTTLE(
+          this->get_logger(), *this->get_clock(), 500,
+          "[PF] 오른쪽-후방 XY 보정 차단 fwd=%.3f lat=%.3f 일치=%.2f 인라이어=%.2f 신뢰=%.2f",
+          backward_right_delta_forward,
+          backward_right_delta_lateral,
+          has_pose_match ? pose_match_metrics.weighted_score : -1.0f,
+          has_pose_match ? pose_match_metrics.inlier_ratio : -1.0f,
+          pose_match_confidence);
+      }
 
       // 상세 디버그 (debug: true 일 때만)
       if (cfg_.debug) {
         RCLCPP_INFO_THROTTLE(
           this->get_logger(), *this->get_clock(), 1000,
-          "[gate] fresh=%d recent_xy=%d age=%.3f pts=%d(xy=%d yaw=%d) dom=%.2f(th=%.2f) mass=%.2f(th=%.2f) rms=%.3f(compact=%d th=%.2f) match=%.2f inlier=%.2f cov=%.2f mconf=%.2f(tf=%.2f) jump_xy=%d jump_yaw=%d jc=%d/%d jhold=%d jr=%d weak=%d strong=%d allow_yaw=%d allow_xy=%d coast_yaw=%d coast_xy=%d map_odom_valid=%d",
+          "[gate] fresh=%d recent_xy=%d age=%.3f pts=%d(xy=%d yaw=%d) dom=%.2f(th=%.2f) mass=%.2f(th=%.2f) rms=%.3f(compact=%d th=%.2f) match=%.2f inlier=%.2f cov=%.2f mconf=%.2f(tf=%.2f) jump_xy=%d jump_yaw=%d jc=%d/%d jhold=%d jr=%d weak=%d strong=%d br=%d br_fwd=%.3f br_lat=%.3f allow_yaw=%d allow_xy=%d coast_yaw=%d coast_xy=%d map_odom_valid=%d",
           lane_fresh ? 1 : 0,
           lane_recent_xy ? 1 : 0,
           lane_age,
@@ -4838,6 +4908,9 @@ private:
           jump_release_count_,
           final_weak_block ? 1 : 0,
           strong_match_for_release ? 1 : 0,
+          backward_right_block ? 1 : 0,
+          backward_right_delta_forward,
+          backward_right_delta_lateral,
           allow_yaw_update ? 1 : 0,
           allow_xy_update ? 1 : 0,
           allow_yaw_coast ? 1 : 0,
