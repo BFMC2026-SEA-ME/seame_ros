@@ -69,7 +69,7 @@ LanePFLocalizer:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
   lane_point_min_forward_x: 0.2
   lane_point_max_forward_x: 1.5
-  lane_point_max_abs_lateral_y: 0.28
+  lane_point_max_abs_lateral_y: 0.5
 
   # 정지선 분리 매칭 파라미터
   # stopline_mask_path: mark_stoplines.py 로 생성한 stopline_mask.png 절대 경로.
