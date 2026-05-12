@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import site
 import subprocess
 import sys
 from typing import Optional, Tuple
@@ -19,6 +20,7 @@ from sensor_msgs.msg import Image
 class TRTEngine:
     def __init__(self, engine_path: str):
         try:
+            self._remove_user_site()
             import torch
             trt_module = os.environ.get("PERCEPTION3_TRT_MODULE", "auto").strip().lower()
             if trt_module in ("lean", "tensorrt_lean"):
@@ -84,12 +86,27 @@ class TRTEngine:
         self.bindings = None
 
     @staticmethod
+    def _remove_user_site() -> None:
+        try:
+            user_site = site.getusersitepackages()
+        except Exception:
+            return
+        if isinstance(user_site, str):
+            user_sites = {user_site}
+        else:
+            user_sites = set(user_site)
+        sys.path[:] = [path for path in sys.path if path not in user_sites]
+
+    @staticmethod
     def _standard_tensorrt_importable() -> bool:
         try:
+            env = os.environ.copy()
+            env["PYTHONNOUSERSITE"] = "1"
             result = subprocess.run(
                 [sys.executable, "-c", "import torch; import tensorrt"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                env=env,
                 timeout=5.0,
                 check=False,
             )

@@ -1,15 +1,32 @@
 #!/usr/bin/env python3
 import argparse
+import os
+import site
 import subprocess
 import sys
 
 
+def remove_user_site() -> None:
+    try:
+        user_site = site.getusersitepackages()
+    except Exception:
+        return
+    if isinstance(user_site, str):
+        user_sites = {user_site}
+    else:
+        user_sites = set(user_site)
+    sys.path[:] = [path for path in sys.path if path not in user_sites]
+
+
 def standard_tensorrt_importable() -> bool:
     try:
+        env = os.environ.copy()
+        env["PYTHONNOUSERSITE"] = "1"
         result = subprocess.run(
             [sys.executable, "-c", "import tensorrt"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=env,
             timeout=5.0,
             check=False,
         )
@@ -19,6 +36,7 @@ def standard_tensorrt_importable() -> bool:
 
 
 def import_tensorrt(module: str):
+    remove_user_site()
     module = module.strip().lower()
     if module in ("lean", "tensorrt_lean"):
         import tensorrt_lean as trt
