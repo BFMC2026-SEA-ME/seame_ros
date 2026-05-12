@@ -1,7 +1,7 @@
 import sys, os, torch
 sys.path.insert(0, '/opt/ros/humble/lib/python3.10/site-packages')  # 필요시 조정
 
-models_dir = "<perception share>/models"  # 실제 경로로 교체
+models_dir = '/home/team1/cmh/seame_ros/src/perception/models'  # 실제 경로로 교체
 sys.path.insert(0, models_dir)
 from bisenetv2 import BiSeNetV2
 
