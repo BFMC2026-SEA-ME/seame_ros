@@ -20,9 +20,9 @@ class TRTEngine:
         try:
             import torch
             try:
-                import tensorrt_lean as trt
-            except ImportError:
                 import tensorrt as trt
+            except ImportError:
+                import tensorrt_lean as trt
         except Exception as exc:
             raise RuntimeError(f"TensorRT/PyTorch import failed: {exc}") from exc
 
