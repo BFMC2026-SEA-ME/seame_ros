@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import struct
 import sys
 from typing import Optional, Tuple
 
@@ -171,6 +170,7 @@ class BiSeNetTRTLaneNode(Node):
         self.mean = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 3)
         self.std = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(1, 1, 3)
         self.trt_engine: Optional[TRTEngine] = None
+        self.use_fp16 = False
         self.torch = None
         self.model = None
         self._init_inference()
@@ -229,8 +229,10 @@ class BiSeNetTRTLaneNode(Node):
             if k in model_sd and v.shape == model_sd[k].shape
         }
         self.model.load_state_dict(filtered, strict=False)
+        self.model.half()
         self.model.to(self.device)
         self.model.eval()
+        self.use_fp16 = True
 
     def cb_camera_info(self, msg: CameraInfo) -> None:
         if self.cam_ready:
@@ -298,7 +300,8 @@ class BiSeNetTRTLaneNode(Node):
 
         torch = self.torch
         with torch.inference_mode():
-            tensor = torch.from_numpy(x_np).to(self.device, non_blocking=True)
+            dtype = self.torch.float16 if self.use_fp16 else self.torch.float32
+            tensor = self.torch.from_numpy(x_np).to(self.device, dtype=dtype, non_blocking=True)
             logits = self.model(tensor)[0]
             pred = logits.argmax(dim=1)[0].detach().cpu().numpy().astype(np.uint8)
         return pred
@@ -359,8 +362,7 @@ class BiSeNetTRTLaneNode(Node):
         msg.point_step = 12
         msg.row_step = msg.point_step * msg.width
         msg.is_dense = True
-        msg.data = bytearray(
-            b"".join(struct.pack("<fff", float(x), float(y), float(z)) for x, y, z in points))
+        msg.data = bytearray(points.astype(np.float32).tobytes())
         return msg
 
     def cb_image(self, msg: Image) -> None:
