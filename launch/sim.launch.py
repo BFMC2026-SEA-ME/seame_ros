@@ -335,7 +335,7 @@ def generate_launch_description() -> LaunchDescription:
 
     map_image_name = "bfmc_track.pgm"
     config_path = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml")
+        os.path.join(os.path.dirname(__file__), "..", "src", "Params", "sim_config.yaml")
     )
     rviz_config_path = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz")
@@ -352,6 +352,12 @@ def generate_launch_description() -> LaunchDescription:
         "launch",
         "gz_ekf.launch.py",
     )
+    parking_launch_file = os.path.join(
+        get_package_share_directory("bfmc_parking_system"),
+        "launch",
+        "bfmc_parking.launch.py",
+    )
+
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -491,6 +497,12 @@ def generate_launch_description() -> LaunchDescription:
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(gz_ekf_launch_file),
+            launch_arguments={
+                "use_sim_time": LaunchConfiguration("use_sim_time"),
+            }.items(),
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(parking_launch_file),
             launch_arguments={
                 "use_sim_time": LaunchConfiguration("use_sim_time"),
             }.items(),

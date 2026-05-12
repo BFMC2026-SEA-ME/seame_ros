@@ -22,8 +22,11 @@ planning_graphml_path: "src/map/bfmc/track4.graphml"
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
 
-# 91번 path --> random point
-# planning_default_path_file: "src/map/bfmc/precomputed_path_91.csv"
+# 91번 시작 체크포인트 2개 스킵, 167m 
+# planning_default_path_file: "src/map/bfmc/optimal_path1.csv"
+
+# 91번 시작 체크포인트 3개 스킵, 159m 
+# planning_default_path_file: "src/map/bfmc/optimal_path2.csv"
 
 # 회전교차로 
 # planning_default_path_file: "src/map/bfmc/rotary_path.csv" # 로터리 - 고속도로 
@@ -141,9 +144,9 @@ car_L: 0.26
 
 # speed: cmd_vel.linear.x = 0 ~ 50 근처 사용
 # 기본 주행 속도(기본값) - longitudinal command 없을 때 사용
-base_speed: 25.0
+base_speed: 30.0
 # 최소 속도 제한 (너무 느리면 조향 제어가 불안정해질 수 있음)
-min_speed: 20.0
+min_speed: 25.0
 # 최대 속도 제한 (하드웨어/안전 상한)
 max_speed: 50.0
 

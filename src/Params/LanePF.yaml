@@ -69,7 +69,7 @@ LanePFLocalizer:
   # PF correction에 쓰기 전 base_link 기준 lane point 품질 필터.
   lane_point_min_forward_x: 0.2
   lane_point_max_forward_x: 1.5
-  lane_point_max_abs_lateral_y: 0.28
+  lane_point_max_abs_lateral_y: 0.5
 
   # 정지선 분리 매칭 파라미터
   # stopline_mask_path: mark_stoplines.py 로 생성한 stopline_mask.png 절대 경로.
@@ -159,7 +159,7 @@ LanePFLocalizer:
 
   # pose gate / jump 관련 값:
   # PF 추정 pose가 이전 pose에서 얼마나 멀리 점프할 수 있는지 제한한다.
-  pose_gate_dist_m: 0.30    # 0.45 → 0.30: cluster_dist_=0.255m < 차선간격(0.35m), jump_thresh 실효값도 0.30m으로 낮아짐
+  pose_gate_dist_m: 0.40    # 0.45 → 0.30: cluster_dist_=0.255m < 차선간격(0.35m), jump_thresh 실효값도 0.30m으로 낮아짐
   pose_gate_yaw_deg: 30.0
   jump_dist_thresh_m: 0.25  # 실효값 = max(0.25, pose_gate_dist_m) = 0.30m (코드 line 609)
   jump_yaw_thresh_deg: 15.0  # pose가 이전 pose에서 이보다 많이 회전 점프하면 일단 의심한다.
@@ -216,9 +216,9 @@ LanePFLocalizer:
 
   # path_prior_sigma_m / path_prior_mix_base / path_prior_uncertainty_gain:
   # path prior의 폭과 base gain, 그리고 PF가 불확실할 때 gain을 얼마나 더 키울지.
-  path_prior_sigma_m: 0.14
-  path_prior_mix_base: 0.20
-  path_prior_uncertainty_gain: 0.40
+  path_prior_sigma_m: 0.13
+  path_prior_mix_base: 0.18
+  path_prior_uncertainty_gain: 0.42
 
   # path_downsample_stride:
   # path를 내부적으로 몇 점마다 샘플링해 사용할지.
@@ -256,7 +256,7 @@ LanePFLocalizer:
 
   # use_low_confidence_path_recovery:
   # GPS 없이 PF가 path 근처를 벗어나고 match가 약할 때만 약한 path prior로 복구한다.
-  use_low_confidence_path_recovery: true
+  use_low_confidence_path_recovery: false
   low_confidence_path_recovery_match_confidence_max: 0.80  # 0.20 → 0.80: 옆차선 mconf(~0.75)도 counter 누적. else-if 구조라 main block 발동 시 reset 미호출
   low_confidence_path_recovery_min_path_dist_m: 0.20       # 0.0 → 0.20: 경로에서 0.20m+ 떨어진 경우만 트리거. 올바른 차선은 path_dist≈0.05m→필터됨
   low_confidence_path_recovery_required_frames: 3          # 5 → 3: 옆차선 3프레임 연속(~200ms) 후 복구
@@ -293,6 +293,16 @@ LanePFLocalizer:
   pose_jump_accept_min_lane_points: 10
   pose_jump_accept_dominance_thresh: 0.05
   pose_jump_accept_cluster_mass_thresh: 0.55
+
+  # block_backward_right_xy_update:
+  # raw map->odom 보정이 차량 기준 오른쪽-후방으로 당기면 XY update/coast를 막는다.
+  # 좌회전 진입 중 global pose가 오른쪽 뒤로 끌려 옆차선으로 들어가는 케이스 방지용.
+  block_backward_right_xy_update: true
+  backward_right_block_min_backward_m: 0.035
+  backward_right_block_min_right_m: 0.035
+  backward_right_block_release_match_confidence: 0.82
+  backward_right_block_release_score: 0.85
+  backward_right_block_release_inlier: 0.90
 
   # debug:
   # true면 PF 상태와 게이트 조건 관련 로그를 더 자세히 출력한다.

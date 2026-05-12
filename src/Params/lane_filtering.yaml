@@ -26,12 +26,12 @@
     # x는 전방, y는 좌우이다.
     x_min: 0.0
     x_max: 1.8
-    y_min: -0.35 # 오른쪽 (차선 폭 35cm 기준, 옆 차선 제외)
-    y_max: 0.35 # 왼쪽
+    y_min: -0.5 # 오른쪽 (차선 폭 35cm 기준, 옆 차선 제외)
+    y_max: 0.5 # 왼쪽
 
     # bev_width / bev_height:
     # IPM 결과 이미지 크기 [px]. 너무 크면 느려지고, 너무 작으면 디테일이 줄어든다.
-    bev_width: 140
+    bev_width: 280
     bev_height: 360
 
     # x_filter_min / x_filter_max:
