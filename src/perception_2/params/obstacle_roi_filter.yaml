@@ -196,3 +196,46 @@ obstacle_roi_filter:
     tracked_objects_topic: /perception/tracked_objects
     tracked_car_class_id: 12
     tracked_obj_stale_timeout_sec: 1.0
+
+    # --- parking slot occupancy (v6) ---
+    # YOLO CAR + map AABB 기반 10개 슬롯 점유 추적. orchestrator는 /parking/target_slot만
+    # 받아 실행. obstacle_roi_filter가 perception+decision 모두 담당.
+    parking_slot_occupancy_enabled: true
+    parking_slot_min_score: 0.6
+    parking_slot_max_range_m: 3.0
+    # 3중 게이트 누적 시간(초): close-range + FOV + YOLO health 동시 만족 동안 무감지 시간.
+    parking_slot_free_confirm_sec: 1.5
+    parking_slot_observation_window_m: 1.0
+    parking_slot_observation_half_fov_deg: 60.0
+    parking_slot_yolo_max_gap_sec: 0.3
+    # AABB margin (map frame).
+    parking_slot_box_margin_x_m: 0.0
+    parking_slot_box_margin_y_m: 0.05
+    # lifecycle 토픽 (orchestrator가 authoritative).
+    parking_mode_enter_topic: /parking/mode_enter
+    parking_mode_exit_topic: /parking/mode_exit
+    parking_slot_occupancy_topic: /parking/slot_occupancy
+    # target_slot 결정 (Int8, 1..10, latched 1회).
+    parking_target_slot_topic: /parking/target_slot
+    # slot_x_max > ego_x + 마진 인 슬롯만 후보 (slot 의 far edge 기준).
+    # 음수 허용 — camera 가 base_link 뒤에 있어 ego_x 가 slot 을 약간 넘어가도
+    # 관측/주차 feasible 인 경우 마진을 음수로 두면 더 늦게까지 commit 가능.
+    parking_target_slot_min_ahead_m: 0.0
+    parking_target_slot_selection: greedy_first_ahead
+    # 시각화 / 디버그.
+    publish_parking_slot_markers: true
+    parking_slot_marker_topic: /parking/slot_markers
+    publish_parking_slot_debug_event: false
+    # 10개 슬롯 AABB [x_min, y_min, x_max, y_max] (총 40개 float).
+    # 1-indexed 슬롯 #: 홀수=LEFT (y 큰 쪽), 짝수=RIGHT (y 작은 쪽).
+    parking_slot_boxes:
+      [ 9.0474, 1.1104,  9.8223, 1.4804,
+        9.0474, 0.3728,  9.8223, 0.7411,
+        9.8226, 1.1104, 10.5973, 1.4804,
+        9.8223, 0.3728, 10.6080, 0.7411,
+       10.5973, 1.1104, 11.3723, 1.4804,
+       10.6080, 0.3728, 11.3723, 0.7411,
+       11.3723, 1.1104, 12.1677, 1.4804,
+       11.3723, 0.3728, 12.1677, 0.7411,
+       12.1677, 1.1104, 12.9622, 1.4804,
+       12.1677, 0.3728, 12.9622, 0.7411]
