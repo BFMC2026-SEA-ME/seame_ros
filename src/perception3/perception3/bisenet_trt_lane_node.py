@@ -165,6 +165,10 @@ class BiSeNetTRTLaneNode(Node):
         self.target_points = max(1, int(self.declare_parameter("target_points", 150).value))
         self.process_every_n = max(1, int(self.declare_parameter("process_every_n", 1).value))
         self.publish_debug = bool(self.declare_parameter("publish_debug", False).value)
+        self.publish_pointclouds = bool(self.declare_parameter("publish_pointclouds", True).value)
+        self.publish_perspective_masks = bool(
+            self.declare_parameter("publish_perspective_masks", False).value)
+        self.publish_class_map = bool(self.declare_parameter("publish_class_map", False).value)
 
         self.bridge = CvBridge()
         self.frame_count = 0
@@ -189,12 +193,32 @@ class BiSeNetTRTLaneNode(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
         )
-        self.sub_info = self.create_subscription(
-            CameraInfo, "/d455f/d455f/color/camera_info", self.cb_camera_info, qos)
+        self.sub_info = None
+        if self.publish_pointclouds:
+            self.sub_info = self.create_subscription(
+                CameraInfo, "/d455f/d455f/color/camera_info", self.cb_camera_info, qos)
         self.sub_image = self.create_subscription(
             Image, "/d455f/d455f/color/image_raw", self.cb_image, qos)
-        self.pub_lane = self.create_publisher(PointCloud2, "/lane_points_base", 10)
-        self.pub_stopline = self.create_publisher(PointCloud2, "/stopline_points_base", 10)
+        self.pub_lane = (
+            self.create_publisher(PointCloud2, "/lane_points_base", 10)
+            if self.publish_pointclouds else None
+        )
+        self.pub_stopline = (
+            self.create_publisher(PointCloud2, "/stopline_points_base", 10)
+            if self.publish_pointclouds else None
+        )
+        self.pub_mask = (
+            self.create_publisher(Image, "/lane_mask_perspective", 10)
+            if self.publish_perspective_masks else None
+        )
+        self.pub_stopline_mask = (
+            self.create_publisher(Image, "/stopline_mask_perspective", 10)
+            if self.publish_perspective_masks else None
+        )
+        self.pub_class_map = (
+            self.create_publisher(Image, "/lane_segmentation_perspective", 10)
+            if self.publish_class_map else None
+        )
         self.pub_debug = self.create_publisher(Image, "/debug/lane_proj", 10)
 
         mode = "TensorRT" if self.trt_engine is not None else "PyTorch"
@@ -253,7 +277,9 @@ class BiSeNetTRTLaneNode(Node):
         self.camera_height = int(msg.height)
         self._build_projection_lut()
         self.cam_ready = True
-        self.destroy_subscription(self.sub_info)
+        if self.sub_info is not None:
+            self.destroy_subscription(self.sub_info)
+            self.sub_info = None
         self.get_logger().info(
             f"camera_info received: fx={self.fx:.2f} fy={self.fy:.2f} "
             f"size={self.camera_width}x{self.camera_height}")
@@ -416,11 +442,57 @@ class BiSeNetTRTLaneNode(Node):
         msg.data = bytearray(np.ascontiguousarray(points, dtype=np.float32).tobytes())
         return msg
 
+    def _publish_perspective_masks(self, pred: np.ndarray, msg: Image) -> None:
+        if self.pub_mask is None or self.pub_stopline_mask is None:
+            return
+        if pred.shape != (msg.height, msg.width):
+            pred = cv2.resize(pred, (msg.width, msg.height), interpolation=cv2.INTER_NEAREST)
+
+        lane_mask = cv2.compare(pred, 1, cv2.CMP_EQ)
+        stopline_mask = cv2.compare(pred, 2, cv2.CMP_EQ)
+
+        lane_msg = Image()
+        lane_msg.header = msg.header
+        lane_msg.height = msg.height
+        lane_msg.width = msg.width
+        lane_msg.encoding = "mono8"
+        lane_msg.is_bigendian = False
+        lane_msg.step = msg.width
+        lane_msg.data = bytearray(lane_mask.tobytes())
+        self.pub_mask.publish(lane_msg)
+
+        stopline_msg = Image()
+        stopline_msg.header = msg.header
+        stopline_msg.height = msg.height
+        stopline_msg.width = msg.width
+        stopline_msg.encoding = "mono8"
+        stopline_msg.is_bigendian = False
+        stopline_msg.step = msg.width
+        stopline_msg.data = bytearray(stopline_mask.tobytes())
+        self.pub_stopline_mask.publish(stopline_msg)
+
+    def _publish_class_map(self, pred: np.ndarray, msg: Image) -> None:
+        if self.pub_class_map is None:
+            return
+        if pred.shape != (msg.height, msg.width):
+            pred = cv2.resize(pred, (msg.width, msg.height), interpolation=cv2.INTER_NEAREST)
+        pred = np.ascontiguousarray(pred, dtype=np.uint8)
+
+        class_msg = Image()
+        class_msg.header = msg.header
+        class_msg.height = msg.height
+        class_msg.width = msg.width
+        class_msg.encoding = "mono8"
+        class_msg.is_bigendian = False
+        class_msg.step = msg.width
+        class_msg.data = bytearray(pred.tobytes())
+        self.pub_class_map.publish(class_msg)
+
     def cb_image(self, msg: Image) -> None:
         self.frame_count += 1
         if (self.frame_count - 1) % self.process_every_n != 0:
             return
-        if not self.cam_ready:
+        if self.publish_pointclouds and not self.cam_ready:
             if not self.warned_no_camera:
                 self.get_logger().warn("camera_info not received yet; skipping images")
                 self.warned_no_camera = True
@@ -433,6 +505,12 @@ class BiSeNetTRTLaneNode(Node):
             return
 
         pred = self._infer(self._preprocess(image, input_is_rgb))
+        if self.publish_class_map:
+            self._publish_class_map(pred, msg)
+        if self.publish_perspective_masks:
+            self._publish_perspective_masks(pred, msg)
+        if not self.publish_pointclouds:
+            return
         if self.project_lut is None:
             return
 
@@ -450,9 +528,9 @@ class BiSeNetTRTLaneNode(Node):
                 f"lane_pts={lane_points.shape[0]} stop_pts={stop_points.shape[0]}"
             )
 
-        if lane_points.size:
+        if lane_points.size and self.pub_lane is not None:
             self.pub_lane.publish(self._points_to_msg(lane_points, msg.header.stamp))
-        if stop_points.size:
+        if stop_points.size and self.pub_stopline is not None:
             self.pub_stopline.publish(self._points_to_msg(stop_points, msg.header.stamp))
 
         if need_pixels:

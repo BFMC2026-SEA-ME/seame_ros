@@ -21,3 +21,6 @@ bisenet_trt_lane_node:
     target_points: 150
     process_every_n: 1
     publish_debug: false
+    publish_pointclouds: true
+    publish_perspective_masks: false
+    publish_class_map: false

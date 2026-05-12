@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 BiSeNet/TRT 기반 차선 검출을 사용하는 global planning/control launch 파일.
-bisenet_trt_lane_node가 /lane_points_base, /stopline_points_base를 직접 발행한다.
-IPM/HSV/중간 Image 토픽을 사용하지 않는다.
+bisenet_trt_lane_node가 perspective mask를 발행하고, direct_mask_projector가
+IPM 없이 원본 mask 픽셀을 base_link PointCloud2로 직접 투영한다.
 
 Usage:
   ros2 launch seame_ros dl2_global_follow.launch.py [device:=cuda] [use_rviz:=true]
@@ -62,7 +62,7 @@ def _build_runtime_nodes(
                     "Pass planning_manual_start_node_id:=<node_id> instead."
                 ) from exc
 
-    # BiSeNet/TRT 추론 노드: base_link PointCloud2를 직접 발행한다.
+    # BiSeNet/TRT 추론 노드: perspective mask만 발행하고 후처리는 C++ direct projector에 맡긴다.
     bisenet_node = Node(
         package="perception3",
         executable="bisenet_trt_lane_node",
@@ -88,6 +88,28 @@ def _build_runtime_nodes(
             "target_points": 150,
             "process_every_n": ParameterValue(
                 LaunchConfiguration("process_every_n"), value_type=int),
+            "publish_pointclouds": False,
+            "publish_perspective_masks": False,
+            "publish_class_map": True,
+        }],
+    )
+
+    direct_projector = Node(
+        package="perception3_cpp",
+        executable="direct_mask_projector",
+        name="direct_mask_projector",
+        parameters=[{
+            "use_sim_time": use_sim_time,
+            "cam_height": 0.27,
+            "cam_pitch": 0.3735,
+            "cam_x": -0.042,
+            "cam_y": 0.0,
+            "x_min": 0.0,
+            "x_max": 1.5,
+            "y_min": -0.35,
+            "y_max": 0.35,
+            "polar_bins": 120,
+            "target_points": 150,
         }],
     )
 
@@ -180,6 +202,9 @@ def _build_runtime_nodes(
     bisenet_start_delay = float(
         LaunchConfiguration("bisenet_start_delay").perform(context)
     )
+    direct_projector_start_delay = float(
+        LaunchConfiguration("direct_projector_start_delay").perform(context)
+    )
     pf_localizer_start_delay = float(
         LaunchConfiguration("pf_localizer_start_delay").perform(context)
     )
@@ -201,6 +226,10 @@ def _build_runtime_nodes(
                 TimerAction(
                     period=bisenet_start_delay,
                     actions=[bisenet_node],
+                ),
+                TimerAction(
+                    period=direct_projector_start_delay,
+                    actions=[direct_projector],
                 ),
                 TimerAction(
                     period=pf_localizer_start_delay,
@@ -301,6 +330,11 @@ def generate_launch_description() -> LaunchDescription:
             "bisenet_start_delay",
             default_value="0.0",
             description="BiSeNet 노드 시작 딜레이 [s] — 모델 로드 시간 선점용",
+        ),
+        DeclareLaunchArgument(
+            "direct_projector_start_delay",
+            default_value="0.0",
+            description="direct_mask_projector 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
             "pf_localizer_start_delay",
