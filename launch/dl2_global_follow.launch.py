@@ -83,7 +83,7 @@ def _build_runtime_nodes(
         parameters=[{
             "use_sim_time": use_sim_time,
             "cam_height": 0.27,
-            "cam_pitch": 0.3735,
+            "cam_pitch": 0.31,
             "cam_x": -0.042,
             "cam_y": 0.0,
             "x_min": 0.0,
