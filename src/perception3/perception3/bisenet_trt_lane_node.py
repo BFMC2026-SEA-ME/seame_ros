@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from typing import Optional, Tuple
 
@@ -19,9 +20,16 @@ class TRTEngine:
     def __init__(self, engine_path: str):
         try:
             import torch
-            try:
+            trt_module = os.environ.get("PERCEPTION3_TRT_MODULE", "auto").strip().lower()
+            if trt_module in ("lean", "tensorrt_lean"):
+                import tensorrt_lean as trt
+            elif trt_module in ("standard", "tensorrt"):
+                if not self._standard_tensorrt_importable():
+                    raise RuntimeError("standard TensorRT import failed in a subprocess")
                 import tensorrt as trt
-            except ImportError:
+            elif self._standard_tensorrt_importable():
+                import tensorrt as trt
+            else:
                 import tensorrt_lean as trt
         except Exception as exc:
             raise RuntimeError(f"TensorRT/PyTorch import failed: {exc}") from exc
@@ -74,6 +82,20 @@ class TRTEngine:
         self.input_tensor = None
         self.output_tensor = None
         self.bindings = None
+
+    @staticmethod
+    def _standard_tensorrt_importable() -> bool:
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", "import torch; import tensorrt"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5.0,
+                check=False,
+            )
+        except Exception:
+            return False
+        return result.returncode == 0
 
     def _torch_dtype(self, trt_dtype):
         trt = self.trt

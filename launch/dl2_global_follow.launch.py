@@ -36,6 +36,12 @@ def _build_runtime_nodes(
     use_sim_time = LaunchConfiguration("use_sim_time")
     use_rviz = LaunchConfiguration("use_rviz")
     device = LaunchConfiguration("device").perform(context).strip()
+    repo_root = Path(__file__).resolve().parent.parent
+    install_prefix = str(repo_root / "install")
+    clean_ld_library_path = ":".join(
+        path for path in os.environ.get("LD_LIBRARY_PATH", "").split(":")
+        if path and not path.startswith(install_prefix)
+    )
 
     planning_mode = LaunchConfiguration("planning_mode").perform(context).strip().lower()
     use_gps = _parse_bool(LaunchConfiguration("use_gps").perform(context))
@@ -74,6 +80,10 @@ def _build_runtime_nodes(
             "publish_perspective_masks": False,
             "publish_class_map": True,
         }],
+        additional_env={
+            "LD_LIBRARY_PATH": clean_ld_library_path,
+            "PERCEPTION3_TRT_MODULE": "standard",
+        },
     )
 
     direct_projector = Node(
