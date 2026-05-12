@@ -1,0 +1,23 @@
+bisenet_trt_lane_node:
+  ros__parameters:
+    engine_path: ""
+    model_path: ""
+    n_classes: 3
+    model_width: 640
+    model_height: 352
+    device: "cuda"
+
+    cam_height: 0.27
+    cam_pitch: 0.3735
+    cam_x: -0.042
+    cam_y: 0.0
+
+    x_min: 0.0
+    x_max: 1.5
+    y_min: -0.35
+    y_max: 0.35
+
+    polar_bins: 120
+    target_points: 150
+    process_every_n: 1
+    publish_debug: false
