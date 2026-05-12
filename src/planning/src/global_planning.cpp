@@ -674,59 +674,26 @@ public:
       prepare_default_mode_entry_resolution();
     }
 
-    RCLCPP_INFO(get_logger(), "global_planning node started.");
-    RCLCPP_INFO(get_logger(), "planning_mode=%s",
-                planning_mode_str_.c_str());
-    if (planning_mode_ == PlanningMode::Parking) {
-      RCLCPP_INFO(get_logger(), "planning_mode=parking: parking mode active.");
-    }
+    RCLCPP_INFO(get_logger(), "[플래닝] 노드 시작 | 모드=%s 시작노드=%s 목표노드=%s",
+                planning_mode_str_.c_str(), start_node_id_.c_str(), goal_node_id_.c_str());
     if (planning_mode_ != PlanningMode::ClickNode) {
-      RCLCPP_INFO(get_logger(), "default_path_file=%s frame=%s",
-                  default_path_file_.c_str(),
-                  default_path_frame_.empty() ? FRAME_ID.c_str() : default_path_frame_.c_str());
-      if (!parking_path_file_.empty()) {
-        RCLCPP_INFO(get_logger(), "parking_path_file=%s", parking_path_file_.c_str());
-      }
+      RCLCPP_INFO(get_logger(), "[플래닝] 경로파일=%s",
+                  default_path_file_.c_str());
     }
-    if (!initial_load_ok) {
-      RCLCPP_WARN(get_logger(), "Initial path load failed. Retry timer will keep trying.");
-    }
-    RCLCPP_INFO(get_logger(), "GraphML: %s", graphml_path_.c_str());
-    RCLCPP_INFO(get_logger(), "Publish: %s, %s (frame=%s)",
-                GLOBAL_PATH_TOPIC.c_str(), CONTROL_PATH_TOPIC.c_str(), FRAME_ID.c_str());
-    RCLCPP_INFO(get_logger(), "Subscribe: /planning/locked_obstacle_state (in-process patch). Publish: /zone_states (5-zone owner).");
-    RCLCPP_INFO(get_logger(), "Start=%s Goal=%s resample_ds=%.3f",
-                start_node_id_.c_str(), goal_node_id_.c_str(), RESAMPLE_DS);
     RCLCPP_INFO(
       get_logger(),
-      "Path smoothing: method=%s iterations=%d spline_ds=%.3f alpha=%.2f path_file_apply=%s",
-      smoothing_method_.c_str(),
-      smoothing_iterations_,
-      spline_sample_ds_,
-      spline_alpha_,
-      path_file_apply_smoothing_ ? "true" : "false");
-    RCLCPP_INFO(get_logger(),
-                "map->odom: publish=%s use_path_yaw=%s offset=(%.3f,%.3f, yaw=%.3f) map=%s odom=%s",
-                publish_map_odom_tf_ ? "true" : "false",
-                map_odom_use_path_yaw_ ? "true" : "false",
-                map_odom_x_offset_, map_odom_y_offset_, map_odom_yaw_offset_,
-                map_frame_.c_str(), odom_frame_.c_str());
-    RCLCPP_INFO(get_logger(),
-                "planner odom source: odom_topic=%s",
-                odom_topic_.c_str());
-    RCLCPP_INFO(
-      get_logger(),
-      "default entry: use_gps=%s manual_start=%s start_match=%.2f merge_dist=%.2f trim_search=%.2f",
-      use_gps_ ? "true" : "false",
-      manual_start_enabled_ ? "true" : "false",
-      default_start_match_dist_m_,
-      default_connector_merge_dist_m_,
+      "[플래닝] 초기화 설정 | graph=%s use_gps=%d manual_start=%d start_match=%.2f merge=%.2f trim=%.2f",
+      graphml_path_.c_str(), use_gps_ ? 1 : 0, manual_start_enabled_ ? 1 : 0,
+      default_start_match_dist_m_, default_connector_merge_dist_m_,
       default_connector_trim_search_dist_m_);
-    RCLCPP_INFO(get_logger(), "parking mode topics: enter=%s exit=%s",
-                parking_mode_enter_topic_.c_str(), parking_mode_exit_topic_.c_str());
-    RCLCPP_INFO(get_logger(),
-                "Turn constraint: max_turn_deg=%.1f backtrack=%s penalty=%.2f",
-                max_turn_deg_, forbid_backtrack_ ? "true" : "false", turn_penalty_);
+    RCLCPP_INFO(
+      get_logger(),
+      "[플래닝] TF 설정 | map->odom=%d use_path_yaw=%d offset=(%.3f,%.3f,yaw=%.3f)",
+      publish_map_odom_tf_ ? 1 : 0, map_odom_use_path_yaw_ ? 1 : 0,
+      map_odom_x_offset_, map_odom_y_offset_, map_odom_yaw_offset_);
+    if (!initial_load_ok) {
+      RCLCPP_WARN(get_logger(), "[플래닝] 경로 초기 로드 실패. 재시도 타이머 작동 중.");
+    }
   }
 
 private:
@@ -875,14 +842,6 @@ private:
       return false;
     }
 
-    RCLCPP_INFO(get_logger(), "Root name: %s", root->Name() ? root->Name() : "(null)");
-
-    // root child dump
-    for (auto* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
-      RCLCPP_INFO(get_logger(), "root child element: %s (local=%s)",
-                  e->Name(), local_name(e->Name()).c_str());
-    }
-
     // key_id -> attr.name
     std::unordered_map<std::string, std::string> key_attr;
     auto keys = children_by_local(root, "key");
@@ -902,20 +861,12 @@ private:
       }
     }
 
-    RCLCPP_INFO(get_logger(), "key elements=%zu, key_attr(mapped)=%zu", keys.size(), key_attr.size());
-
     // graph
     XMLElement* graph = first_child_by_local(root, "graph");
     if (!graph) {
-      RCLCPP_ERROR(get_logger(), "Cannot find <graph> under root. root=%s", root->Name());
-      // dump again just in case
-      for (auto* e = root->FirstChildElement(); e; e = e->NextSiblingElement()) {
-        RCLCPP_ERROR(get_logger(), "root child: %s", e->Name());
-      }
+      RCLCPP_ERROR(get_logger(), "[플래닝] GraphML에서 <graph> 요소를 찾을 수 없음. root=%s", root->Name());
       return false;
     }
-    RCLCPP_INFO(get_logger(), "Graph element name: %s (local=%s)",
-                graph->Name(), local_name(graph->Name()).c_str());
 
     // clear existing
     nodes_.clear();
@@ -2302,7 +2253,7 @@ private:
           get_logger(),
           *get_clock(),
           3000 /*ms*/,
-          "default mode: waiting for GPS pose on %s before building entry connector.",
+          "[플래닝] GPS pose 대기 중 (%s) — 진입 커넥터 보류",
           gps_topic_.c_str());
       } else {
         RCLCPP_WARN(
@@ -2668,7 +2619,7 @@ private:
     if (planning_mode_ == PlanningMode::Parking) {
       RCLCPP_INFO_THROTTLE(
         get_logger(), *get_clock(), 1000,
-        "publish_control_path_now: skipped while parking mode owns /control_path");
+        "[플래닝] 주차 모드 — /control_path 발행 스킵");
       return;
     }
 
@@ -2678,7 +2629,7 @@ private:
     // cached_path_이라 CSV 시작점으로 latch → manual_start 무시되는 회귀 재발.
     if (planning_mode_ == PlanningMode::Default && !default_connector_resolved_) {
       RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
-        "publish_control_path_now: deferred — default_connector_resolved_=false");
+        "[플래닝] 진입 커넥터 미해결 — /control_path 발행 대기 중");
       return;
     }
 
@@ -2836,7 +2787,7 @@ private:
     // 진단: 받은 msg 매번 기록 (throttled)
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 500,
-      "on_locked_obstacle: track_id=%d s_obs=%.2f d_obs=%.2f patch_active=%d in_zone=%d",
+      "[장애물] id=%d s=%.2f d=%.2f patch=%d zone=%d",
       int(msg->track_id), float(msg->s_obs), float(msg->d_obs),
       int(patch_path_active_), int(in_lane_change_zone_));
 
@@ -3082,12 +3033,9 @@ private:
     // 진단: lifecycle tick마다 상태 요약 (1초 throttled)
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 1000,
-      "patch tick: held=%.1fs ego_s=%.2f end_s=%.2f "
-      "base_changed=%d completed=%d lock_valid=%d min_hold=%d reason=%s",
+      "[회피] 경과=%.1fs 위치=%.2f/%.2f 상태=%s",
       held_sec, ego_s, patch_end_s_,
-      int(base_path_changed), int(patch_completed),
-      int(lock_valid_now), int(min_hold_elapsed),
-      reason.empty() ? "ok" : reason.c_str());
+      reason.empty() ? "유지중" : reason.c_str());
 
     if (!reason.empty()) {
       maybe_clear_with_confirm(reason, min_hold_elapsed, now_t);

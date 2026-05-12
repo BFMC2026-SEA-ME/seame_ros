@@ -3118,7 +3118,7 @@ private:
       {
         RCLCPP_WARN(
           this->get_logger(),
-          "lane pointcloud frame is '%s' (expected 'base_link')",
+          "[PF] 차선 포인트 프레임 오류: '%s' (base_link 필요)",
           lane_msg->header.frame_id.c_str());
         warned_lane_frame_ = true;
       }
@@ -3895,7 +3895,7 @@ private:
     {
       RCLCPP_WARN(
         this->get_logger(),
-        "global path frame is '%s' (expected '%s')",
+        "[PF] 경로 프레임 오류: '%s' ('%s' 필요)",
         path_msg->header.frame_id.c_str(),
         cfg_.tf_parent_frame.c_str());
       warned_path_frame_ = true;
@@ -3980,9 +3980,7 @@ private:
     if (!path_cb_first_log) {
       RCLCPP_INFO(
         this->get_logger(),
-        "path_cb first: path_start=(%.3f,%.3f,yaw=%.3f) path_size=%zu "
-        "pf_initialized=%d last_odom_valid=%d path_start_init_done=%d "
-        "map_odom_valid=%d",
+        "[PF] 첫 경로 수신: 시작점=(%.3f,%.3f,yaw=%.3f) 크기=%zu pf초기화=%d odom유효=%d path초기화완료=%d map_odom유효=%d",
         path_start_.x, path_start_.y, path_start_.yaw, path_points_.size(),
         int(particle_filter_.initialized()), int(last_odom_valid_),
         int(path_start_init_done_), int(map_odom_valid_));
@@ -3993,19 +3991,16 @@ private:
       const bool ok = try_init_from_path_start(last_odom_);
       RCLCPP_INFO(
         this->get_logger(),
-        "try_init_from_path_start: ok=%d map_odom=(%.3f,%.3f,yaw=%.3f) "
-        "path_start=(%.3f,%.3f)",
-        int(ok), map_odom_x_, map_odom_y_, map_odom_yaw_,
-        path_start_.x, path_start_.y);
+        "[PF] 경로 시작점으로 초기화: %s map_odom=(%.3f,%.3f,yaw=%.3f)",
+        ok ? "성공" : "실패", map_odom_x_, map_odom_y_, map_odom_yaw_);
     } else {
       RCLCPP_INFO_THROTTLE(
         this->get_logger(),
         *this->get_clock(),
         3000,
-        "path_cb: skip try_init — pf_initialized=%d last_odom_valid=%d "
-        "(pose will NOT reset to path_start=(%.3f,%.3f))",
+        "[PF] 초기화 스킵 — pf초기화=%d odom유효=%d path초기화완료=%d map_odom유효=%d (경로 시작점으로 리셋 안 함)",
         int(particle_filter_.initialized()), int(last_odom_valid_),
-        path_start_.x, path_start_.y);
+        int(path_start_init_done_), int(map_odom_valid_));
     }
     if (last_path_nearest_idx_ < 0) {
       last_path_nearest_idx_ = 0;
@@ -4285,7 +4280,7 @@ private:
     if (!warned_odom_frame_ && odom_msg.header.frame_id != "odom") {
       RCLCPP_WARN(
         this->get_logger(),
-        "odom frame is '%s' (expected 'odom')",
+        "[PF] odom 프레임 오류: '%s' ('odom' 필요)",
         odom_msg.header.frame_id.c_str());
       warned_odom_frame_ = true;
     }
@@ -4790,7 +4785,7 @@ private:
       // 상태 요약 로그: 2초마다 핵심 값만 출력
       RCLCPP_INFO_THROTTLE(
         this->get_logger(), *this->get_clock(), 2000,
-        "[PF] pts=%d match=%.2f inlier=%.2f mconf=%.2f allow_xy=%d allow_yaw=%d jhold=%d",
+        "[PF] 포인트=%d 일치=%.2f 인라이어=%.2f 신뢰=%.2f xy허용=%d yaw허용=%d 점프홀드=%d",
         last_lane_point_count_,
         has_pose_match ? pose_match_metrics.weighted_score : -1.0f,
         has_pose_match ? pose_match_metrics.inlier_ratio : -1.0f,
@@ -4803,7 +4798,7 @@ private:
       if (final_weak_block || jump_hold_active_) {
         RCLCPP_WARN_THROTTLE(
           this->get_logger(), *this->get_clock(), 500,
-          "[PF] BLOCKED match=%.2f inlier=%.2f mconf=%.2f weak=%d jhold=%d allow_xy=%d",
+          "[PF] 블록 일치=%.2f 인라이어=%.2f 신뢰=%.2f weak=%d 점프홀드=%d xy허용=%d",
           has_pose_match ? pose_match_metrics.weighted_score : -1.0f,
           has_pose_match ? pose_match_metrics.inlier_ratio : -1.0f,
           pose_match_confidence,

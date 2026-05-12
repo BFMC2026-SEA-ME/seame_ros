@@ -130,10 +130,9 @@ GlobalControlNode::GlobalControlNode()
   if (control_debug_logs_) {
     RCLCPP_INFO(
       get_logger(),
-      "GlobalControl node ready | path=%s pose=%s long_cmd=%s parking_long_cmd=%s ackermann_cmd=%s | Ld=%.2f wheelbase=%.2f v=%.2f",
-      path_topic_.c_str(), pose_topic_.c_str(), longitudinal_cmd_topic_.c_str(),
-      parking_longitudinal_cmd_topic_.c_str(), cmd_topic_.c_str(),
-      min_lookahead_, car_L, base_speed_);
+      "[제어] 노드 시작 | path=%s pose=%s Ld=%.2f~%.2f 휠베이스=%.2f 기본속도=%.2f",
+      path_topic_.c_str(), pose_topic_.c_str(),
+      min_lookahead_, max_lookahead_, car_L, base_speed_);
   }
 }
 
@@ -234,7 +233,7 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
 
       if (control_debug_logs_) {
         RCLCPP_INFO(get_logger(),
-          "on_path first reseed: idx=%d bootstrap_yaw=%.1fdeg",
+          "[경로] 초기 reseed: idx=%d bootstrap_yaw=%.1f도",
           reseed_idx, bootstrap_yaw_ * 180.0 / M_PI);
       }
     } else if (latest_pose_.has_value()) {
@@ -266,11 +265,9 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
 
   if (control_debug_logs_) {
     RCLCPP_INFO(get_logger(),
-                "on_path: path changed, reseed last_nearest_idx=%d (N=%d, full_search=%d, first=%d, size_changed=%d)",
+                "[경로] 경로 교체: reseed_idx=%d N=%d %s",
                 reseed_idx, N,
-                do_full_search ? 1 : 0,
-                first_path ? 1 : 0,
-                size_changed ? 1 : 0);
+                first_path ? "첫수신" : "크기변경");
   }
 
   if (do_full_search) {
@@ -297,7 +294,7 @@ void GlobalControlNode::on_centerline(const sensor_msgs::msg::PointCloud2::Share
   if (!msg->header.frame_id.empty() && msg->header.frame_id != "base_link") {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 2000,
-      "Ignoring centerline frame '%s'; expected 'base_link'",
+      "[차선] 중심선 프레임 오류: '%s' (base_link 필요)",
       msg->header.frame_id.c_str());
     return;
   }
@@ -1453,7 +1450,7 @@ void GlobalControlNode::on_timer()
       pose.header.frame_id != path.header.frame_id) {
     RCLCPP_ERROR_THROTTLE(
       get_logger(), *get_clock(), 2000,
-      "Pose/path frame mismatch: pose='%s' path='%s'",
+      "[제어] 프레임 불일치로 제어 중단: pose='%s' path='%s'",
       pose.header.frame_id.c_str(),
       path.header.frame_id.c_str());
     return;
@@ -1474,7 +1471,7 @@ void GlobalControlNode::on_timer()
   if (pose.header.stamp.sec == 0 && pose.header.stamp.nanosec == 0) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 2000,
-      "Stopping control: pose stamp is invalid");
+      "[제어] 정지: pose 타임스탬프 이상");
     publish_safe_stop();
     return;
   }
@@ -1483,7 +1480,7 @@ void GlobalControlNode::on_timer()
   if (!std::isfinite(raw_pose_age)) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 2000,
-      "Stopping control: pose age is invalid");
+      "[제어] 정지: pose 나이 계산 불가");
     publish_safe_stop();
     return;
   }
@@ -1492,7 +1489,7 @@ void GlobalControlNode::on_timer()
   if (pose_age > pose_stop_threshold_s_) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000,
-      "Stopping control: pose stale age=%.3f s exceeds stop threshold %.3f s",
+      "[제어] 정지: pose 수신 지연 %.3f초 (한계 %.3f초)",
       pose_age,
       pose_stop_threshold_s_);
     publish_safe_stop();
@@ -1535,7 +1532,7 @@ void GlobalControlNode::on_timer()
       has_bootstrap_yaw_ = false;
       if (control_debug_logs_) {
         RCLCPP_INFO(get_logger(),
-          "bootstrap_yaw disabled: err=%.1fdeg exceeds %.1fdeg",
+          "[제어] bootstrap yaw 해제: 오차 %.1f도 > 허용 %.1f도 (pose_yaw 사용)",
           bootstrap_err * 180.0 / M_PI, kBootstrapMaxErr * 180.0 / M_PI);
       }
     }
@@ -2240,15 +2237,13 @@ void GlobalControlNode::on_timer()
   if (control_debug_logs_) {
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 500,
-      "pose_dbg age=%.3f stale=%d relax=(+%d,+%d) idx=(n=%d,t=%d) Ld=%.3f(v=%.1f)",
-      pose_age,
-      pose_stale ? 1 : 0,
-      extra_adv_limit,
-      extra_tgt_limit,
+      "[주행] idx=(근접%d,목표%d) Ld=%.2f 속도=%.1f pose지연=%.3f초%s",
       last_nearest_idx_,
       last_target_idx_,
       Ld_cmd,
-      prev_speed_cmd_);
+      prev_speed_cmd_,
+      pose_age,
+      pose_stale ? " [지연중]" : "");
   }
 
   if (steer_debug_) {
