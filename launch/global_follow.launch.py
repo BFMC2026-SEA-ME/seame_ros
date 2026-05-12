@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-Launch global planning and control nodes together.
-Usage: ros2 launch <package> global_follow.launch.py [use_rviz:=true] [use_map_odom:=true]
+기존 global_follow.launch.py (img --> hsv --> ipm --> pf )
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, RegisterEventHandler, TimerAction
