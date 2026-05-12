@@ -82,7 +82,6 @@ def _build_runtime_nodes(
         }],
         additional_env={
             "LD_LIBRARY_PATH": clean_ld_library_path,
-            "PYTHONNOUSERSITE": "1",
             "PERCEPTION3_TRT_MODULE": "standard",
         },
     )

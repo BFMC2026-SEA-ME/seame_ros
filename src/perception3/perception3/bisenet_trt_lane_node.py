@@ -20,19 +20,18 @@ from sensor_msgs.msg import Image
 class TRTEngine:
     def __init__(self, engine_path: str):
         try:
-            self._remove_user_site()
             import torch
             trt_module = os.environ.get("PERCEPTION3_TRT_MODULE", "auto").strip().lower()
             if trt_module in ("lean", "tensorrt_lean"):
-                import tensorrt_lean as trt
+                trt = self._import_trt_module("tensorrt_lean")
             elif trt_module in ("standard", "tensorrt"):
                 if not self._standard_tensorrt_importable():
                     raise RuntimeError("standard TensorRT import failed in a subprocess")
-                import tensorrt as trt
+                trt = self._import_trt_module("tensorrt")
             elif self._standard_tensorrt_importable():
-                import tensorrt as trt
+                trt = self._import_trt_module("tensorrt")
             else:
-                import tensorrt_lean as trt
+                trt = self._import_trt_module("tensorrt_lean")
         except Exception as exc:
             raise RuntimeError(f"TensorRT/PyTorch import failed: {exc}") from exc
 
@@ -97,16 +96,36 @@ class TRTEngine:
             user_sites = set(user_site)
         sys.path[:] = [path for path in sys.path if path not in user_sites]
 
+    @classmethod
+    def _import_trt_module(cls, module_name: str):
+        saved_path = list(sys.path)
+        cls._remove_user_site()
+        try:
+            if module_name == "tensorrt":
+                import tensorrt as trt
+            else:
+                import tensorrt_lean as trt
+            return trt
+        finally:
+            sys.path[:] = saved_path
+
     @staticmethod
     def _standard_tensorrt_importable() -> bool:
         try:
-            env = os.environ.copy()
-            env["PYTHONNOUSERSITE"] = "1"
             result = subprocess.run(
-                [sys.executable, "-c", "import torch; import tensorrt"],
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import site, sys; import torch; "
+                        "u=site.getusersitepackages(); "
+                        "us={u} if isinstance(u, str) else set(u); "
+                        "sys.path[:]=[p for p in sys.path if p not in us]; "
+                        "import tensorrt"
+                    ),
+                ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                env=env,
                 timeout=5.0,
                 check=False,
             )
