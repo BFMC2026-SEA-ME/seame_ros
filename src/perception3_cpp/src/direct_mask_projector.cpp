@@ -56,8 +56,8 @@ public:
     x_max_ = declare_parameter<double>("x_max", 1.5);
     y_min_ = declare_parameter<double>("y_min", -0.35);
     y_max_ = declare_parameter<double>("y_max", 0.35);
-    polar_bins_ = std::max(1, declare_parameter<int>("polar_bins", 120));
-    target_points_ = std::max(1, declare_parameter<int>("target_points", 150));
+    polar_bins_ = std::max(1, static_cast<int>(declare_parameter<int>("polar_bins", 120)));
+    target_points_ = std::max(1, static_cast<int>(declare_parameter<int>("target_points", 150)));
 
     point_fields_ = {make_field("x", 0), make_field("y", 4), make_field("z", 8)};
     resize_buffers();
