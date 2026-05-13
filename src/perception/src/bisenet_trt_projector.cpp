@@ -432,12 +432,15 @@ private:
       const double t4 = now_seconds();
       RCLCPP_INFO(
         get_logger(),
-        "profile ms: image=%.1f pre=%.1f infer=%.1f project_publish=%.1f total=%.1f",
+        "profile ms: image=%.1f pre=%.1f infer=%.1f project_publish=%.1f total=%.1f "
+        "lane_pts=%zu stop_pts=%zu",
         (t1 - t0) * 1000.0,
         (t2 - t1) * 1000.0,
         (t3 - t2) * 1000.0,
         (t4 - t3) * 1000.0,
-        (t4 - t0) * 1000.0);
+        (t4 - t0) * 1000.0,
+        lane_points_.size(),
+        stop_points_.size());
     }
   }
 
@@ -500,12 +503,8 @@ private:
     collect_points(lane_valid_, lane_best_, lane_points_);
     collect_points(stop_valid_, stop_best_, stop_points_);
 
-    if (!lane_points_.empty()) {
-      pub_lane_points_->publish(make_cloud(lane_points_, stamp));
-    }
-    if (!stop_points_.empty()) {
-      pub_stopline_points_->publish(make_cloud(stop_points_, stamp));
-    }
+    pub_lane_points_->publish(make_cloud(lane_points_, stamp));
+    pub_stopline_points_->publish(make_cloud(stop_points_, stamp));
   }
 
   void collect_points(
