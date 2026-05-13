@@ -1885,19 +1885,9 @@ public:
       "/d455f/d455f/color/camera_info", qos_sensor,
       std::bind(&IpmLaneDetectionNode::cb_cam_info, this, _1));
 
-    if (use_dl_mask_) {
-      // DL 모드: Python 노드가 발행한 perspective 마스크를 받아 BEV 변환만 수행
-      sub_dl_mask_ = this->create_subscription<sensor_msgs::msg::Image>(
-        "/lane_mask_perspective", 10,
-        std::bind(&IpmLaneDetectionNode::cb_dl_mask, this, _1));
-      RCLCPP_INFO(this->get_logger(), "DL mask mode: subscribing to /lane_mask_perspective");
-    } else {
-      // 기존 HSV 모드
-      sub_image_ = this->create_subscription<sensor_msgs::msg::Image>(
-        "/d455f/d455f/color/image_raw", qos_sensor,
-        std::bind(&IpmLaneDetectionNode::cb_image, this, _1));
-      RCLCPP_INFO(this->get_logger(), "HSV mode: subscribing to /d455f/d455f/color/image_raw");
-    }
+    sub_image_ = this->create_subscription<sensor_msgs::msg::Image>(
+      "/d455f/d455f/color/image_raw", qos_sensor,
+      std::bind(&IpmLaneDetectionNode::cb_image, this, _1));
 
     // lane points base는 카메라 프레임 기준으로 x,y,z 좌표를 가지는 포인트 클라우드
     pub_lane_base_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/lane_points_base", 10);
@@ -1921,6 +1911,8 @@ public:
     point_fields_[2].offset = 8;
     point_fields_[2].datatype = sensor_msgs::msg::PointField::FLOAT32;
     point_fields_[2].count = 1;
+
+    RCLCPP_INFO(this->get_logger(), "IPM Lane Detection C++ node started (raw image mode).");
   }
 
 private:
@@ -1996,12 +1988,11 @@ private:
     sampler_.set_params(params_);
   }
 
-  // ros 파라미터 정의
+  // ros 파라미터 정의 
   void declare_ros_params()
   {
     config_file_ = this->declare_parameter<std::string>("config_file", default_config_file_path());
     params_.trackbar_debug = this->declare_parameter("trackbar_debug", params_.trackbar_debug);
-    use_dl_mask_ = this->declare_parameter("use_dl_mask", false);
   }
 
   // yaml 파일 읽어오기
@@ -2282,62 +2273,7 @@ private:
       auto center_msg = create_pointcloud2(centerline, msg->header.stamp, "base_link");
       pub_centerline_->publish(center_msg);
     }
-  }
 
-  // DL 모드: Python 노드가 발행한 perspective 마스크를 받아 BEV 변환 후 동일한 파이프라인 실행.
-  void cb_dl_mask(const sensor_msgs::msg::Image::SharedPtr msg)
-  {
-    if (!geometry_.ready()) {
-      return;
-    }
-
-    cv::Mat perspective_mask;
-    try {
-      auto cv_ptr = cv_bridge::toCvCopy(msg, "mono8");
-      perspective_mask = cv_ptr->image;
-    } catch (const cv_bridge::Exception & e) {
-      RCLCPP_ERROR(this->get_logger(), "cv_bridge exception: %s", e.what());
-      return;
-    }
-
-    if (perspective_mask.empty()) {
-      return;
-    }
-
-    // perspective 마스크를 BEV 공간으로 변환
-    cv::Mat bev_mask;
-    geometry_.remap_to_bev(perspective_mask, bev_mask);
-    if (bev_mask.empty()) {
-      return;
-    }
-
-    // 보간으로 생긴 중간값 제거 → 이진 마스크 복원
-    cv::threshold(bev_mask, bev_mask, 127, 255, cv::THRESH_BINARY);
-
-    const auto points = sampler_.sample(bev_mask, geometry_);
-    if (!points.empty()) {
-      auto pc_msg = create_pointcloud2(points, msg->header.stamp, "base_link");
-      pub_lane_base_->publish(pc_msg);
-    }
-
-    const auto centerline = sampler_.centerline_points(points, geometry_);
-    if (!centerline.empty()) {
-      auto center_msg = create_pointcloud2(centerline, msg->header.stamp, "base_link");
-      pub_centerline_->publish(center_msg);
-    }
-
-    if (pub_debug_bev_->get_subscription_count() > 0) {
-      cv::Mat debug_img;
-      cv::cvtColor(bev_mask, debug_img, cv::COLOR_GRAY2BGR);
-      for (const auto & p : centerline) {
-        int row = 0, col = 0;
-        if (geometry_.base_to_bev(p.x, p.y, row, col)) {
-          cv::circle(debug_img, cv::Point(col, row), 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
-        }
-      }
-      auto debug_msg = cv_bridge::CvImage(msg->header, "bgr8", debug_img).toImageMsg();
-      pub_debug_bev_->publish(*debug_msg);
-    }
   }
 
   // cv::Point3f 배열을 PointCloud2 메시지로 패킹한다.
@@ -2374,7 +2310,6 @@ private:
 private:
   IpmLaneParams params_;
   std::string config_file_;
-  bool use_dl_mask_ = false;
   IpmGeometry geometry_;
   LaneMaskExtractor mask_extractor_;
   LanePointSampler sampler_;
@@ -2383,7 +2318,6 @@ private:
 
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr sub_info_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_image_;
-  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_dl_mask_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_lane_base_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_centerline_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_debug_bev_;
