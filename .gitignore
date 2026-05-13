@@ -71,6 +71,7 @@ CLAUDE.md
 Research/
 
 #object detection model
-src/perception_2/model/CLAUDE.md
+src/perception_2/model/
+CLAUDE.md
 *.rviz
 rviz/global_follow.rviz
