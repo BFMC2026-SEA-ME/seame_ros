@@ -39,9 +39,6 @@ def _build_runtime_nodes(
     planning_mode = LaunchConfiguration("planning_mode").perform(context).strip().lower()
     use_gps = _parse_bool(LaunchConfiguration("use_gps").perform(context))
     manual_start_node_id = LaunchConfiguration("planning_manual_start_node_id").perform(context).strip()
-    serial_port = LaunchConfiguration("serial_port").perform(context)
-    baud_rate = int(LaunchConfiguration("baud_rate").perform(context))
-    quality_threshold = int(LaunchConfiguration("quality_threshold").perform(context))
 
     if planning_mode == "default" and not use_gps:
         if not manual_start_node_id:
@@ -201,22 +198,6 @@ def _build_runtime_nodes(
         ),
     ]
 
-    if use_gps:
-        serial_node = Node(
-            package="perception",
-            executable="localization_serial_node.py",
-            name="localization_serial_node",
-            output="screen",
-            parameters=[{
-                "serial_port": serial_port,
-                "baud_rate": baud_rate,
-                "quality_threshold": quality_threshold,
-                "gps_topic": "/gps",
-                "frame_id": "map",
-            }],
-        )
-        delayed_nodes.insert(0, TimerAction(period=0.0, actions=[serial_node]))
-
     launch_remaining_nodes = RegisterEventHandler(
         OnProcessStart(
             target_action=map_making,
@@ -293,21 +274,6 @@ def generate_launch_description() -> LaunchDescription:
         "use_gps",
         default_value="false",
         description="Enable GPS-assisted localization in lane_pf_localizer",
-    )
-    serial_port_arg = DeclareLaunchArgument(
-        "serial_port",
-        default_value="/dev/ttyUSB0",
-        description="USB serial port for localization device",
-    )
-    baud_rate_arg = DeclareLaunchArgument(
-        "baud_rate",
-        default_value="115200",
-        description="Baud rate for localization serial device",
-    )
-    quality_threshold_arg = DeclareLaunchArgument(
-        "quality_threshold",
-        default_value="30",
-        description="Minimum quality (0-100) to publish GPS pose",
     )
     planning_mode_arg = DeclareLaunchArgument(
         "planning_mode",
@@ -403,9 +369,6 @@ def generate_launch_description() -> LaunchDescription:
         control_start_delay_arg,
         rviz_start_delay_arg,
         use_gps_arg,
-        serial_port_arg,
-        baud_rate_arg,
-        quality_threshold_arg,
         planning_mode_arg,
         # parking parameters
         # ===========================

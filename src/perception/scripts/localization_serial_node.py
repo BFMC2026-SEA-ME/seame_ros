@@ -47,11 +47,12 @@ class LocalizationSerialNode(Node):
         while rclpy.ok():
             try:
                 raw = ser.readline()
+                stamp = self.get_clock().now()  # 수신 직후 타임스탬프
                 if not raw:
                     continue
                 line = raw.decode('utf-8', errors='ignore').strip()
                 if line:
-                    self._process_line(line)
+                    self._process_line(line, stamp)
             except serial.SerialException as e:
                 self.get_logger().error(f'Serial read error: {e}')
                 break
@@ -60,7 +61,7 @@ class LocalizationSerialNode(Node):
 
         ser.close()
 
-    def _process_line(self, line: str):
+    def _process_line(self, line: str, stamp):
         try:
             data = json.loads(line)
         except json.JSONDecodeError:
@@ -81,7 +82,7 @@ class LocalizationSerialNode(Node):
         cov = sigma ** 2
 
         msg = PoseWithCovarianceStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.stamp = stamp.to_msg()
         msg.header.frame_id = self._frame_id
         msg.pose.pose.position.x = float(x)
         msg.pose.pose.position.y = float(y)
