@@ -158,6 +158,7 @@ install(PROGRAMS
   scripts/obstacle_roi_filter.py
   scripts/traffic_light_selector.py
   scripts/path_index_marker.py
+  scripts/crosswalk_zone_boxes_marker.py
 
   DESTINATION lib/${PROJECT_NAME}
 )
