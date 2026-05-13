@@ -2227,6 +2227,21 @@ void GlobalControlNode::on_timer()
     }
   }
 
+  const bool allow_low_longitudinal_cmd =
+    use_longitudinal_cmd &&
+    selected_long_cmd->command == seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE &&
+    requested_speed > 0.0 &&
+    requested_speed < effective_min_speed;
+
+  auto speed_floor_for_requested = [&]() -> double {
+    if (allow_low_longitudinal_cmd) {
+      return requested_speed;
+    }
+    return post_parking_exit_transition
+      ? std::min(effective_min_speed, std::max(0.0, requested_speed))
+      : effective_min_speed;
+  };
+
   double target_v = 0.0;
 
 	  if (reverse_tracking_) {
@@ -2236,9 +2251,7 @@ void GlobalControlNode::on_timer()
 	  } else {
 	    const double speed_floor = parking_reason_override
 	      ? 0.0
-	      : (post_parking_exit_transition
-	          ? std::min(effective_min_speed, std::max(0.0, requested_speed))
-	          : effective_min_speed);
+	      : speed_floor_for_requested();
 	    if (requested_speed > 0.0) {
 	      const double scaled_speed = requested_speed * std::clamp(speed_scale, 0.0, 1.0);
 	      target_v = std::clamp(scaled_speed, speed_floor, max_speed_);
@@ -2265,9 +2278,7 @@ void GlobalControlNode::on_timer()
 	    const double lower = prev_speed_cmd_ - max_down;
 	    const double upper = prev_speed_cmd_ + max_up;
 	    v = std::clamp(filtered_v, lower, upper);
-	    const double speed_floor = post_parking_exit_transition
-	      ? std::min(effective_min_speed, std::max(0.0, requested_speed))
-	      : effective_min_speed;
+	    const double speed_floor = speed_floor_for_requested();
 	    v = std::clamp(v, speed_floor, max_speed_);
 	    prev_speed_cmd_ = v;
 	  }
