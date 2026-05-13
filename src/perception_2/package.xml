@@ -23,6 +23,7 @@
   <depend>vision_msgs</depend>
   <depend>visualization_msgs</depend>
   <depend>seame_msgs</depend>
+  <depend>ament_index_cpp</depend>
   <depend>ament_index_python</depend>
   <depend>launch</depend>
   <depend>launch_ros</depend>

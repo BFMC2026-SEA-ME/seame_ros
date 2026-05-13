@@ -7,7 +7,7 @@
 
 struct YoloFusionConfig
 {
-  std::string engine_path{"/home/seame/bfmc_ws/seame_simulation/src/perception/model/model.engine"};
+  std::string engine_path{"model/object.engine"};
   double score_threshold{0.7};
   double nms_threshold{0.45};
   int top_k{100};

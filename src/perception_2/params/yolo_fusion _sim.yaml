@@ -1,8 +1,7 @@
 /**:
   ros__parameters:
   
-    # engine_path: "/home/dongmin/seame/seame_ros/src/perception_2/model/object.engine"
-    engine_path: "/home/dongmin/seame/seame_simulation/src/perception/model/model.engine"
+    engine_path: "model/object.engine"
     score_threshold: 0.6
     nms_threshold: 0.45
     top_k: 100
@@ -62,4 +61,3 @@
     rough_depth_roi_ratio: 0.5
     rough_depth_lower_percentile: 0.30
     mask_depth_margin_m: 0.0
-

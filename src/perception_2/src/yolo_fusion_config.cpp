@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <sstream>
 
+#include "ament_index_cpp/get_package_share_directory.hpp"
+
 namespace
 {
 
@@ -64,6 +66,15 @@ std::string normalize_depth_repr_mode(std::string mode)
   return "median";
 }
 
+std::string resolve_package_relative_path(const std::string & raw_path)
+{
+  const std::string path = trim_copy(raw_path);
+  if (path.empty() || path.front() == '/') {
+    return path;
+  }
+  return ament_index_cpp::get_package_share_directory("perception_2") + "/" + path;
+}
+
 }  // namespace
 
 YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node)
@@ -76,6 +87,7 @@ YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node)
       cfg.engine_path = engine_path_env;
     }
   }
+  cfg.engine_path = resolve_package_relative_path(cfg.engine_path);
   cfg.score_threshold = node.declare_parameter<double>("score_threshold", cfg.score_threshold);
   cfg.nms_threshold = node.declare_parameter<double>("nms_threshold", cfg.nms_threshold);
   cfg.top_k = node.declare_parameter<int>("top_k", cfg.top_k);

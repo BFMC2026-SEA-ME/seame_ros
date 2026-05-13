@@ -20,6 +20,7 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(vision_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(seame_msgs REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 find_package(CUDA REQUIRED)
 
 set(TENSORRT_ROOT "$ENV{TENSORRT_ROOT}" CACHE PATH "Root directory of TensorRT installation")
@@ -77,6 +78,7 @@ set(PERCEPTION_2_COMMON_DEPENDENCIES
   vision_msgs
   visualization_msgs
   seame_msgs
+  ament_index_cpp
   message_filters
   tf2
   tf2_ros
