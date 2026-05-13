@@ -199,12 +199,10 @@ obstacle_roi_filter:
     # 받아 실행. obstacle_roi_filter가 perception+decision 모두 담당.
     parking_slot_occupancy_enabled: true
     parking_slot_min_score: 0.6
-    parking_slot_max_range_m: 3.0
-    # 3중 게이트 누적 시간(초): close-range + FOV + YOLO health 동시 만족 동안 무감지 시간.
-    parking_slot_free_confirm_sec: 0.5
+    parking_slot_max_range_m: 2.0
+    parking_slot_occupied_confirm_frames: 3
+    parking_slot_free_confirm_frames: 3
     parking_slot_observation_window_m: 1.0
-    parking_slot_observation_half_fov_deg: 40.0
-    parking_slot_yolo_max_gap_sec: 0.3
     # AABB margin (map frame). Negative x margin shrinks the slot box inward.
     parking_slot_box_margin_x_m: -0.05
     parking_slot_box_margin_y_m: 0.05
@@ -212,7 +210,7 @@ obstacle_roi_filter:
     parking_mode_enter_topic: /parking/mode_enter
     parking_mode_exit_topic: /parking/mode_exit
     parking_slot_occupancy_topic: /parking/slot_occupancy
-    # target_slot 결정 (Int8, 1..10, latched 1회).
+    # target_slot 결정 (Int8, 1..10 target, 0 invalidation).
     parking_target_slot_topic: /parking/target_slot
     # ego_x + 이 마진 보다 앞의 슬롯만 후보. 0.18 m/s × 0.15 m → 0.83s 마진(>토픽 지연).
     parking_target_slot_min_ahead_m: -0.15

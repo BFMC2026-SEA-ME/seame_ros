@@ -85,8 +85,8 @@ class BfmcParkingOrchestrator(Node):
         self.create_subscription(Bool, self.sign_topic, self.on_sign, parking_sign_qos)
         self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
         self.create_subscription(Odometry, self.odom_topic, self.on_odom, 10)
-        # /parking/target_slot (Int8, 1..10) — obstacle_roi_filter 가 결정한 슬롯.
-        # latched (TRANSIENT_LOCAL) 로 받는다. parking 모드 동안 1회만 발행됨.
+        # /parking/target_slot (Int8, 0..10) — 0은 현재 target 무효화.
+        # latched (TRANSIENT_LOCAL) 로 받아 parking 진입 전 target 갱신을 허용한다.
         self.create_subscription(
             Int8, self.target_slot_topic, self.on_target_slot, parking_sign_qos
         )
@@ -671,24 +671,71 @@ class BfmcParkingOrchestrator(Node):
         self.current_odom_pose = msg.pose.pose
 
     def on_target_slot(self, msg: Int8):
-        # obstacle_roi_filter v6 가 결정한 슬롯. 1..10. latched 1회만 발행됨.
+        # obstacle_roi_filter v6 가 결정한 슬롯. 1..10, 0은 target invalidation.
         try:
             slot_id = int(msg.data)
         except (TypeError, ValueError):
+            return
+        if slot_id == 0:
+            self._clear_target_slot_from_perception()
             return
         if not (1 <= slot_id <= 10):
             self.get_logger().warn(
                 f"on_target_slot: out-of-range slot_id={slot_id}. ignored."
             )
             return
-        if self.target_slot_id is not None:
-            # 이미 받음. v6 contract 상 재발행은 의도 안 됨.
+        if not self._can_accept_target_slot_update():
+            if self.state in (State.IDLE, State.DONE):
+                return
+            self.get_logger().warn(
+                f"target_slot update ignored in state={self.state.name}: slot {slot_id}"
+            )
             return
+        if self.target_slot_id == slot_id:
+            return
+        prev_slot_id = self.target_slot_id
         self.target_slot_id = slot_id
         self.target_slot_stamp = self.get_clock().now()
+        action = "updated" if prev_slot_id is not None else "received"
         self.get_logger().info(
-            f"target_slot received: slot {slot_id} "
+            f"target_slot {action}: slot {slot_id} "
             f"(row {(slot_id - 1) // 2}, side {'L' if slot_id % 2 == 1 else 'R'})"
+        )
+
+    def _can_accept_target_slot_update(self) -> bool:
+        return self.state in (State.WAIT_SIGN_STOP, State.DRIVE_PARKING_AREA)
+
+    def _can_clear_target_slot_from_perception(self) -> bool:
+        return self.state in (
+            State.WAIT_SIGN_STOP,
+            State.DRIVE_PARKING_AREA,
+            State.DRIVE_FORWARD,
+            State.WAIT_FORWARD_STOP,
+        )
+
+    def _clear_target_slot_from_perception(self):
+        if not self._can_clear_target_slot_from_perception():
+            if self.state in (State.IDLE, State.DONE):
+                return
+            self.get_logger().warn(
+                f"target_slot invalidation ignored in state={self.state.name}"
+            )
+            return
+        if self.target_slot_id is None and self.current_forward_xy is None:
+            return
+        old_slot_id = self.target_slot_id
+        self.target_slot_id = None
+        self.target_slot_stamp = None
+        self.current_idx = -1
+        self.parking_side = "right"
+        if self.state in (State.DRIVE_FORWARD, State.WAIT_FORWARD_STOP):
+            self._clear_forward_target()
+            self.forward_stop_start_time = None
+            self.state = State.DRIVE_PARKING_AREA
+            self.control_pause_pub.publish(Bool(data=False))
+            self.publish_cruise_speed()
+        self.get_logger().warn(
+            f"target_slot invalidated by perception: previous slot {old_slot_id}"
         )
 
     def on_sign(self, msg: Bool):
@@ -729,8 +776,6 @@ class BfmcParkingOrchestrator(Node):
         self.mission_done = False
         self.state = State.DRIVE_PARKING_AREA
         self.current_idx = -1
-        self.target_slot_id = None
-        self.target_slot_stamp = None
         self._clear_forward_target()
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None

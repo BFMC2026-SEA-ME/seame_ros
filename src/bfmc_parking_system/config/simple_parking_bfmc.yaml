@@ -47,7 +47,7 @@ bfmc_parking_orchestrator:
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
-    # v6: obstacle_roi_filter 가 결정한 target_slot (Int8, 1..10, latched).
+    # v6: obstacle_roi_filter 가 결정한 target_slot (Int8, 1..10 target, 0 invalidation).
     target_slot_topic: /parking/target_slot
     longitudinal_cmd_topic: /longitudinal_cmd/parking
     control_pause_topic: /parking/control_pause

@@ -184,15 +184,14 @@ class ObstacleRoiFilterConfig:
 
     # ---- parking slot occupancy (v6) ----
     # YOLO CAR detection + map AABB 매칭으로 10개 슬롯 점유를 추적하고
-    # /parking/target_slot (Int8, latched, 1..10) 를 1회 발행. orchestrator 는
-    # 이 명령만 받아 실행. flag 기본 false → 미설정 yaml 에서 안전 비활성.
+    # /parking/target_slot (Int8, 1..10 target, 0 invalidation) 를 발행.
+    # orchestrator 는 이 명령만 받아 실행. flag 기본 false → 미설정 yaml 에서 안전 비활성.
     parking_slot_occupancy_enabled: bool = False
     parking_slot_min_score: float = 0.6
-    parking_slot_max_range_m: float = 3.0
-    parking_slot_free_confirm_sec: float = 1.5
+    parking_slot_max_range_m: float = 2.5
+    parking_slot_occupied_confirm_frames: int = 2
+    parking_slot_free_confirm_frames: int = 2
     parking_slot_observation_window_m: float = 1.0
-    parking_slot_observation_half_fov_deg: float = 40.0
-    parking_slot_yolo_max_gap_sec: float = 0.3
     parking_slot_box_margin_x_m: float = 0.0
     parking_slot_box_margin_y_m: float = 0.05
     parking_mode_enter_topic: str = "/parking/mode_enter"
@@ -477,14 +476,13 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         parking_slot_occupancy_enabled=bool(gp("parking_slot_occupancy_enabled")),
         parking_slot_min_score=float(gp("parking_slot_min_score")),
         parking_slot_max_range_m=float(gp("parking_slot_max_range_m")),
-        parking_slot_free_confirm_sec=float(gp("parking_slot_free_confirm_sec")),
+        parking_slot_occupied_confirm_frames=int(
+            gp("parking_slot_occupied_confirm_frames")
+        ),
+        parking_slot_free_confirm_frames=int(gp("parking_slot_free_confirm_frames")),
         parking_slot_observation_window_m=float(
             gp("parking_slot_observation_window_m")
         ),
-        parking_slot_observation_half_fov_deg=float(
-            gp("parking_slot_observation_half_fov_deg")
-        ),
-        parking_slot_yolo_max_gap_sec=float(gp("parking_slot_yolo_max_gap_sec")),
         parking_slot_box_margin_x_m=float(gp("parking_slot_box_margin_x_m")),
         parking_slot_box_margin_y_m=float(gp("parking_slot_box_margin_y_m")),
         parking_mode_enter_topic=str(gp("parking_mode_enter_topic")),
@@ -728,16 +726,12 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("parking_slot_min_score must be >= 0")
     if cfg.parking_slot_max_range_m <= 0.0:
         raise ValueError("parking_slot_max_range_m must be > 0")
-    if cfg.parking_slot_free_confirm_sec < 0.0:
-        raise ValueError("parking_slot_free_confirm_sec must be >= 0")
+    if cfg.parking_slot_occupied_confirm_frames <= 0:
+        raise ValueError("parking_slot_occupied_confirm_frames must be > 0")
+    if cfg.parking_slot_free_confirm_frames <= 0:
+        raise ValueError("parking_slot_free_confirm_frames must be > 0")
     if cfg.parking_slot_observation_window_m <= 0.0:
         raise ValueError("parking_slot_observation_window_m must be > 0")
-    if not (0.0 < cfg.parking_slot_observation_half_fov_deg <= 180.0):
-        raise ValueError(
-            "parking_slot_observation_half_fov_deg must be in (0, 180]"
-        )
-    if cfg.parking_slot_yolo_max_gap_sec <= 0.0:
-        raise ValueError("parking_slot_yolo_max_gap_sec must be > 0")
     if cfg.parking_slot_occupancy_enabled:
         for i in range(10):
             x_min, y_min, x_max, y_max = cfg.parking_slot_boxes[4 * i : 4 * i + 4]
