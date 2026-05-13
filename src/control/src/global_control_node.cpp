@@ -1577,6 +1577,7 @@ void GlobalControlNode::on_timer()
   // 기존에는 이 블록이 line ~1842 (steering 계산 이후)에 있었으나,
   // reverse_tracking 판단이 lookahead 계산보다 앞서야 하므로 여기로 이동.
   double requested_speed = parking_mode_active_ ? 0.0 : base_speed_;
+  double longitudinal_target_speed = std::numeric_limits<double>::quiet_NaN();
   auto is_cmd_fresh = [&](const std::optional<rclcpp::Time> & stamp_opt) -> bool {
     if (!stamp_opt.has_value()) return false;
     const double age = (now - stamp_opt.value()).seconds();
@@ -1619,6 +1620,7 @@ void GlobalControlNode::on_timer()
     } else {
       const double target = static_cast<double>(long_cmd.target_speed);
       if (std::isfinite(target)) {
+        longitudinal_target_speed = target;
         requested_speed = target;
       }
     }
@@ -2230,12 +2232,13 @@ void GlobalControlNode::on_timer()
   const bool allow_low_longitudinal_cmd =
     use_longitudinal_cmd &&
     selected_long_cmd->command == seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE &&
-    requested_speed > 0.0 &&
-    requested_speed < effective_min_speed;
+    std::isfinite(longitudinal_target_speed) &&
+    longitudinal_target_speed > 0.0 &&
+    longitudinal_target_speed < effective_min_speed;
 
   auto speed_floor_for_requested = [&]() -> double {
     if (allow_low_longitudinal_cmd) {
-      return requested_speed;
+      return longitudinal_target_speed;
     }
     return post_parking_exit_transition
       ? std::min(effective_min_speed, std::max(0.0, requested_speed))
