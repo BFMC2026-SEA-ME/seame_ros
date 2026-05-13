@@ -8,7 +8,6 @@ C++ Ipm_lane_detector 노드가 이 마스크를 BEV 로 변환해 좌표를 뽑
 """
 
 import sys
-import os
 import numpy as np
 import torch
 import cv2
@@ -17,24 +16,20 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
-from ament_index_python.packages import get_package_share_directory
 
-# perception 패키지 share 디렉토리의 models/ 에서 bisenetv2.py 를 찾는다.
-_models_dir = os.path.join(get_package_share_directory('perception'), 'models')
-sys.path.insert(0, _models_dir)
-from bisenetv2 import BiSeNetV2
+sys.path.insert(0, '/home/seame/lane-detection-dl')
+from model.bisenetv2 import BiSeNetV2
 
 
 class BiSeNetLaneNode(Node):
     def __init__(self):
         super().__init__('bisenet_lane_node')
 
-        _default_model_path = os.path.join(get_package_share_directory('perception'), 'models', 'finetuned.pth')
-        model_path   = self.declare_parameter('model_path', _default_model_path).value
+        model_path   = self.declare_parameter('model_path',   '/home/seame/lane-detection-dl/bisenet-0204.pth').value
         n_classes    = self.declare_parameter('n_classes',    2).value
         model_width  = self.declare_parameter('model_width',  640).value
         model_height = self.declare_parameter('model_height', 352).value  # 32 배수
-        device_str   = self.declare_parameter('device',       'cuda').value
+        device_str   = self.declare_parameter('device',       'cpu').value
 
         self.bridge = CvBridge()
         self.model_size = (model_height, model_width)  # (H, W)
@@ -60,7 +55,6 @@ class BiSeNetLaneNode(Node):
             qos,
         )
         self.pub_mask = self.create_publisher(Image, '/lane_mask_perspective', 10)
-        self.pub_stopline_mask = self.create_publisher(Image, '/stopline_mask_perspective', 10)
 
         self.get_logger().info(
             f'BiSeNet lane node ready  '
@@ -78,15 +72,10 @@ class BiSeNetLaneNode(Node):
         else:
             state_dict = checkpoint
 
-        # shape이 다른 키는 건너뛰어 n_classes 불일치로 인한 crash 방지
-        model_sd = self.model.state_dict()
-        filtered = {k: v for k, v in state_dict.items()
-                    if k in model_sd and v.shape == model_sd[k].shape}
-        skipped = len(state_dict) - len(filtered)
-        self.model.load_state_dict(filtered, strict=False)
+        self.model.load_state_dict(state_dict, strict=False)
         self.model.to(self.device)
         self.model.eval()
-        self.get_logger().info(f'BiSeNet model loaded. (skipped {skipped} mismatched keys)')
+        self.get_logger().info('BiSeNet model loaded.')
 
     def _preprocess(self, bgr: np.ndarray) -> torch.Tensor:
         orig_h, orig_w = bgr.shape[:2]
@@ -115,55 +104,31 @@ class BiSeNetLaneNode(Node):
             outputs = self.model(tensor)
             logits  = outputs[0]
 
-        # argmax → (0=background, 1=lane, 2=stopline)
+        # argmax → (0=background, 1=lane)
         pred = logits.argmax(dim=1)[0].cpu().numpy().astype(np.uint8)
 
         # 원본 크기로 복원
         if pred.shape != (orig_h, orig_w):
             pred = cv2.resize(pred, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
 
-        # class 1(차선)과 class 2(정지선)을 분리 publish.
-        # ipm_lane_detection_model이 각각을 별도 point cloud로 변환해
-        # PF가 차선 맵과 정지선 맵에 독립적으로 매칭한다.
-        lane_mask = (pred == 1).astype(np.uint8) * 255
-        stopline_mask = (pred == 2).astype(np.uint8) * 255
+        # 0/1 → 0/255 (C++ 노드가 uint8 마스크 기준으로 동작)
+        mask = (pred > 0).astype(np.uint8) * 255
 
-        lane_msg = self.bridge.cv2_to_imgmsg(lane_mask, encoding='mono8')
-        lane_msg.header = msg.header
-        self.pub_mask.publish(lane_msg)
-
-        stopline_msg = self.bridge.cv2_to_imgmsg(stopline_mask, encoding='mono8')
-        stopline_msg.header = msg.header
-        self.pub_stopline_mask.publish(stopline_msg)
+        mask_msg = self.bridge.cv2_to_imgmsg(mask, encoding='mono8')
+        mask_msg.header = msg.header
+        self.pub_mask.publish(mask_msg)
 
 
 def main():
-    import signal
-    import threading
-    import os
-
     rclpy.init()
     node = BiSeNetLaneNode()
-    executor = rclpy.executors.SingleThreadedExecutor()
-    executor.add_node(node)
-
-    # spin을 별도 스레드에서 실행: 메인 스레드가 signal을 즉시 처리할 수 있게 함
-    spin_thread = threading.Thread(target=executor.spin, daemon=True)
-    spin_thread.start()
-
-    def _shutdown(sig, frame):
-        executor.shutdown(timeout_sec=1.0)
-        try:
-            node.destroy_node()
-            rclpy.shutdown()
-        except Exception:
-            pass
-        os._exit(0)
-
-    signal.signal(signal.SIGINT, _shutdown)
-    signal.signal(signal.SIGTERM, _shutdown)
-
-    spin_thread.join()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
 
 
 if __name__ == '__main__':
