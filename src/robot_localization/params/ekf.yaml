@@ -13,7 +13,7 @@ ekf_filter_node:
 # The frequency, in Hz, at which the filter will output a position estimate. Note that the filter will not begin
 # computation until it receives at least one message from one of the inputs. It will then run continuously at the
 # frequency specified here, regardless of whether it receives more measurements. Defaults to 30 if unspecified.
-        frequency: 20.0
+        frequency: 30.0
 # [한국어] EKF 출력 주기(Hz). 센서가 늦으면 여기 값을 너무 높게 두지 마세요.
 
 # 최신 measurement 시각까지만 멈추지 않고, 현재 시각까지 한 번 더 예측해서
