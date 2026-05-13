@@ -263,6 +263,7 @@ install(PROGRAMS
   scripts/lab_map_making.py
   scripts/check_engine.py
   scripts/bench_trt.py
+  scripts/dl3_status_monitor.py
   src/bisenet_lane_node.py
   scripts/localization_serial_node.py
   DESTINATION lib/${PROJECT_NAME}

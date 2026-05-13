@@ -58,6 +58,11 @@ def _build_runtime_nodes(
         executable="bisenet_trt_projector",
         name="bisenet_trt_projector",
         output="screen",
+        arguments=[
+            "--ros-args",
+            "--log-level",
+            LaunchConfiguration("perception_log_level"),
+        ],
         parameters=[{
             "use_sim_time": use_sim_time,
             "engine_path": LaunchConfiguration("engine_path"),
@@ -87,6 +92,12 @@ def _build_runtime_nodes(
         package="perception",
         executable="lane_pf_localizer",
         name="LanePFLocalizer",
+        output="screen",
+        arguments=[
+            "--ros-args",
+            "--log-level",
+            LaunchConfiguration("pf_log_level"),
+        ],
         parameters=[{
             "use_sim_time": use_sim_time,
             "use_gps": LaunchConfiguration("use_gps"),
@@ -100,6 +111,11 @@ def _build_runtime_nodes(
         executable="bfmc_map_making.py",
         name="map_making",
         output="screen",
+        arguments=[
+            "--ros-args",
+            "--log-level",
+            LaunchConfiguration("map_log_level"),
+        ],
         parameters=[{
             "image_path": map_image_name,
             "publish_map_to_odom_tf": False,  # map->odom TF는 global_planning에서 publish한다 (map->odom=path start pose)
@@ -120,6 +136,11 @@ def _build_runtime_nodes(
         executable="global_planning",
         name="global_planning_node",
         output="screen",
+        arguments=[
+            "--ros-args",
+            "--log-level",
+            LaunchConfiguration("planning_log_level"),
+        ],
         parameters=[
             patcher_yaml_path,
             lane_change_yaml_path,
@@ -147,6 +168,11 @@ def _build_runtime_nodes(
         executable="global_control_node",
         name="global_control_node",
         output="screen",
+        arguments=[
+            "--ros-args",
+            "--log-level",
+            LaunchConfiguration("control_log_level"),
+        ],
         parameters=[{
             "use_sim_time": use_sim_time,
             "config_file": config_path,
@@ -157,6 +183,24 @@ def _build_runtime_nodes(
             "parking_mode_exit_topic": LaunchConfiguration("planning_parking_mode_exit_topic"),
             "publish_markers": use_rviz,
             "control_debug_logs": LaunchConfiguration("control_debug_logs"),
+        }],
+    )
+
+    status_monitor = Node(
+        package="perception",
+        executable="dl3_status_monitor.py",
+        name="dl3_status_monitor",
+        output="screen",
+        condition=IfCondition(LaunchConfiguration("status_monitor")),
+        arguments=[
+            "--ros-args",
+            "--log-level",
+            LaunchConfiguration("status_log_level"),
+        ],
+        parameters=[{
+            "use_sim_time": use_sim_time,
+            "status_period": ParameterValue(
+                LaunchConfiguration("status_period"), value_type=float),
         }],
     )
 
@@ -180,6 +224,9 @@ def _build_runtime_nodes(
     )
     control_start_delay = float(
         LaunchConfiguration("control_start_delay").perform(context)
+    )
+    status_monitor_start_delay = float(
+        LaunchConfiguration("status_monitor_start_delay").perform(context)
     )
     rviz_start_delay = float(
         LaunchConfiguration("rviz_start_delay").perform(context)
@@ -205,6 +252,10 @@ def _build_runtime_nodes(
                 TimerAction(
                     period=control_start_delay,
                     actions=[control_node],
+                ),
+                TimerAction(
+                    period=status_monitor_start_delay,
+                    actions=[status_monitor],
                 ),
                 TimerAction(
                     period=rviz_start_delay,
@@ -289,6 +340,46 @@ def generate_launch_description() -> LaunchDescription:
             description="Enable non-steer debug/info logs for global_control_node",
         ),
         DeclareLaunchArgument(
+            "perception_log_level",
+            default_value="warn",
+            description="bisenet_trt_projector 로그 레벨",
+        ),
+        DeclareLaunchArgument(
+            "pf_log_level",
+            default_value="warn",
+            description="LanePFLocalizer 로그 레벨",
+        ),
+        DeclareLaunchArgument(
+            "planning_log_level",
+            default_value="warn",
+            description="global_planning_node 로그 레벨",
+        ),
+        DeclareLaunchArgument(
+            "control_log_level",
+            default_value="warn",
+            description="global_control_node 로그 레벨",
+        ),
+        DeclareLaunchArgument(
+            "map_log_level",
+            default_value="warn",
+            description="map_making 로그 레벨",
+        ),
+        DeclareLaunchArgument(
+            "status_monitor",
+            default_value="true",
+            description="dl3_status_monitor 상태 요약 로그 활성화",
+        ),
+        DeclareLaunchArgument(
+            "status_period",
+            default_value="1.0",
+            description="상태 요약 로그 출력 주기 [s]",
+        ),
+        DeclareLaunchArgument(
+            "status_log_level",
+            default_value="info",
+            description="dl3_status_monitor 로그 레벨",
+        ),
+        DeclareLaunchArgument(
             "bisenet_start_delay",
             default_value="0.0",
             description="BiSeNet 노드 시작 딜레이 [s] — 모델 로드 시간 선점용",
@@ -307,6 +398,11 @@ def generate_launch_description() -> LaunchDescription:
             "control_start_delay",
             default_value="8.0",
             description="global_control_node 시작 딜레이 [s]",
+        ),
+        DeclareLaunchArgument(
+            "status_monitor_start_delay",
+            default_value="8.5",
+            description="dl3_status_monitor 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
             "rviz_start_delay",
