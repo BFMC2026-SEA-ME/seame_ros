@@ -139,8 +139,8 @@ obstacle_roi_filter:
     car_lane_hysteresis_m: 0.01
 
     # confirmation / holding
-    stop_confirm_frames: 1
-    crosswalk_confirm_frames: 1
+    stop_confirm_frames: 3
+    crosswalk_confirm_frames: 3
     lane_change_max_hold_sec: 7.0
     mission_event_hold_sec: 0.5
     stop_hold_sec: 3.0
@@ -176,7 +176,7 @@ obstacle_roi_filter:
     # /parking/sign (std_msgs/Bool) oneshot 발행. 미션 노드 트리거용.
     # subscriber QoS: TRANSIENT_LOCAL + RELIABLE + depth=1 (latched)
     parking_sign_topic: /parking/sign
-    parking_sign_confirm_frames: 1
+    parking_sign_confirm_frames: 3
     parking_sign_rearm_on_miss: false
 
     # roi event publish

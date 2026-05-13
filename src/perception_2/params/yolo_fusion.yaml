@@ -2,7 +2,7 @@
   ros__parameters:
   
     engine_path: "model/object.engine"
-    score_threshold: 0.6
+    score_threshold: 0.7
     nms_threshold: 0.45
     top_k: 100
 
