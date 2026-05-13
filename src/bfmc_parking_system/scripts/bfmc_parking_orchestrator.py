@@ -13,7 +13,7 @@ from nav_msgs.msg import Odometry, Path as NavPath
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from seame_msgs.msg import LongitudinalCommand
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Int8, String
 
 
 TARGET_YAW = -3.139
@@ -22,16 +22,17 @@ TARGET_YAW = -3.139
 class State(Enum):
     IDLE = 0
     WAIT_SIGN_STOP = 1
-    DRIVE = 2
-    WAIT_STOP = 3
-    DRIVE_FORWARD = 4
-    WAIT_FORWARD_STOP = 5
-    PARK_IN = 6
-    PARK_IN_ALIGN = 7
-    PARK_IN_POST_MOVE = 8
-    WAIT_PARK_OUT = 9
-    PARK_OUT = 10
-    DONE = 11
+    # DRIVE_PARKING_AREA: parking_sign 수신 후 진입. /parking/target_slot (Int8) 가
+    # 도착할 때까지 parking_target_speed 로 직진. ego_x > parking_area_max_x 면 abort.
+    DRIVE_PARKING_AREA = 2
+    DRIVE_FORWARD = 3
+    WAIT_FORWARD_STOP = 4
+    PARK_IN = 5
+    PARK_IN_ALIGN = 6
+    PARK_IN_POST_MOVE = 7
+    WAIT_PARK_OUT = 8
+    PARK_OUT = 9
+    DONE = 10
 
 
 class BfmcParkingOrchestrator(Node):
@@ -42,23 +43,22 @@ class BfmcParkingOrchestrator(Node):
         self.parking_path_points, self.parking_path_node_ids = self._load_parking_path_points(
             self.parking_path_file
         )
-        self.checkpoints_xy, self.checkpoint_path_indices = self._build_checkpoints()
         self.forward_targets_xy, self.forward_path_indices = self._build_forward_targets()
 
         self.state = State.IDLE
         self.current_map_pose: Optional[Pose] = None
         self.current_odom_pose: Optional[Pose] = None
-        self.current_idx = 0
+        # current_idx 는 target_slot 수신 시 row_idx (= (slot_id-1)//2) 로 set.
+        self.current_idx = -1
+        self.target_slot_id: Optional[int] = None
+        self.target_slot_stamp = None
         self.current_forward_target_idx = -1
         self.current_forward_path_idx = -1
         self.current_forward_xy: Optional[Tuple[float, float]] = None
-        self.stop_start_time = None
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.path_park_in_start_time = None
         self.path_park_out_start_time = None
-        self.detection_result: Optional[str] = None
-        self.detection_stamp = None
         self.parking_side = "right"
         self.park_in_goal_abs: Optional[Tuple[float, float]] = None
         self.park_out_goal_abs: Optional[Tuple[float, float]] = None
@@ -72,8 +72,6 @@ class BfmcParkingOrchestrator(Node):
         self.mission_done = False
         self.parking_mode_active = False
         self.parking_maneuver_active = False
-        self.post_parking_checkpoint_detection_logging = False
-        self.post_parking_logged_checkpoint_indices = set()
 
         self._hardcoded_timer = None
         self._once_timer = None
@@ -87,14 +85,22 @@ class BfmcParkingOrchestrator(Node):
         self.create_subscription(Bool, self.sign_topic, self.on_sign, parking_sign_qos)
         self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
         self.create_subscription(Odometry, self.odom_topic, self.on_odom, 10)
-        self.create_subscription(String, self.detection_topic, self.on_detection, 10)
+        # /parking/target_slot (Int8, 1..10) — obstacle_roi_filter 가 결정한 슬롯.
+        # latched (TRANSIENT_LOCAL) 로 받는다. parking 모드 동안 1회만 발행됨.
+        self.create_subscription(
+            Int8, self.target_slot_topic, self.on_target_slot, parking_sign_qos
+        )
 
         self.longitudinal_cmd_pub = self.create_publisher(
             LongitudinalCommand, self.longitudinal_cmd_topic, 10
         )
         self.control_pause_pub = self.create_publisher(Bool, self.control_pause_topic, 10)
-        self.mode_enter_pub = self.create_publisher(Bool, self.parking_mode_enter_topic, 10)
-        self.mode_exit_pub = self.create_publisher(Bool, self.parking_mode_exit_topic, 10)
+        self.mode_enter_pub = self.create_publisher(
+            Bool, self.parking_mode_enter_topic, parking_sign_qos
+        )
+        self.mode_exit_pub = self.create_publisher(
+            Bool, self.parking_mode_exit_topic, parking_sign_qos
+        )
         self.maneuver_active_pub = self.create_publisher(
             Bool, self.parking_maneuver_active_topic, 10
         )
@@ -109,11 +115,11 @@ class BfmcParkingOrchestrator(Node):
         )
 
         self.get_logger().info(
-            f"bfmc_parking_orchestrator ready: checkpoints={len(self.checkpoints_xy)} "
-            f"stop={self.checkpoint_stop_sec:.1f}s speed={self.checkpoint_target_speed:.1f} "
-            f"reach={self.checkpoint_reach_dist:.2f} metric={self.distance_mode} "
-            f"path_points={len(self.parking_path_points)} forward_targets={len(self.forward_targets_xy)} "
-            f"detection={self.detection_topic}"
+            f"bfmc_parking_orchestrator ready: "
+            f"path_points={len(self.parking_path_points)} "
+            f"forward_targets={len(self.forward_targets_xy)} "
+            f"target_slot_topic={self.target_slot_topic} "
+            f"parking_area_max_x={self.parking_area_max_x:.2f}"
         )
         if self.autostart:
             self.start_mission()
@@ -124,18 +130,13 @@ class BfmcParkingOrchestrator(Node):
             "parking_path_file": "",
             # Do not use [] as default. In ROS 2 Humble + rclpy, empty list can be
             # inferred as BYTE_ARRAY and conflict with INTEGER_ARRAY YAML overrides.
-            "checkpoint_indices": [-1],
             "forward_indices": [-1],
-            # Optional: select checkpoints/forward targets by graph node id
-            # contained in parking_path_file CSV "node_id" column.
-            # Do not use [] as default due to ROS 2 array type inference.
-            "checkpoint_node_ids": [""],
+            # Optional: select forward targets by graph node id contained in
+            # parking_path_file CSV "node_id" column.
             "forward_node_ids": [""],
-            # Optional: select checkpoints/forward targets by x-coordinates.
-            # Each value is matched to nearest parking_path_file point by x,
-            # in non-decreasing path order.
-            # Do not use [] as default due to ROS 2 array type inference.
-            "checkpoint_x_values": [-1.0],
+            # Optional: select forward targets by x-coordinates. Each value is
+            # matched to nearest parking_path_file point by x in non-decreasing
+            # path order.
             "forward_x_values": [-1.0],
             "park_in_path_mode": "shifted_default_path",
             "park_out_path_mode": "reverse_park_in",
@@ -157,8 +158,10 @@ class BfmcParkingOrchestrator(Node):
             "sign_topic": "/parking/sign",
             "map_pose_topic": "/global_pose",
             "odom_topic": "/odometry/filtered",
-            "detection_topic": "/vehicle_detection",
-            "detection_fresh_timeout_sec": 0.3,
+            # /parking/target_slot (Int8, 1..10) — obstacle_roi_filter v6 가 결정.
+            "target_slot_topic": "/parking/target_slot",
+            # ego_x 이 이 값 이상이면 DRIVE_PARKING_AREA 타임아웃 (mission abort).
+            "parking_area_max_x": 13.50,
             "longitudinal_cmd_topic": "/longitudinal_cmd",
             "control_pause_topic": "/parking/control_pause",
             "parking_mode_enter_topic": "/parking/mode_enter",
@@ -167,19 +170,19 @@ class BfmcParkingOrchestrator(Node):
             "succeeded_topic": "/parking/succeeded",
             "command_topic": "/parking/legacy_command",
             "parking_target_speed": 12.0,
-            # Cruise speed for checkpoint/forward driving.
-            # If <= 0.0, parking_target_speed is used.
-            "checkpoint_target_speed": -1.0,
-            # LongitudinalCommand reason for checkpoint/forward cruise.
+            # Cruise speed used during DRIVE_PARKING_AREA / DRIVE_FORWARD. If <= 0
+            # falls back to parking_target_speed.
+            "drive_cruise_speed": -1.0,
+            # LongitudinalCommand reason for drive cruise.
             # Use "none" to avoid parking-specific speed floor/slowdown chain in global_control.
             # Allowed: none | parking
-            "checkpoint_cruise_reason": "none",
+            "drive_cruise_reason": "none",
             "parking_speed_publish_hz": 10.0,
             # When sign is detected, force immediate stop for this duration before
             # entering parking mode/logic. 0.0 disables this pre-stop behavior.
             "sign_stop_sec": 2.0,
-            "checkpoint_reach_dist": 0.10,
-            "checkpoint_stop_sec": 3.0,
+            # Forward target 도달 판정 거리.
+            "forward_reach_dist": 0.10,
             # Stop duration after reaching forward target before hardcoded parking starts.
             "forward_stop_sec": 0.5,
             "distance_mode": "x_only",  # x_only | euclidean
@@ -289,17 +292,6 @@ class BfmcParkingOrchestrator(Node):
             "park_out_final_speed": 0.10,
             "park_out_final_yaw_tol": 0.05,
             "park_out_final_yaw_max_sec": 8.0,
-            "checkpoints": [
-                4.7265,
-                5.2358,
-                -3.139,
-                4.1932,
-                5.2358,
-                -3.139,
-                3.3543,
-                5.2358,
-                -3.139,
-            ],
         }
         for k, v in defaults.items():
             self.declare_parameter(k, v)
@@ -309,20 +301,11 @@ class BfmcParkingOrchestrator(Node):
             self.config_file, str(self.get_parameter("parking_path_file").value).strip()
         )
 
-        self.checkpoint_indices_raw = self._parse_nonnegative_int_list(
-            list(self.get_parameter("checkpoint_indices").value)
-        )
         self.forward_indices_raw = self._parse_nonnegative_int_list(
             list(self.get_parameter("forward_indices").value)
         )
-        self.checkpoint_node_ids_raw = self._parse_nonnegative_int_list(
-            list(self.get_parameter("checkpoint_node_ids").value)
-        )
         self.forward_node_ids_raw = self._parse_nonnegative_int_list(
             list(self.get_parameter("forward_node_ids").value)
-        )
-        self.checkpoint_x_values_raw = self._parse_nonnegative_float_list(
-            list(self.get_parameter("checkpoint_x_values").value)
         )
         self.forward_x_values_raw = self._parse_nonnegative_float_list(
             list(self.get_parameter("forward_x_values").value)
@@ -330,7 +313,8 @@ class BfmcParkingOrchestrator(Node):
         self.sign_topic = str(self.get_parameter("sign_topic").value)
         self.map_pose_topic = str(self.get_parameter("map_pose_topic").value)
         self.odom_topic = str(self.get_parameter("odom_topic").value)
-        self.detection_topic = str(self.get_parameter("detection_topic").value)
+        self.target_slot_topic = str(self.get_parameter("target_slot_topic").value)
+        self.parking_area_max_x = float(self.get_parameter("parking_area_max_x").value)
         self.longitudinal_cmd_topic = str(self.get_parameter("longitudinal_cmd_topic").value)
         self.control_pause_topic = str(self.get_parameter("control_pause_topic").value)
         self.parking_mode_enter_topic = str(self.get_parameter("parking_mode_enter_topic").value)
@@ -340,25 +324,22 @@ class BfmcParkingOrchestrator(Node):
         )
         self.succeeded_topic = str(self.get_parameter("succeeded_topic").value)
         self.command_topic = str(self.get_parameter("command_topic").value)
-        self.detection_fresh_timeout_sec = float(
-            self.get_parameter("detection_fresh_timeout_sec").value
-        )
 
         self.parking_target_speed = float(self.get_parameter("parking_target_speed").value)
-        self.checkpoint_target_speed = float(self.get_parameter("checkpoint_target_speed").value)
-        if self.checkpoint_target_speed <= 0.0:
-            self.checkpoint_target_speed = self.parking_target_speed
-        checkpoint_reason_raw = (
-            str(self.get_parameter("checkpoint_cruise_reason").value).strip().lower()
+        self.drive_cruise_speed = float(self.get_parameter("drive_cruise_speed").value)
+        if self.drive_cruise_speed <= 0.0:
+            self.drive_cruise_speed = self.parking_target_speed
+        drive_reason_raw = (
+            str(self.get_parameter("drive_cruise_reason").value).strip().lower()
         )
-        if checkpoint_reason_raw in ("parking", "park"):
-            self.checkpoint_cruise_reason = LongitudinalCommand.REASON_PARKING
-        elif checkpoint_reason_raw in ("none", "normal", "default", ""):
-            self.checkpoint_cruise_reason = LongitudinalCommand.REASON_NONE
+        if drive_reason_raw in ("parking", "park"):
+            self.drive_cruise_reason = LongitudinalCommand.REASON_PARKING
+        elif drive_reason_raw in ("none", "normal", "default", ""):
+            self.drive_cruise_reason = LongitudinalCommand.REASON_NONE
         else:
-            self.checkpoint_cruise_reason = LongitudinalCommand.REASON_NONE
+            self.drive_cruise_reason = LongitudinalCommand.REASON_NONE
             self.get_logger().warn(
-                f"Unknown checkpoint_cruise_reason='{checkpoint_reason_raw}'. Fallback to 'none'."
+                f"Unknown drive_cruise_reason='{drive_reason_raw}'. Fallback to 'none'."
             )
         self.parking_speed_publish_hz = float(self.get_parameter("parking_speed_publish_hz").value)
         self.park_in_path_mode = str(self.get_parameter("park_in_path_mode").value).strip().lower()
@@ -397,8 +378,7 @@ class BfmcParkingOrchestrator(Node):
         self.use_hardcoded_park_in = bool(self.get_parameter("use_hardcoded_park_in").value)
         self.use_hardcoded_park_out = bool(self.get_parameter("use_hardcoded_park_out").value)
         self.sign_stop_sec = float(self.get_parameter("sign_stop_sec").value)
-        self.checkpoint_reach_dist = float(self.get_parameter("checkpoint_reach_dist").value)
-        self.checkpoint_stop_sec = float(self.get_parameter("checkpoint_stop_sec").value)
+        self.forward_reach_dist = float(self.get_parameter("forward_reach_dist").value)
         self.forward_stop_sec = float(self.get_parameter("forward_stop_sec").value)
         self.distance_mode = str(self.get_parameter("distance_mode").value).strip().lower()
         self.autostart = bool(self.get_parameter("autostart").value)
@@ -459,8 +439,6 @@ class BfmcParkingOrchestrator(Node):
         self.park_out_final_yaw_tol = float(self.get_parameter("park_out_final_yaw_tol").value)
         self.park_out_final_yaw_max_sec = float(self.get_parameter("park_out_final_yaw_max_sec").value)
 
-        self.checkpoints_raw = [float(v) for v in list(self.get_parameter("checkpoints").value)]
-
         if self.distance_mode not in ("x_only", "euclidean"):
             self.get_logger().warn(
                 f"Unknown distance_mode='{self.distance_mode}'. Fallback to 'x_only'."
@@ -492,21 +470,6 @@ class BfmcParkingOrchestrator(Node):
                 candidate = (repo_root / p).resolve()
                 return str(candidate)
         return str(p)
-
-    @staticmethod
-    def _parse_checkpoints(raw: List[float]) -> List[Tuple[float, float]]:
-        if not raw:
-            return []
-        if len(raw) % 3 == 0:
-            stride = 3
-        elif len(raw) % 2 == 0:
-            stride = 2
-        else:
-            return []
-        out: List[Tuple[float, float]] = []
-        for i in range(0, len(raw), stride):
-            out.append((float(raw[i]), float(raw[i + 1])))
-        return out
 
     @staticmethod
     def _parse_nonnegative_int_list(raw: List[object]) -> List[int]:
@@ -677,35 +640,6 @@ class BfmcParkingOrchestrator(Node):
             start_idx = best_idx + 1
         return out
 
-    def _build_checkpoints(self) -> Tuple[List[Tuple[float, float]], List[int]]:
-        if self.parking_path_points:
-            cp_idx = self._resolve_path_indices(self.checkpoint_indices_raw, "checkpoint_indices")
-            if not cp_idx:
-                cp_idx = self._indices_from_node_ids(
-                    self.checkpoint_node_ids_raw, "checkpoint_node_ids"
-                )
-            if not cp_idx:
-                cp_idx = self._indices_from_x_values(
-                    self.checkpoint_x_values_raw, "checkpoint_x_values"
-                )
-
-            if cp_idx:
-                cp_xy: List[Tuple[float, float]] = [self.parking_path_points[i] for i in cp_idx]
-                return cp_xy, cp_idx
-
-            if (
-                self.checkpoint_indices_raw
-                or self.checkpoint_node_ids_raw
-                or self.checkpoint_x_values_raw
-            ):
-                self.get_logger().warn(
-                    "No valid checkpoint_indices/checkpoint_node_ids/checkpoint_x_values found. "
-                    "Fallback to 'checkpoints' coordinates."
-                )
-        cp_xy = self._parse_checkpoints(self.checkpoints_raw)
-        cp_idx = [-1 for _ in cp_xy]
-        return cp_xy, cp_idx
-
     def _build_forward_targets(self) -> Tuple[List[Tuple[float, float]], List[int]]:
         has_forward_cfg = bool(
             self.forward_indices_raw or self.forward_node_ids_raw or self.forward_x_values_raw
@@ -736,9 +670,26 @@ class BfmcParkingOrchestrator(Node):
     def on_odom(self, msg: Odometry):
         self.current_odom_pose = msg.pose.pose
 
-    def on_detection(self, msg: String):
-        self.detection_result = str(msg.data)
-        self.detection_stamp = self.get_clock().now()
+    def on_target_slot(self, msg: Int8):
+        # obstacle_roi_filter v6 가 결정한 슬롯. 1..10. latched 1회만 발행됨.
+        try:
+            slot_id = int(msg.data)
+        except (TypeError, ValueError):
+            return
+        if not (1 <= slot_id <= 10):
+            self.get_logger().warn(
+                f"on_target_slot: out-of-range slot_id={slot_id}. ignored."
+            )
+            return
+        if self.target_slot_id is not None:
+            # 이미 받음. v6 contract 상 재발행은 의도 안 됨.
+            return
+        self.target_slot_id = slot_id
+        self.target_slot_stamp = self.get_clock().now()
+        self.get_logger().info(
+            f"target_slot received: slot {slot_id} "
+            f"(row {(slot_id - 1) // 2}, side {'L' if slot_id % 2 == 1 else 'R'})"
+        )
 
     def on_sign(self, msg: Bool):
         if not msg.data:
@@ -766,25 +717,25 @@ class BfmcParkingOrchestrator(Node):
         self.start_mission()
 
     def start_mission(self):
-        if not self.checkpoints_xy:
-            self.get_logger().error("No valid checkpoints. Mission cannot start.")
+        if not self.forward_targets_xy:
+            self.get_logger().error(
+                "No forward_targets configured. Mission cannot start."
+            )
             return
-
         self._start_drive_mission()
 
     def _start_drive_mission(self):
         self.mission_started = True
         self.mission_done = False
-        self.state = State.DRIVE
-        self.current_idx = self.select_start_checkpoint_index()
+        self.state = State.DRIVE_PARKING_AREA
+        self.current_idx = -1
+        self.target_slot_id = None
+        self.target_slot_stamp = None
         self._clear_forward_target()
-        self.stop_start_time = None
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.path_park_in_start_time = None
         self.path_park_out_start_time = None
-        self.detection_result = None
-        self.detection_stamp = None
         self.parking_side = "right"
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
@@ -794,22 +745,14 @@ class BfmcParkingOrchestrator(Node):
         self._last_park_in_path = None
         self._last_park_in_yaws = None
         self.current_shifted_park_start_row = -1
-        self.post_parking_checkpoint_detection_logging = False
-        self.post_parking_logged_checkpoint_indices.clear()
-
-        if self.current_idx >= len(self.checkpoints_xy):
-            self.get_logger().info("All checkpoints are already behind current position. Mission done.")
-            self.finish_mission(publish_stop=True)
-            return
 
         self._enter_parking_mode_if_needed()
         self.control_pause_pub.publish(Bool(data=False))
         self.publish_cruise_speed()
 
-        tx, ty = self.checkpoints_xy[self.current_idx]
         self.get_logger().info(
-            f"Mission started. target checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} "
-            f"= ({tx:.4f}, {ty:.4f})"
+            f"Mission started -> DRIVE_PARKING_AREA. waiting for {self.target_slot_topic} "
+            f"(parking_area_max_x={self.parking_area_max_x:.2f})"
         )
 
     def finish_mission(self, publish_stop: bool = True):
@@ -827,7 +770,6 @@ class BfmcParkingOrchestrator(Node):
         self._set_parking_maneuver_active(False)
         self.state = State.DONE
         self._clear_forward_target()
-        self.stop_start_time = None
         self.forward_stop_start_time = None
         self.sign_stop_start_time = None
         self.path_park_out_start_time = None
@@ -840,19 +782,18 @@ class BfmcParkingOrchestrator(Node):
         self._last_park_in_path = None
         self._last_park_in_yaws = None
         self.current_shifted_park_start_row = -1
-        self.post_parking_checkpoint_detection_logging = True
-        self.post_parking_logged_checkpoint_indices.clear()
+        self.target_slot_id = None
+        self.target_slot_stamp = None
         self.get_logger().info("Mission complete.")
 
     def on_speed_timer(self):
         if not self.mission_started:
             return
-        if self.state in (State.DRIVE, State.DRIVE_FORWARD):
+        if self.state in (State.DRIVE_PARKING_AREA, State.DRIVE_FORWARD):
             self.publish_cruise_speed()
             return
         if self.state in (
             State.WAIT_SIGN_STOP,
-            State.WAIT_STOP,
             State.WAIT_FORWARD_STOP,
             State.WAIT_PARK_OUT,
         ):
@@ -874,8 +815,6 @@ class BfmcParkingOrchestrator(Node):
             self._publish_longitudinal(float(abs(self.parking_target_speed)))
 
     def on_timer(self):
-        self._log_post_parking_checkpoint_detection_if_needed()
-
         if not self.mission_started:
             return
 
@@ -893,39 +832,44 @@ class BfmcParkingOrchestrator(Node):
             self._start_drive_mission()
             return
 
-        if self.state == State.DRIVE:
-            if self.current_idx >= len(self.checkpoints_xy):
-                self.finish_mission(publish_stop=True)
-                return
-
-            dist = self.distance_to_checkpoint(self.current_idx)
-            if dist is None:
-                return
-            tx, ty = self.checkpoints_xy[self.current_idx]
-
-            if dist <= self.checkpoint_reach_dist:
-                self.get_logger().info(
-                    f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} reached "
-                    f"(target=({tx:.4f}, {ty:.4f}), dist={dist:.3f}) -> stop {self.checkpoint_stop_sec:.1f}s"
+        if self.state == State.DRIVE_PARKING_AREA:
+            # /parking/target_slot 도착 시 row_idx 산출 후 DRIVE_FORWARD 진입.
+            if self.target_slot_id is not None:
+                self.current_idx = (self.target_slot_id - 1) // 2
+                self.parking_side = (
+                    "left" if self.target_slot_id % 2 == 1 else "right"
                 )
-                self.control_pause_pub.publish(Bool(data=False))
-                self.publish_stop_speed()
-                self.state = State.WAIT_STOP
-                self.stop_start_time = self.get_clock().now()
+                if not self._start_forward_drive():
+                    self.get_logger().error(
+                        f"forward target missing for row {self.current_idx}. abort."
+                    )
+                    self.finish_mission(publish_stop=True)
+                return
+
+            # parking_area_max_x 타임아웃 검사.
+            pose = self.pose_for_checks()
+            if pose is not None:
+                ego_x = float(pose.position.x)
+                if ego_x > self.parking_area_max_x:
+                    self.get_logger().warn(
+                        f"DRIVE_PARKING_AREA timeout: ego_x={ego_x:.3f} > "
+                        f"max={self.parking_area_max_x:.3f}. abort."
+                    )
+                    self.finish_mission(publish_stop=True)
             return
 
         if self.state == State.DRIVE_FORWARD:
             if self.current_forward_xy is None:
-                self.get_logger().warn(
-                    "Forward target missing while DRIVE_FORWARD. Skip this checkpoint without parking."
+                self.get_logger().error(
+                    "Forward target missing while DRIVE_FORWARD. abort."
                 )
-                self._advance_to_next_checkpoint("forward_target_missing")
+                self.finish_mission(publish_stop=True)
                 return
             fx, fy = self.current_forward_xy
             dist = self._distance_to_point(fx, fy, use_euclidean=True)
             if dist is None:
                 return
-            reached_by_distance = dist <= self.checkpoint_reach_dist
+            reached_by_distance = dist <= self.forward_reach_dist
             overshot_by_x = self._forward_target_overshot_by_x(fx)
             if reached_by_distance or overshot_by_x:
                 self.state = State.WAIT_FORWARD_STOP
@@ -955,49 +899,6 @@ class BfmcParkingOrchestrator(Node):
             self._start_parking()
             return
 
-        if self.state == State.WAIT_STOP:
-            # Keep global_control active and enforce stop via longitudinal command.
-            self.control_pause_pub.publish(Bool(data=False))
-            self.publish_stop_speed()
-            if self.stop_start_time is None:
-                self.stop_start_time = self.get_clock().now()
-                return
-            elapsed = (self.get_clock().now() - self.stop_start_time).nanoseconds / 1e9
-            if elapsed < self.checkpoint_stop_sec:
-                return
-
-            self.get_logger().info(
-                f"Checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)}: "
-                f"vehicle_detector detect={self._format_detection_for_log()}"
-            )
-            det = self._fresh_normalized_detection()
-            if det == "both":
-                self._advance_to_next_checkpoint("both")
-                return
-
-            if det in ("none", "right"):
-                self.parking_side = "left"
-            elif det == "left":
-                self.parking_side = "right"
-            else:
-                reason = det if det is not None else "unknown"
-                self.get_logger().warn(
-                    f"Checkpoint {self.current_idx + 1}: unsupported detection='{reason}' -> skip"
-                )
-                self._advance_to_next_checkpoint(reason)
-                return
-
-            self.get_logger().info(
-                f"Checkpoint {self.current_idx + 1}: detection={det} -> park side={self.parking_side} "
-                "via forward target"
-            )
-            if not self._start_forward_drive():
-                self.get_logger().warn(
-                    "No valid forward target for this checkpoint. Skip this checkpoint without parking."
-                )
-                self._advance_to_next_checkpoint("forward_target_missing")
-            return
-
         if self.state == State.PARK_IN and self.park_in_goal_abs is not None:
             goal_x, goal_y = self.park_in_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
@@ -1017,29 +918,6 @@ class BfmcParkingOrchestrator(Node):
             elif self._path_park_out_timed_out():
                 self._complete_park_out_after_timeout(dist)
             return
-
-    def _advance_to_next_checkpoint(self, reason: str):
-        self.current_idx += 1
-        self._clear_forward_target()
-        self.stop_start_time = None
-        self.detection_result = None
-        self.detection_stamp = None
-        self.parking_side = "right"
-
-        if self.current_idx >= len(self.checkpoints_xy):
-            self.get_logger().info(f"All checkpoints checked (last decision={reason}).")
-            self.finish_mission(publish_stop=True)
-            return
-
-        self.control_pause_pub.publish(Bool(data=False))
-        self.publish_cruise_speed()
-        self.state = State.DRIVE
-
-        tx, ty = self.checkpoints_xy[self.current_idx]
-        self.get_logger().info(
-            f"Checkpoint decision={reason} -> proceed to checkpoint {self.current_idx + 1}/{len(self.checkpoints_xy)} "
-            f"= ({tx:.4f}, {ty:.4f})"
-        )
 
     def _start_parking(self):
         if self.use_hardcoded_park_in:
@@ -1363,75 +1241,34 @@ class BfmcParkingOrchestrator(Node):
         return bridge_points + points, bridge_yaws + yaws
 
     def _start_forward_drive(self) -> bool:
-        target = self._select_forward_target(self.current_idx)
-        if target is None:
+        # v6: current_idx 는 target_slot 에서 산출된 row_idx. 1:1 매핑.
+        row_idx = self.current_idx
+        if not self.forward_targets_xy or not (
+            0 <= row_idx < len(self.forward_targets_xy)
+        ):
             return False
-        target_list_idx, target_path_idx, (fx, fy) = target
+        fx, fy = self.forward_targets_xy[row_idx]
+        path_idx = (
+            self.forward_path_indices[row_idx]
+            if 0 <= row_idx < len(self.forward_path_indices)
+            else -1
+        )
 
-        self.current_forward_target_idx = target_list_idx
-        self.current_forward_path_idx = target_path_idx
+        self.current_forward_target_idx = row_idx
+        self.current_forward_path_idx = path_idx
         self.current_forward_xy = (fx, fy)
         self.state = State.DRIVE_FORWARD
-        self.stop_start_time = None
         self.forward_stop_start_time = None
-        self.detection_result = None
 
         self.control_pause_pub.publish(Bool(data=False))
         self.publish_cruise_speed()
         self.get_logger().info(
-            f"Checkpoint {self.current_idx + 1}: forward target "
-            f"{target_list_idx + 1}/{len(self.forward_targets_xy)} "
-            f"(path_idx={target_path_idx}, xy=({fx:.4f}, {fy:.4f}))"
+            f"Row {row_idx}: forward target "
+            f"{row_idx + 1}/{len(self.forward_targets_xy)} "
+            f"(path_idx={path_idx}, xy=({fx:.4f}, {fy:.4f}), "
+            f"side={self.parking_side})"
         )
         return True
-
-    def _select_forward_target(
-        self, checkpoint_idx: int
-    ) -> Optional[Tuple[int, int, Tuple[float, float]]]:
-        if not self.forward_targets_xy or not self.forward_path_indices:
-            return None
-
-        # Primary rule: checkpoint idx <-> forward idx one-to-one mapping.
-        if 0 <= checkpoint_idx < len(self.forward_targets_xy):
-            return (
-                checkpoint_idx,
-                self.forward_path_indices[checkpoint_idx],
-                self.forward_targets_xy[checkpoint_idx],
-            )
-
-        current_path_idx = -1
-        if 0 <= checkpoint_idx < len(self.checkpoint_path_indices):
-            current_path_idx = self.checkpoint_path_indices[checkpoint_idx]
-        if current_path_idx < 0:
-            pose = self.pose_for_checks()
-            if pose is not None:
-                current_path_idx = self._nearest_path_index(pose)
-
-        best_k = -1
-        if current_path_idx >= 0:
-            best_delta = float("inf")
-            for k, path_idx in enumerate(self.forward_path_indices):
-                if path_idx < 0:
-                    continue
-                delta = path_idx - current_path_idx
-                if 0 <= delta < best_delta:
-                    best_delta = delta
-                    best_k = k
-
-            if best_k < 0:
-                best_abs = float("inf")
-                for k, path_idx in enumerate(self.forward_path_indices):
-                    if path_idx < 0:
-                        continue
-                    diff = abs(path_idx - current_path_idx)
-                    if diff < best_abs:
-                        best_abs = diff
-                        best_k = k
-
-        if best_k < 0:
-            best_k = min(max(checkpoint_idx, 0), len(self.forward_targets_xy) - 1)
-
-        return best_k, self.forward_path_indices[best_k], self.forward_targets_xy[best_k]
 
     def _clear_forward_target(self):
         self.current_forward_target_idx = -1
@@ -1453,34 +1290,6 @@ class BfmcParkingOrchestrator(Node):
             return
         self.parking_maneuver_active = active
         self.maneuver_active_pub.publish(Bool(data=active))
-
-    def _log_post_parking_checkpoint_detection_if_needed(self):
-        if not self.post_parking_checkpoint_detection_logging:
-            return
-        if self.parking_mode_active:
-            return
-        if not self.checkpoints_xy:
-            return
-
-        pose = self.pose_for_checks()
-        if pose is None:
-            return
-
-        use_euclidean = self.distance_mode == "euclidean"
-        for idx, (tx, ty) in enumerate(self.checkpoints_xy):
-            if idx in self.post_parking_logged_checkpoint_indices:
-                continue
-            dist = self._distance_to_point(tx, ty, use_euclidean=use_euclidean)
-            if dist is None or dist > self.checkpoint_reach_dist:
-                continue
-
-            self.post_parking_logged_checkpoint_indices.add(idx)
-            self.get_logger().info(
-                f"Post-parking checkpoint {idx + 1}/{len(self.checkpoints_xy)} reached "
-                f"(target=({tx:.4f}, {ty:.4f}), dist={dist:.3f}): "
-                f"vehicle_detector detect={self._format_detection_for_log()}"
-            )
-            return
 
     def _on_park_in_complete(self):
         self.publish_stop_speed()
@@ -1945,56 +1754,12 @@ class BfmcParkingOrchestrator(Node):
         self._cancel_hardcoded_timer()
         self._cancel_once_timer()
 
-    @staticmethod
-    def _normalized_detection(raw: Optional[str]) -> Optional[str]:
-        if raw is None:
-            return None
-        txt = str(raw).strip().lower()
-        return txt if txt else None
-
-    def _fresh_normalized_detection(self) -> Optional[str]:
-        det = self._normalized_detection(self.detection_result)
-        if det is None or self.detection_stamp is None:
-            return None
-
-        age = (self.get_clock().now() - self.detection_stamp).nanoseconds / 1e9
-        if age > self.detection_fresh_timeout_sec:
-            self.get_logger().warn(
-                f"Latest detection is stale: det='{det}', age={age:.3f}s "
-                f"> timeout={self.detection_fresh_timeout_sec:.3f}s"
-            )
-            return None
-        return det
-
-    def _format_detection_for_log(self) -> str:
-        det = self._normalized_detection(self.detection_result)
-        if det is None or self.detection_stamp is None:
-            return "unknown (no /vehicle_detection message)"
-
-        age = (self.get_clock().now() - self.detection_stamp).nanoseconds / 1e9
-        freshness = "fresh" if age <= self.detection_fresh_timeout_sec else "stale"
-        return (
-            f"{det} ({freshness}, age={age:.3f}s, "
-            f"timeout={self.detection_fresh_timeout_sec:.3f}s)"
-        )
-
     def _forward_target_overshot_by_x(self, target_x: float) -> bool:
-        if self.current_idx < 0 or self.current_idx >= len(self.checkpoints_xy):
-            return False
-
+        # parking path 는 +x 방향. ego_x >= target_x 면 overshoot.
         pose = self.pose_for_checks()
         if pose is None:
             return False
-
-        start_x = float(self.checkpoints_xy[self.current_idx][0])
-        current_x = float(pose.position.x)
-        direction_x = float(target_x) - start_x
-        if abs(direction_x) < 1e-6:
-            return False
-
-        if direction_x > 0.0:
-            return current_x >= float(target_x)
-        return current_x <= float(target_x)
+        return float(pose.position.x) >= float(target_x)
 
     def pose_for_checks(self) -> Optional[Pose]:
         if self.current_map_pose is not None:
@@ -2005,44 +1770,6 @@ class BfmcParkingOrchestrator(Node):
         if self.current_odom_pose is not None:
             return self.current_odom_pose
         return self.current_map_pose
-
-    def select_start_checkpoint_index(self) -> int:
-        pose = self.pose_for_checks()
-        if pose is None or not self.checkpoints_xy:
-            return 0
-
-        if self.parking_path_points and any(i >= 0 for i in self.checkpoint_path_indices):
-            nearest_path_idx = self._nearest_path_index(pose)
-            if nearest_path_idx >= 0:
-                for k, cp_idx in enumerate(self.checkpoint_path_indices):
-                    if cp_idx >= 0 and cp_idx >= nearest_path_idx:
-                        self.get_logger().info(
-                            f"Start index selected by path order: nearest_path_idx={nearest_path_idx}, "
-                            f"checkpoint_idx={k} (path_idx={cp_idx})"
-                        )
-                        return k
-                self.get_logger().info(
-                    f"Nearest path idx={nearest_path_idx} is past all checkpoint path indices."
-                )
-                return len(self.checkpoints_xy)
-
-        # fallback: nearest checkpoint by configured distance metric
-        px = float(pose.position.x)
-        py = float(pose.position.y)
-        best_i = 0
-        best_d = float("inf")
-        for i, (tx, ty) in enumerate(self.checkpoints_xy):
-            if self.distance_mode == "x_only":
-                d = abs(tx - px)
-            else:
-                d = math.hypot(tx - px, ty - py)
-            if d < best_d:
-                best_d = d
-                best_i = i
-        self.get_logger().info(
-            f"Start index selected by nearest checkpoint: checkpoint_idx={best_i}, dist={best_d:.3f}"
-        )
-        return best_i
 
     def _nearest_path_index(self, pose: Pose) -> int:
         if not self.parking_path_points:
@@ -2091,12 +1818,6 @@ class BfmcParkingOrchestrator(Node):
             idx += 1
         return idx
 
-    def distance_to_checkpoint(self, idx: int) -> Optional[float]:
-        if idx < 0 or idx >= len(self.checkpoints_xy):
-            return None
-        tx, ty = self.checkpoints_xy[idx]
-        return self._distance_to_point(tx, ty, use_euclidean=(self.distance_mode == "euclidean"))
-
     def _distance_to_point(
         self, tx: float, ty: float, use_euclidean: bool = False
     ) -> Optional[float]:
@@ -2113,9 +1834,9 @@ class BfmcParkingOrchestrator(Node):
         msg = LongitudinalCommand()
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.command = LongitudinalCommand.COMMAND_CRUISE
-        msg.reason = int(self.checkpoint_cruise_reason)
+        msg.reason = int(self.drive_cruise_reason)
         msg.highway_mode = False
-        msg.target_speed = float(self.checkpoint_target_speed)
+        msg.target_speed = float(self.drive_cruise_speed)
         self.longitudinal_cmd_pub.publish(msg)
 
     def publish_stop_speed(self):

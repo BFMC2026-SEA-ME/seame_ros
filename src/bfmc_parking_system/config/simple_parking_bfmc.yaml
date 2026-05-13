@@ -3,10 +3,10 @@ bfmc_parking_orchestrator:
     # ============================================================
     # 1. 경로 파일 및 미션 지점
     # ============================================================
-    # checkpoint_x_values / forward_x_values는 노드 번호가 아니라 실제 x 좌표값이다.
+    # forward_x_values: row 별 후진 진입 전 정차 x 좌표. obstacle_roi_filter v6 가
+    # 결정한 target_slot 의 row_idx 와 1:1 매핑되어 사용된다.
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
-    checkpoint_x_values: [8.8455, 9.6345, 10.4235, 11.2125, 12.0015]
     forward_x_values: [10.229, 11.000, 11.857, 12.596, 13.385]
     # forward_x_values: [10.029, 10.800, 11.657, 12.296, 13.185]
 
@@ -47,8 +47,8 @@ bfmc_parking_orchestrator:
     sign_topic: /parking/sign
     map_pose_topic: /global_pose
     odom_topic: /odometry/filtered
-    detection_topic: /vehicle_detection
-    detection_fresh_timeout_sec: 0.5
+    # v6: obstacle_roi_filter 가 결정한 target_slot (Int8, 1..10, latched).
+    target_slot_topic: /parking/target_slot
     longitudinal_cmd_topic: /longitudinal_cmd/parking
     control_pause_topic: /parking/control_pause
     parking_mode_enter_topic: /parking/mode_enter
@@ -62,19 +62,21 @@ bfmc_parking_orchestrator:
     # ============================================================
     parking_target_speed: 18.0
 
-    # Checkpoint/forward cruise speed used by /longitudinal_cmd during parking mode.
-    # In bfmc_sim, ackermann_to_automobile_command uses speed_scale=0.01,
-    # so 30.0 here is about 0.3 m/s at /automobile/command.
-    checkpoint_target_speed: 22.0
+    # DRIVE_PARKING_AREA / DRIVE_FORWARD 의 cruise 속도.
+    # bfmc_sim ackermann_to_automobile_command 에서 speed_scale=0.01 이므로
+    # 22.0 ≒ 0.22 m/s at /automobile/command.
+    drive_cruise_speed: 22.0
 
-    # none: checkpoint/forward cruise will not use parking reason in global_control.
-    # parking: keep previous behavior.
-    checkpoint_cruise_reason: none
+    # none: parking 전용 speed floor/slowdown 우회. parking: 기존 동작.
+    drive_cruise_reason: none
     parking_speed_publish_hz: 10.0
     sign_stop_sec: 0.0
-    checkpoint_reach_dist: 0.03
-    checkpoint_stop_sec: 0.0
+    # forward target 도달 판정 거리.
+    forward_reach_dist: 0.03
     forward_stop_sec: 0.5
+    # DRIVE_PARKING_AREA timeout: ego_x 이 이 값 이상이면 mission abort.
+    # row4 끝 x_max=12.96, forward_x[4]=13.385 보다 약간 큰 값으로 설정.
+    parking_area_max_x: 13.50
     distance_mode: x_only
     autostart: false
     allow_restart: false

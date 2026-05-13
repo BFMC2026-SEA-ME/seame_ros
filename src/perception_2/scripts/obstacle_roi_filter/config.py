@@ -181,6 +181,36 @@ class ObstacleRoiFilterConfig:
     tracked_car_class_id: int = 12
     # tracking_node 메시지가 이 시간 이상 미수신이면 legacy 경로로 fallback.
     tracked_obj_stale_timeout_sec: float = 1.0
+
+    # ---- parking slot occupancy (v6) ----
+    # YOLO CAR detection + map AABB 매칭으로 10개 슬롯 점유를 추적하고
+    # /parking/target_slot (Int8, latched, 1..10) 를 1회 발행. orchestrator 는
+    # 이 명령만 받아 실행. flag 기본 false → 미설정 yaml 에서 안전 비활성.
+    parking_slot_occupancy_enabled: bool = False
+    parking_slot_min_score: float = 0.6
+    parking_slot_max_range_m: float = 3.0
+    parking_slot_free_confirm_sec: float = 1.5
+    parking_slot_observation_window_m: float = 1.0
+    parking_slot_observation_half_fov_deg: float = 40.0
+    parking_slot_yolo_max_gap_sec: float = 0.3
+    parking_slot_box_margin_x_m: float = 0.0
+    parking_slot_box_margin_y_m: float = 0.05
+    parking_mode_enter_topic: str = "/parking/mode_enter"
+    parking_mode_exit_topic: str = "/parking/mode_exit"
+    parking_slot_occupancy_topic: str = "/parking/slot_occupancy"
+    parking_target_slot_topic: str = "/parking/target_slot"
+    # ego_x (base_link) 기준. slot_x_max > ego_x + 이 마진 인 슬롯만 후보.
+    # 음수 허용 (camera 가 base_link 뒤에 있어 ego_x 가 slot 을 약간 넘어가도
+    # 관측/주차 feasible 한 경우 반영).
+    parking_target_slot_min_ahead_m: float = 0.0
+    parking_target_slot_selection: str = "greedy_first_ahead"
+    publish_parking_slot_markers: bool = True
+    parking_slot_marker_topic: str = "/parking/slot_markers"
+    publish_parking_slot_debug_event: bool = False
+    # Default placeholder ([0.0]) — ROS 2 Humble rclpy 는 빈 list 의 type 추론을
+    # 못 하므로 1-element default 가 필요. parking_slot_occupancy_enabled=True 면
+    # validate_config 가 40 원소 (10 박스 × 4 float) 강제.
+    parking_slot_boxes: List[float] = field(default_factory=lambda: [0.0])
     blocking_vehicle_stop_outside_zone_enabled: bool = False
     blocking_suppress_after_lane_change_sec: float = 8.0
     locked_obstacle_timeout_sec: float = 1.0
@@ -225,6 +255,26 @@ def _normalize_int_list(value: Any) -> List[int]:
         return out
     try:
         return [int(value)]
+    except (TypeError, ValueError):
+        return []
+
+
+def _normalize_float_list(value: Any) -> List[float]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        tokens = [t for t in value.replace(",", " ").split() if t]
+        return [float(t) for t in tokens]
+    if isinstance(value, (list, tuple)):
+        out: List[float] = []
+        for v in value:
+            try:
+                out.append(float(v))
+            except (TypeError, ValueError):
+                continue
+        return out
+    try:
+        return [float(value)]
     except (TypeError, ValueError):
         return []
 
@@ -424,6 +474,33 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         tracked_objects_topic=str(gp("tracked_objects_topic")),
         tracked_car_class_id=int(gp("tracked_car_class_id")),
         tracked_obj_stale_timeout_sec=float(gp("tracked_obj_stale_timeout_sec")),
+        parking_slot_occupancy_enabled=bool(gp("parking_slot_occupancy_enabled")),
+        parking_slot_min_score=float(gp("parking_slot_min_score")),
+        parking_slot_max_range_m=float(gp("parking_slot_max_range_m")),
+        parking_slot_free_confirm_sec=float(gp("parking_slot_free_confirm_sec")),
+        parking_slot_observation_window_m=float(
+            gp("parking_slot_observation_window_m")
+        ),
+        parking_slot_observation_half_fov_deg=float(
+            gp("parking_slot_observation_half_fov_deg")
+        ),
+        parking_slot_yolo_max_gap_sec=float(gp("parking_slot_yolo_max_gap_sec")),
+        parking_slot_box_margin_x_m=float(gp("parking_slot_box_margin_x_m")),
+        parking_slot_box_margin_y_m=float(gp("parking_slot_box_margin_y_m")),
+        parking_mode_enter_topic=str(gp("parking_mode_enter_topic")),
+        parking_mode_exit_topic=str(gp("parking_mode_exit_topic")),
+        parking_slot_occupancy_topic=str(gp("parking_slot_occupancy_topic")),
+        parking_target_slot_topic=str(gp("parking_target_slot_topic")),
+        parking_target_slot_min_ahead_m=float(
+            gp("parking_target_slot_min_ahead_m")
+        ),
+        parking_target_slot_selection=str(gp("parking_target_slot_selection")),
+        publish_parking_slot_markers=bool(gp("publish_parking_slot_markers")),
+        parking_slot_marker_topic=str(gp("parking_slot_marker_topic")),
+        publish_parking_slot_debug_event=bool(
+            gp("publish_parking_slot_debug_event")
+        ),
+        parking_slot_boxes=_normalize_float_list(gp("parking_slot_boxes")),
         blocking_vehicle_stop_outside_zone_enabled=bool(
             gp("blocking_vehicle_stop_outside_zone_enabled")
         ),
@@ -632,3 +709,44 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("pose_sync_tolerance_sec must be >= 0")
     if cfg.pose_buffer_sec < 0.0:
         raise ValueError("pose_buffer_sec must be >= 0")
+    if cfg.parking_slot_occupancy_enabled:
+        if len(cfg.parking_slot_boxes) != 40:
+            raise ValueError(
+                "parking_slot_boxes must contain exactly 40 floats "
+                "(10 AABB × [x_min, y_min, x_max, y_max]) "
+                "when parking_slot_occupancy_enabled=True"
+            )
+        for i in range(10):
+            x_min, y_min, x_max, y_max = cfg.parking_slot_boxes[4 * i : 4 * i + 4]
+            if not (x_min < x_max and y_min < y_max):
+                raise ValueError(
+                    f"parking_slot_boxes[{i}] invalid: "
+                    f"need x_min < x_max and y_min < y_max "
+                    f"(got [{x_min}, {y_min}, {x_max}, {y_max}])"
+                )
+    if cfg.parking_slot_min_score < 0.0:
+        raise ValueError("parking_slot_min_score must be >= 0")
+    if cfg.parking_slot_max_range_m <= 0.0:
+        raise ValueError("parking_slot_max_range_m must be > 0")
+    if cfg.parking_slot_free_confirm_sec < 0.0:
+        raise ValueError("parking_slot_free_confirm_sec must be >= 0")
+    if cfg.parking_slot_observation_window_m <= 0.0:
+        raise ValueError("parking_slot_observation_window_m must be > 0")
+    if not (0.0 < cfg.parking_slot_observation_half_fov_deg <= 180.0):
+        raise ValueError(
+            "parking_slot_observation_half_fov_deg must be in (0, 180]"
+        )
+    if cfg.parking_slot_yolo_max_gap_sec <= 0.0:
+        raise ValueError("parking_slot_yolo_max_gap_sec must be > 0")
+    if cfg.parking_slot_occupancy_enabled:
+        for i in range(10):
+            x_min, y_min, x_max, y_max = cfg.parking_slot_boxes[4 * i : 4 * i + 4]
+            if x_min - cfg.parking_slot_box_margin_x_m >= x_max + cfg.parking_slot_box_margin_x_m:
+                raise ValueError(
+                    f"parking_slot_box_margin_x_m too negative for slot {i + 1}"
+                )
+            if y_min - cfg.parking_slot_box_margin_y_m >= y_max + cfg.parking_slot_box_margin_y_m:
+                raise ValueError(
+                    f"parking_slot_box_margin_y_m too negative for slot {i + 1}"
+                )
+    # parking_target_slot_min_ahead_m: 음수 허용 (camera offset 보정).

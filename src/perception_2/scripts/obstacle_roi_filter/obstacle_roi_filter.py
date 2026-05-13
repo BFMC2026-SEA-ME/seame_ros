@@ -19,7 +19,7 @@ from rclpy.qos import (
 
 from nav_msgs.msg import Path
 from geometry_msgs.msg import Point, Pose, PoseStamped
-from std_msgs.msg import String, Int32, Bool
+from std_msgs.msg import String, Int32, Int8, Int8MultiArray, Bool
 from visualization_msgs.msg import Marker, MarkerArray
 from vision_msgs.msg import Detection3DArray
 from seame_msgs.msg import (
@@ -84,6 +84,12 @@ CUSTOM_CLASS_NAMES = [
 ]
 
 NS_PER_SEC = int(1e9)
+
+# parking slot occupancy 3-state.
+PARKING_SLOT_UNKNOWN = 0
+PARKING_SLOT_OCCUPIED = 1
+PARKING_SLOT_FREE = 2
+PARKING_SLOT_COUNT = 10
 
 
 def stamp_to_ns(stamp) -> int:
@@ -200,6 +206,33 @@ class ObstacleRoiFilter(Node):
         self.pf_pose = None
         self._pose_buffer = deque()
         self._event_last_pub_ns = {}
+
+        # --- parking slot occupancy (v6) ---
+        # _parking_slot_mode 은 /parking/mode_enter / mode_exit 로 토글된다.
+        # OFF 일 때는 슬롯 매칭/마커/target_slot 발행 모두 skip.
+        self._parking_slot_mode = False
+        self._slot_state = [PARKING_SLOT_UNKNOWN] * PARKING_SLOT_COUNT
+        self._slot_empty_obs_first_ns: List[Optional[int]] = [
+            None
+        ] * PARKING_SLOT_COUNT
+        self._last_yolo_detection_ns = 0
+        self._target_slot_published = False
+        # parking_slot_boxes (40 floats) → 10 AABB tuples.
+        self._slot_boxes: List[tuple] = []
+        if (
+            getattr(self.cfg, "parking_slot_occupancy_enabled", False)
+            and len(self.cfg.parking_slot_boxes) == 4 * PARKING_SLOT_COUNT
+        ):
+            boxes = self.cfg.parking_slot_boxes
+            for i in range(PARKING_SLOT_COUNT):
+                self._slot_boxes.append(
+                    (
+                        float(boxes[4 * i]),
+                        float(boxes[4 * i + 1]),
+                        float(boxes[4 * i + 2]),
+                        float(boxes[4 * i + 3]),
+                    )
+                )
 
         self.state = StateTracker()
 
@@ -361,6 +394,43 @@ class ObstacleRoiFilter(Node):
         self._parking_sign_published = False
         self._parking_confirm_count = 0
         self._parking_sign_last_raw = False
+
+        # parking slot occupancy I/O. mode_enter/exit 는 orchestrator authoritative.
+        self.parking_slot_occupancy_enabled = bool(
+            getattr(self.cfg, "parking_slot_occupancy_enabled", False)
+        )
+        self.slot_occupancy_pub = None
+        self.slot_marker_pub = None
+        self.target_slot_pub = None
+        if self.parking_slot_occupancy_enabled:
+            self.create_subscription(
+                Bool,
+                self.cfg.parking_mode_enter_topic,
+                self._parking_mode_enter_cb,
+                parking_sign_qos,
+            )
+            self.create_subscription(
+                Bool,
+                self.cfg.parking_mode_exit_topic,
+                self._parking_mode_exit_cb,
+                parking_sign_qos,
+            )
+            self.slot_occupancy_pub = self.create_publisher(
+                Int8MultiArray, self.cfg.parking_slot_occupancy_topic, 10
+            )
+            target_slot_qos = QoSProfile(
+                depth=1,
+                history=HistoryPolicy.KEEP_LAST,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            )
+            self.target_slot_pub = self.create_publisher(
+                Int8, self.cfg.parking_target_slot_topic, target_slot_qos
+            )
+            if self.cfg.publish_parking_slot_markers:
+                self.slot_marker_pub = self.create_publisher(
+                    MarkerArray, self.cfg.parking_slot_marker_topic, 10
+                )
 
         timer_period = 1.0 / max(1.0, self.publish_rate_hz)
         self.publish_timer = self.create_timer(timer_period, self._publish_state)
@@ -656,6 +726,215 @@ class ObstacleRoiFilter(Node):
         self.pf_pose = msg.pose
         self._push_pose_sample(msg)
 
+    # ── parking slot occupancy (v6) ──────────────────────────────
+    # orchestrator authoritative. mode_enter 시 모든 슬롯 UNKNOWN 으로 초기화한다.
+    # mode_exit 시에는 최종 인식 결과 확인을 위해 슬롯 상태/마커를 유지한다.
+
+    def _reset_parking_slot_state(self) -> None:
+        for i in range(PARKING_SLOT_COUNT):
+            self._slot_state[i] = PARKING_SLOT_UNKNOWN
+            self._slot_empty_obs_first_ns[i] = None
+        self._last_yolo_detection_ns = 0
+        self._target_slot_published = False
+
+    def _parking_mode_enter_cb(self, msg: Bool) -> None:
+        if not msg.data:
+            return
+        if self._parking_slot_mode:
+            return
+        if not self._slot_boxes:
+            self.get_logger().warn(
+                "parking_mode_enter received but no slot boxes configured; "
+                "slot occupancy will remain disabled.",
+                throttle_duration_sec=2.0,
+            )
+            return
+        self._parking_slot_mode = True
+        self._reset_parking_slot_state()
+        self.get_logger().info(
+            "parking slot occupancy enabled: 10 slots initialized to UNKNOWN."
+        )
+
+    def _parking_mode_exit_cb(self, msg: Bool) -> None:
+        if not msg.data:
+            return
+        if not self._parking_slot_mode:
+            return
+        self._parking_slot_mode = False
+        self.get_logger().info("parking slot occupancy disabled: state preserved.")
+
+    def _match_detections_to_slots(
+        self, detections, bl_to_map, now_ns: int, out_idx_set: set
+    ) -> set:
+        """슬롯 AABB 안 CAR detection 색인을 out_idx_set 에 모으고, 명중 슬롯 set 반환."""
+        hit_slots: set = set()
+        if not self._slot_boxes:
+            return hit_slots
+        mx_m = float(self.cfg.parking_slot_box_margin_x_m)
+        my_m = float(self.cfg.parking_slot_box_margin_y_m)
+        max_range = float(self.cfg.parking_slot_max_range_m)
+        min_score = float(self.cfg.parking_slot_min_score)
+        car_class_id = int(self.cfg.car_class_id)
+        publish_debug = bool(self.cfg.publish_parking_slot_debug_event)
+
+        for idx, det in enumerate(detections):
+            parsed = extract_class_id_and_score(det)
+            if parsed is None:
+                continue
+            class_id, score = parsed
+            if int(class_id) != car_class_id:
+                continue
+            if score is not None and float(score) < min_score:
+                continue
+            x_bl = float(det.bbox.center.position.x)
+            y_bl = float(det.bbox.center.position.y)
+            if math.hypot(x_bl, y_bl) > max_range:
+                continue
+            mx, my = apply_bl_to_map_transform(x_bl, y_bl, bl_to_map)
+
+            best_slot = -1
+            best_d2 = float("inf")
+            for slot_idx, (xmin, ymin, xmax, ymax) in enumerate(self._slot_boxes):
+                if mx < xmin - mx_m or mx > xmax + mx_m:
+                    continue
+                if my < ymin - my_m or my > ymax + my_m:
+                    continue
+                cx = 0.5 * (xmin + xmax)
+                cy = 0.5 * (ymin + ymax)
+                d2 = (mx - cx) ** 2 + (my - cy) ** 2
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best_slot = slot_idx
+            if best_slot < 0:
+                continue
+
+            out_idx_set.add(idx)
+            hit_slots.add(best_slot)
+            was_occupied = self._slot_state[best_slot] == PARKING_SLOT_OCCUPIED
+            self._slot_state[best_slot] = PARKING_SLOT_OCCUPIED
+            self._slot_empty_obs_first_ns[best_slot] = None
+            if (
+                publish_debug
+                and not was_occupied
+                and self.detection_event_pub is not None
+            ):
+                evt = String()
+                evt.data = (
+                    f"STATIC_CAR_ON_PARKING,{best_slot + 1},"
+                    f"{float(mx):.3f},{float(my):.3f}"
+                )
+                self.detection_event_pub.publish(evt)
+        return hit_slots
+
+    def _update_free_confirmation(self, pose, hit_slots: set, now_ns: int) -> None:
+        """close-range 안에서 2-frame 연속 CAR miss 시 FREE 확정.
+
+        OCCUPIED 는 _match_detections_to_slots 에서 이미 latch 됨.
+        여기서는 close-range 안인데 detection 이 2 frame 연속 없으면 FREE latch.
+        """
+        if pose is None:
+            return
+        ego_x = float(pose.position.x)
+        win = float(self.cfg.parking_slot_observation_window_m)
+        for i, (xmin, ymin, xmax, ymax) in enumerate(self._slot_boxes):
+            if self._slot_state[i] != PARKING_SLOT_UNKNOWN:
+                continue
+            cx = 0.5 * (xmin + xmax)
+            if abs(ego_x - cx) > win:
+                self._slot_empty_obs_first_ns[i] = None
+                continue
+            if i in hit_slots:
+                # 같은 frame 에 detection 있음 → OCCUPIED 이미 set.
+                self._slot_empty_obs_first_ns[i] = None
+                continue
+            if self._slot_empty_obs_first_ns[i] is None:
+                self._slot_empty_obs_first_ns[i] = int(now_ns)
+                continue
+            self._slot_state[i] = PARKING_SLOT_FREE
+
+    def _publish_slot_occupancy_and_markers(self, now_ns: int) -> None:
+        if self.slot_occupancy_pub is not None and self._slot_boxes:
+            msg = Int8MultiArray()
+            msg.data = [int(s) for s in self._slot_state]
+            self.slot_occupancy_pub.publish(msg)
+        if self.slot_marker_pub is not None and self._slot_boxes:
+            self._publish_slot_markers(now_ns)
+
+    def _publish_slot_markers(self, now_ns: int) -> None:
+        if self.slot_marker_pub is None or not self._slot_boxes:
+            return
+        ma = MarkerArray()
+        stamp = self.get_clock().now().to_msg()
+        for i, (xmin, ymin, xmax, ymax) in enumerate(self._slot_boxes):
+            m = Marker()
+            m.header.stamp = stamp
+            m.header.frame_id = "map"
+            m.ns = "parking_slot"
+            m.id = i
+            m.type = Marker.CUBE
+            m.action = Marker.ADD
+            m.pose.position.x = 0.5 * (xmin + xmax)
+            m.pose.position.y = 0.5 * (ymin + ymax)
+            m.pose.position.z = 0.05
+            m.pose.orientation.w = 1.0
+            m.scale.x = max(0.05, xmax - xmin)
+            m.scale.y = max(0.05, ymax - ymin)
+            m.scale.z = 0.1
+            state = self._slot_state[i]
+            if state == PARKING_SLOT_OCCUPIED:
+                m.color.r, m.color.g, m.color.b, m.color.a = 1.0, 0.0, 0.0, 0.65
+            elif state == PARKING_SLOT_FREE:
+                m.color.r, m.color.g, m.color.b, m.color.a = 0.0, 0.9, 0.0, 0.35
+            else:
+                m.color.r, m.color.g, m.color.b, m.color.a = 0.6, 0.6, 0.6, 0.25
+            ma.markers.append(m)
+        self.slot_marker_pub.publish(ma)
+
+    def _publish_slot_markers_delete(self) -> None:
+        if self.slot_marker_pub is None:
+            return
+        ma = MarkerArray()
+        for i in range(PARKING_SLOT_COUNT):
+            m = Marker()
+            m.header.frame_id = "map"
+            m.ns = "parking_slot"
+            m.id = i
+            m.action = Marker.DELETE
+            ma.markers.append(m)
+        self.slot_marker_pub.publish(ma)
+
+    def _maybe_publish_target_slot(self) -> None:
+        if (
+            self.target_slot_pub is None
+            or self._target_slot_published
+            or not self._parking_slot_mode
+            or self.pf_pose is None
+            or not self._slot_boxes
+        ):
+            return
+        ego_x = float(self.pf_pose.position.x)
+        margin = float(self.cfg.parking_target_slot_min_ahead_m)
+        for slot_idx in range(PARKING_SLOT_COUNT):
+            if self._slot_state[slot_idx] != PARKING_SLOT_FREE:
+                continue
+            # slot 의 far edge (x_max) 가 ego_x + margin 보다 앞이면 commit 가능.
+            # margin 음수 허용: ego_x (base_link) 가 slot 을 약간 지나쳐도 camera 가
+            # base_link 뒤에 있어 아직 관측/주차 가능한 케이스를 표현.
+            slot_x_max = self._slot_boxes[slot_idx][2]
+            if slot_x_max <= ego_x + margin:
+                continue
+            msg = Int8()
+            msg.data = int(slot_idx + 1)
+            self.target_slot_pub.publish(msg)
+            self._target_slot_published = True
+            self.get_logger().info(
+                f"target_slot decided: slot {slot_idx + 1} "
+                f"(row {slot_idx // 2}, "
+                f"side {'L' if slot_idx % 2 == 0 else 'R'}) "
+                f"at ego_x={ego_x:.3f}"
+            )
+            return
+
     def _tracked_objects_cb(self, msg: TrackedObjectArray):
         """Phase 1 tracking feature flag: receive tracking_node's output."""
         self._latest_tracked_objects = msg
@@ -924,13 +1203,11 @@ class ObstacleRoiFilter(Node):
         if new_cache is None:
             return
 
-        # v3 pattern: path 구조적 교체 여부를 size로 판정 후 seed 관리.
-        # - size 동일 (patch 활성/해제): seed 유지 → 다음 detection이 이전 seed
-        #   근처에서 projection → ROI가 차량을 연속 추종.
-        # - size 다름 (connector 제거, parking 전환): seed 리셋 → fresh projection
-        #   으로 새 path 위에 정확 재배치.
-        # - 첫 수신: 리셋 (기존 기본값과 동일 효과).
-        new_size = len(new_cache.get("points", []) or [])
+        # v3 pattern: path 구조적 교체 여부를 raw /control_path pose 개수로 판정한다.
+        # Resampled point 수는 patch ramp로 경로 길이가 조금만 바뀌어도 달라질 수 있다.
+        # 그 값을 기준으로 seed를 reset하면 lane-change patch 직후 ego window가 path
+        # 시작 2m 안 initial search로 떨어져 car_blocking_window가 사라진다.
+        new_size = len(msg.poses or [])
         first_path = (self._prev_path_size < 0)
         size_changed = (not first_path) and (new_size != self._prev_path_size)
 
@@ -948,6 +1225,10 @@ class ObstacleRoiFilter(Node):
                     "resetting projection seeds.",
                     throttle_duration_sec=1.0,
                 )
+        elif self._last_car_seg is not None:
+            max_seg = max(0, len(new_cache.get("points", []) or []) - 2)
+            if self._last_car_seg > max_seg:
+                self._last_car_seg = max_seg
 
         self._prev_path_size = new_size
         self._global_path = new_cache
@@ -1829,14 +2110,7 @@ class ObstacleRoiFilter(Node):
         if self.car_blocking_window_marker_pub.get_subscription_count() == 0:
             return
 
-        markers = MarkerArray()
         frame_id = self._status_frame_id()
-
-        delete_all = Marker()
-        delete_all.header.frame_id = frame_id
-        delete_all.header.stamp = stamp
-        delete_all.action = Marker.DELETEALL
-        markers.markers.append(delete_all)
 
         # ── 방안 A (pull 모델): 창 기하학은 최신 /control_path + 현재 pf_pose에서
         #    즉석 계산. Detection callback의 스냅샷(_car_blocking_window_debug)에
@@ -1845,30 +2119,25 @@ class ObstacleRoiFilter(Node):
         #    0422_research/lookahead_vs_car_blocking_window_architecture.md
         path_cache = self._global_path
         if not isinstance(path_cache, dict):
-            self.car_blocking_window_marker_pub.publish(markers)
             return
 
         pts = path_cache.get("points")
         s_list = path_cache.get("s")
         frame_id = str(path_cache.get("frame_id") or frame_id)
-        delete_all.header.frame_id = frame_id
         if (
             not isinstance(pts, list)
             or not isinstance(s_list, list)
             or len(pts) < 2
             or len(s_list) < 2
         ):
-            self.car_blocking_window_marker_pub.publish(markers)
             return
 
         # 현재 pf_pose로 ego_s fresh projection. 감지 state 의존 없음.
         pose_for_window = self.pf_pose
         if pose_for_window is None:
-            self.car_blocking_window_marker_pub.publish(markers)
             return
         inputs = self._resolve_projection_inputs(path_cache, now_ns)
         if inputs["mode"] == "disabled":
-            self.car_blocking_window_marker_pub.publish(markers)
             return
         bounds = inputs["bounds"]
         if bounds is not None:
@@ -1881,7 +2150,6 @@ class ObstacleRoiFilter(Node):
                 path_cache, pose_for_window, self.cfg, inputs["seed"]
             )
         if ego_proj is None:
-            self.car_blocking_window_marker_pub.publish(markers)
             return
         ego_s = float(ego_proj[0])
         self._update_car_seed(int(ego_proj[1]), ego_s, now_ns)
@@ -1910,7 +2178,6 @@ class ObstacleRoiFilter(Node):
             ego_s + float(self.cfg.car_blocking_s_max_m),
         )
         if window_end_s <= window_start_s + 1e-6:
-            self.car_blocking_window_marker_pub.publish(markers)
             return
 
         s_samples = [window_start_s]
@@ -1939,8 +2206,14 @@ class ObstacleRoiFilter(Node):
             idx_end = int(seg_idx)
 
         if len(left_pts) < 2 or len(right_pts) < 2:
-            self.car_blocking_window_marker_pub.publish(markers)
             return
+
+        markers = MarkerArray()
+        delete_all = Marker()
+        delete_all.header.frame_id = frame_id
+        delete_all.header.stamp = stamp
+        delete_all.action = Marker.DELETEALL
+        markers.markers.append(delete_all)
 
         left_line = Marker()
         left_line.header.frame_id = frame_id
@@ -2308,6 +2581,36 @@ class ObstacleRoiFilter(Node):
         # detection stamp와 동기화된 pose를 우선 사용 — 기존 코드는 항상 최신 pf_pose를
         # 사용해 detection 캡처 시각과 불일치가 발생했음. sync 실패 시 pf_pose로 fallback.
         pose_for_path = pose_for_sync if pose_for_sync is not None else self.pf_pose
+
+        # --- parking slot occupancy (v6) ---
+        # path ROI 검증보다 먼저 슬롯 매칭. 슬롯 안 CAR 는 기존 blocking/follow/lane_change
+        # 평가 입력에서 제외해, 주차된 차량 때문에 ego 가 row 앞에서 멈추는 사고를 차단.
+        slot_detection_idx: set = set()
+        if self.parking_slot_occupancy_enabled:
+            # 매칭(OCCUPIED) 은 parking_slot_mode 와 무관하게 항상 실행.
+            # → 사용자가 미션 진입 전에도 RViz 에서 빨강(OCCUPIED) 마커로 detection 검증 가능.
+            # FREE latch 는 parking_slot_mode 안에서만 → 사전 debug 주행에서 잘못된
+            # FREE 가 latched 되어 실제 미션 commit 을 망치지 않도록 보호.
+            self._last_yolo_detection_ns = now_ns
+            pose_for_slot_match = (
+                pose_for_sync if pose_for_sync is not None else self.pf_pose
+            )
+            if pose_for_slot_match is not None and self._slot_boxes:
+                bl_to_map = make_bl_to_map_transform(pose_for_slot_match)
+                hit_slots: set = set()
+                if bl_to_map is not None:
+                    hit_slots = self._match_detections_to_slots(
+                        detections, bl_to_map, now_ns, slot_detection_idx
+                    )
+                if self._parking_slot_mode:
+                    self._update_free_confirmation(
+                        pose_for_slot_match, hit_slots, now_ns
+                    )
+        # 슬롯 안 CAR 는 모든 후속 평가에서 제외.
+        if slot_detection_idx:
+            detections = [
+                d for i, d in enumerate(detections) if i not in slot_detection_idx
+            ]
         lookahead_ref = self._resolve_control_lookahead_reference(now_ns)
         if lookahead_ref is not None:
             pose_for_path = lookahead_ref["pose"]
@@ -2705,6 +3008,14 @@ class ObstacleRoiFilter(Node):
         self.longitudinal_cmd_pub.publish(msg_long)
 
         self._publish_parking_sign_oneshot(now_ns)
+
+        # 슬롯 occupancy/markers 는 occupancy_enabled 면 parking_mode 와 무관하게 항상 발행.
+        # → mode 진입 전에도 RViz 에서 10 박스 위치/상태 (UNKNOWN=회색) 확인 가능.
+        # target_slot 발행은 parking_slot_mode 안에서만.
+        if self.parking_slot_occupancy_enabled:
+            self._publish_slot_occupancy_and_markers(now_ns)
+            if self._parking_slot_mode:
+                self._maybe_publish_target_slot()
 
     def _publish_parking_sign_oneshot(self, now_ns: int) -> None:
         # park sign이 confirm_frames 만큼 연속 감지되면 /parking/sign에 true 1회만 발행.
