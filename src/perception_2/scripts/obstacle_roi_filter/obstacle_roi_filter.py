@@ -208,7 +208,6 @@ class ObstacleRoiFilter(Node):
         self._pose_buffer = deque()
         self._event_last_pub_ns = {}
         self._event_confirm_counts = {}
-        self._prev_lane_change_needed_for_event = False
         self._crosswalk_zone_boxes = self._parse_crosswalk_zone_boxes(
             self.cfg.crosswalk_zone_boxes
         )
@@ -2693,31 +2692,15 @@ class ObstacleRoiFilter(Node):
         }
 
     def _publish_blocking_vehicle_event(self, blocking_vehicle, now_ns: int, pose):
-        # CAR lane-change event는 raw detection candidate가 아니라
-        # state.lane_change_needed (blocking_vehicle 확정 + zone)을 source로 한다.
-        # edge-trigger: lane_change_needed false->true 전이 1회만 publish.
         if self.detection_event_pub is None:
             return
-        if self.detection_event_pub.get_subscription_count() == 0:
+        if blocking_vehicle is None or pose is None:
             return
-        if blocking_vehicle is None:
-            self._prev_lane_change_needed_for_event = False
-            return
-        if not bool(self.state.state.lane_change_needed):
-            self._prev_lane_change_needed_for_event = False
-            return
-        if self._prev_lane_change_needed_for_event:
-            return
-        if pose is None:
-            self.get_logger().warn(
-                "Blocking vehicle event publish skipped: pose missing for map conversion.",
-                throttle_duration_sec=2.0,
-            )
+        if not (self.state.state.lane_change_needed or self.state.state.locked_obstacle_active):
             return
         map_tf = make_bl_to_map_transform(pose)
         if map_tf is None:
             return
-
         map_x, map_y = apply_bl_to_map_transform(
             float(blocking_vehicle.x_local),
             float(blocking_vehicle.y_local),
@@ -2726,16 +2709,13 @@ class ObstacleRoiFilter(Node):
         class_id = int(self.cfg.car_class_id)
         qx = self._quantize_position(map_x)
         qy = self._quantize_position(map_y)
-
         cooldown_ns = int(max(0.0, self.cfg.detection_event_cooldown_sec) * 1e9)
         neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
         for dx in range(-neighbor_cells, neighbor_cells + 1):
             for dy in range(-neighbor_cells, neighbor_cells + 1):
-                near_key = (class_id, qx + dx, qy + dy)
-                last_pub_ns = self._event_last_pub_ns.get(near_key)
-                if last_pub_ns is not None and (now_ns - last_pub_ns) < cooldown_ns:
+                last = self._event_last_pub_ns.get((class_id, qx + dx, qy + dy))
+                if last is not None and (now_ns - last) < cooldown_ns:
                     return
-
         self._event_last_pub_ns[(class_id, qx, qy)] = now_ns
         class_name = (
             CUSTOM_CLASS_NAMES[class_id]
@@ -2745,7 +2725,6 @@ class ObstacleRoiFilter(Node):
         out = String()
         out.data = f"{class_name},{round(float(map_x), 3):.3f},{round(float(map_y), 3):.3f}"
         self.detection_event_pub.publish(out)
-        self._prev_lane_change_needed_for_event = True
 
     def _publish_roi_events(self, result, now_ns: int, pose):
         if self.detection_event_pub is None:
@@ -2776,9 +2755,6 @@ class ObstacleRoiFilter(Node):
         published = 0
         for cand in result.event_candidates:
             class_id = int(cand.class_id)
-            # CAR lane-change event는 _publish_blocking_vehicle_event에서
-            # blocking_vehicle + lane_change_needed 기준으로 publish하므로
-            # 여기서는 raw detection 경로로 중복 publish하지 않는다.
             if class_id in lane_change_ids:
                 continue
             map_x, map_y = apply_bl_to_map_transform(cand.x, cand.y, map_tf)
