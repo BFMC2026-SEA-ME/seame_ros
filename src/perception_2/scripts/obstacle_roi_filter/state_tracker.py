@@ -311,7 +311,13 @@ class StateTracker:
             if recently_confirmed:
                 # detection miss 직후에도 count를 confirm_frames-1로 유지해
                 # 다음 프레임에 바로 confirmed 상태로 복귀할 수 있게 한다.
-                floor = max(0, int(getattr(cfg, "car_blocking_confirm_frames", 1)) - 1)
+                floor = max(
+                    0,
+                    max(
+                        int(getattr(cfg, "car_blocking_confirm_frames", 1)),
+                        int(getattr(cfg, "detection_event_min_confirm_frames", 0)),
+                    ) - 1,
+                )
                 st.front_blocking_count = max(floor, st.front_blocking_count - 1)
             else:
                 st.front_blocking_count = 0
@@ -320,7 +326,9 @@ class StateTracker:
             st._has_car_s = True
 
         blocking_confirmed = st.front_blocking_count >= max(
-            1, cfg.car_blocking_confirm_frames
+            1,
+            int(cfg.car_blocking_confirm_frames),
+            int(getattr(cfg, "detection_event_min_confirm_frames", 0)),
         )
         if blocking_confirmed:
             st._blocking_confirmed_last_ns = now_ns
