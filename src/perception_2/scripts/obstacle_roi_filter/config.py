@@ -738,8 +738,15 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         )
     if cfg.parking_slot_yolo_max_gap_sec <= 0.0:
         raise ValueError("parking_slot_yolo_max_gap_sec must be > 0")
-    if cfg.parking_slot_box_margin_x_m < 0.0:
-        raise ValueError("parking_slot_box_margin_x_m must be >= 0")
-    if cfg.parking_slot_box_margin_y_m < 0.0:
-        raise ValueError("parking_slot_box_margin_y_m must be >= 0")
+    if cfg.parking_slot_occupancy_enabled:
+        for i in range(10):
+            x_min, y_min, x_max, y_max = cfg.parking_slot_boxes[4 * i : 4 * i + 4]
+            if x_min - cfg.parking_slot_box_margin_x_m >= x_max + cfg.parking_slot_box_margin_x_m:
+                raise ValueError(
+                    f"parking_slot_box_margin_x_m too negative for slot {i + 1}"
+                )
+            if y_min - cfg.parking_slot_box_margin_y_m >= y_max + cfg.parking_slot_box_margin_y_m:
+                raise ValueError(
+                    f"parking_slot_box_margin_y_m too negative for slot {i + 1}"
+                )
     # parking_target_slot_min_ahead_m: 음수 허용 (camera offset 보정).

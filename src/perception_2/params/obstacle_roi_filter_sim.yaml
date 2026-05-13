@@ -205,8 +205,8 @@ obstacle_roi_filter:
     parking_slot_observation_window_m: 1.0
     parking_slot_observation_half_fov_deg: 40.0
     parking_slot_yolo_max_gap_sec: 0.3
-    # AABB margin (map frame).
-    parking_slot_box_margin_x_m: 0.0
+    # AABB margin (map frame). Negative x margin shrinks the slot box inward.
+    parking_slot_box_margin_x_m: -0.05
     parking_slot_box_margin_y_m: 0.05
     # lifecycle 토픽 (orchestrator가 authoritative).
     parking_mode_enter_topic: /parking/mode_enter

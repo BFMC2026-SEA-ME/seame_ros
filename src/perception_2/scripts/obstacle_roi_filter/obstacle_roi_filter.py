@@ -727,9 +727,8 @@ class ObstacleRoiFilter(Node):
         self._push_pose_sample(msg)
 
     # ── parking slot occupancy (v6) ──────────────────────────────
-    # orchestrator authoritative. mode_enter 시 모든 슬롯 UNKNOWN 으로 초기화,
-    # mode_exit 시 상태 reset + marker DELETE. /parking/target_slot 은 mode_exit
-    # 까지 1회만 latched 발행.
+    # orchestrator authoritative. mode_enter 시 모든 슬롯 UNKNOWN 으로 초기화한다.
+    # mode_exit 시에는 최종 인식 결과 확인을 위해 슬롯 상태/마커를 유지한다.
 
     def _reset_parking_slot_state(self) -> None:
         for i in range(PARKING_SLOT_COUNT):
@@ -762,9 +761,7 @@ class ObstacleRoiFilter(Node):
         if not self._parking_slot_mode:
             return
         self._parking_slot_mode = False
-        self._reset_parking_slot_state()
-        self._publish_slot_markers_delete()
-        self.get_logger().info("parking slot occupancy disabled: state reset.")
+        self.get_logger().info("parking slot occupancy disabled: state preserved.")
 
     def _match_detections_to_slots(
         self, detections, bl_to_map, now_ns: int, out_idx_set: set
@@ -830,11 +827,10 @@ class ObstacleRoiFilter(Node):
         return hit_slots
 
     def _update_free_confirmation(self, pose, hit_slots: set, now_ns: int) -> None:
-        """close-range 진입한 첫 frame 에 즉시 FREE/OCCUPIED 확정 (1-frame 결정).
+        """close-range 안에서 2-frame 연속 CAR miss 시 FREE 확정.
 
         OCCUPIED 는 _match_detections_to_slots 에서 이미 latch 됨.
-        여기서는 close-range 안인데 본 frame 에 detection 없으면 즉시 FREE latch.
-        FOV / 시간 누적 / YOLO health 게이트 제거 — 빠른 결정 우선.
+        여기서는 close-range 안인데 detection 이 2 frame 연속 없으면 FREE latch.
         """
         if pose is None:
             return
@@ -845,9 +841,14 @@ class ObstacleRoiFilter(Node):
                 continue
             cx = 0.5 * (xmin + xmax)
             if abs(ego_x - cx) > win:
+                self._slot_empty_obs_first_ns[i] = None
                 continue
             if i in hit_slots:
                 # 같은 frame 에 detection 있음 → OCCUPIED 이미 set.
+                self._slot_empty_obs_first_ns[i] = None
+                continue
+            if self._slot_empty_obs_first_ns[i] is None:
+                self._slot_empty_obs_first_ns[i] = int(now_ns)
                 continue
             self._slot_state[i] = PARKING_SLOT_FREE
 
