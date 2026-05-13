@@ -160,6 +160,7 @@ class ObstacleRoiFilterConfig:
 
     # ---- confirmation / holding ----
     stop_confirm_frames: int = 1
+    pedestrian_confirm_frames: int = 3
     crosswalk_confirm_frames: int = 1
     lane_change_max_hold_sec: float = 2.0
     mission_event_hold_sec: float = 0.5
@@ -460,6 +461,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
 
         # confirmation/holding
         stop_confirm_frames=int(gp("stop_confirm_frames")),
+        pedestrian_confirm_frames=int(gp("pedestrian_confirm_frames")),
         crosswalk_confirm_frames=int(gp("crosswalk_confirm_frames")),
         lane_change_max_hold_sec=float(gp("lane_change_max_hold_sec")),
         mission_event_hold_sec=float(gp("mission_event_hold_sec")),
@@ -637,6 +639,8 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("obstacle_hold_sec must be >= 0")
     if cfg.pedestrian_hold_sec < 0.0:
         raise ValueError("pedestrian_hold_sec must be >= 0")
+    if cfg.pedestrian_confirm_frames < 1:
+        raise ValueError("pedestrian_confirm_frames must be >= 1")
     if cfg.locked_marker_box_length_m <= 0.0:
         raise ValueError("locked_marker_box_length_m must be > 0")
     if cfg.locked_marker_box_width_m <= 0.0:

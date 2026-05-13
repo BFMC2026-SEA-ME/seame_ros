@@ -44,6 +44,7 @@ class LateralDecision:
 class FilterState:
     lane_change_count: int = 0
     front_blocking_count: int = 0
+    pedestrian_count: int = 0
     stop_count: int = 0
     crosswalk_count: int = 0
 
@@ -133,6 +134,7 @@ class StateTracker:
         st = self.state
         st.lane_change_count = 0
         st.front_blocking_count = 0
+        st.pedestrian_count = 0
         st.stop_count = 0
         st.crosswalk_count = 0
         st.lane_change_needed = False
@@ -340,6 +342,7 @@ class StateTracker:
         stop_sign_required = False
 
         st.lane_change_count = st.lane_change_count + 1 if hits.lane_change_hit else 0
+        st.pedestrian_count = st.pedestrian_count + 1 if hits.path_obstacle_hit else 0
         st.stop_count = st.stop_count + 1 if stop_sign_candidate_hit else 0
         st.crosswalk_count = st.crosswalk_count + 1 if hits.crosswalk_hit else 0
 
@@ -349,7 +352,9 @@ class StateTracker:
         # keep stop/lock behavior only.
         st.lane_change_needed = bool(blocking_confirmed and lane_change_trigger_ready)
         st.lane_change_detected = bool(st.lane_change_needed)
-        st.path_obstacle_active = bool(hits.path_obstacle_hit)
+        st.path_obstacle_active = st.pedestrian_count >= max(
+            1, cfg.pedestrian_confirm_frames
+        )
         stop_sign_required = st.stop_count >= max(1, cfg.stop_confirm_frames)
         st.traffic_light_stop_active = bool(traffic_light_stop_hit)
         st.stop_required = stop_sign_required or st.traffic_light_stop_active
@@ -440,6 +445,7 @@ class StateTracker:
 
         st.lane_change_count = 0
         st.front_blocking_count = 0
+        st.pedestrian_count = 0
         st.stop_count = 0
         st.crosswalk_count = 0
         st.lane_change_needed = False
