@@ -52,6 +52,8 @@ class FilterState:
     stop_required: bool = False
     crosswalk_required: bool = False
     crosswalk_active: bool = False
+    crosswalk_zone_slowdown_active: bool = False
+    crosswalk_sign_slowdown_active: bool = False
     path_obstacle_active: bool = False
     front_blocking_vehicle_active: bool = False
     locked_obstacle_active: bool = False
@@ -140,6 +142,9 @@ class StateTracker:
         st.lane_change_needed = False
         st.stop_required = False
         st.crosswalk_required = False
+        st.crosswalk_active = False
+        st.crosswalk_zone_slowdown_active = False
+        st.crosswalk_sign_slowdown_active = False
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
@@ -152,9 +157,18 @@ class StateTracker:
         st.path_crosswalk_zone_valid = False
         st._crosswalk_zone_was_active = False
         st._lane_change_true_start_ns = 0
+        st._crosswalk_release_s = -1.0
+        st._crosswalk_active_until_ns = 0
         st._blocking_confirmed_last_ns = 0
         self.clear_locked_obstacle()
         self._clear_detection_flags()
+
+    def _sync_crosswalk_active(self) -> None:
+        st = self.state
+        st.crosswalk_active = bool(
+            st.crosswalk_zone_slowdown_active
+            or st.crosswalk_sign_slowdown_active
+        )
 
     def set_traffic_light_color(self, color: int) -> None:
         self.state.traffic_light_color = int(color)
@@ -183,27 +197,12 @@ class StateTracker:
     def apply_crosswalk_zone_edge(self, now_ns: int, cfg) -> None:
         st = self.state
 
-        # Crosswalk zone rising-edge: zone 진입 자체를 트리거로 사용한다.
-        # 감지(image class) 와 무관하게 zone 진입 시 crosswalk_active=True 로
-        # 강제 감속. detection 경로(crosswalk_required→activate)는 그대로 병렬 동작.
-        # one-shot — apply_crosswalk_progress 가 timeout 또는 car_s 진행으로 해제.
         cw_zone_active = bool(
             st.path_crosswalk_zone_valid and st.path_in_crosswalk_zone
         )
-        cw_zone_rising = cw_zone_active and not st._crosswalk_zone_was_active
-        if cw_zone_rising:
-            hold_ns = int(max(0.0, cfg.crosswalk_max_hold_sec) * 1e9)
-            st.crosswalk_active = True
-            st._crosswalk_active_until_ns = max(
-                st._crosswalk_active_until_ns, now_ns + hold_ns
-            )
-            # release point 미설정 시 fallback 거리로 초기화.
-            # 이미 detection 경로에서 설정돼 있으면 (>=0) 그대로 유지.
-            if st._has_car_s and st._crosswalk_release_s < 0.0:
-                st._crosswalk_release_s = (
-                    st.car_s + cfg.crosswalk_fallback_distance_m
-                )
+        st.crosswalk_zone_slowdown_active = cw_zone_active
         st._crosswalk_zone_was_active = cw_zone_active
+        self._sync_crosswalk_active()
 
     def clear_locked_obstacle(self) -> None:
         st = self.state
@@ -361,7 +360,9 @@ class StateTracker:
         if st.path_obstacle_active:
             st.stop_required = True
         st.crosswalk_required = st.crosswalk_count >= max(
-            1, cfg.crosswalk_confirm_frames
+            1,
+            int(getattr(cfg, "detection_event_min_confirm_frames", 3)),
+            cfg.crosswalk_confirm_frames,
         )
 
         if (
@@ -388,7 +389,8 @@ class StateTracker:
 
         if st.crosswalk_required:
             hold_ns = int(max(0.0, cfg.crosswalk_max_hold_sec) * 1e9)
-            st.crosswalk_active = True
+            st.crosswalk_sign_slowdown_active = True
+            self._sync_crosswalk_active()
             st._crosswalk_active_until_ns = max(
                 st._crosswalk_active_until_ns, now_ns + hold_ns
             )
@@ -480,7 +482,8 @@ class StateTracker:
 
     def apply_crosswalk_progress(self, now_ns: int) -> None:
         st = self.state
-        if not st.crosswalk_active:
+        if not st.crosswalk_sign_slowdown_active:
+            self._sync_crosswalk_active()
             return
 
         timed_out = (
@@ -496,10 +499,11 @@ class StateTracker:
         if not timed_out and not progressed:
             return
 
-        st.crosswalk_active = False
+        st.crosswalk_sign_slowdown_active = False
         st.crosswalk_required = False
         st._crosswalk_release_s = -1.0
         st._crosswalk_active_until_ns = 0
+        self._sync_crosswalk_active()
 
     def _set_mission_event(self, code: int, now_ns: int, cfg) -> None:
         hold_ns = int(max(0.0, cfg.mission_event_hold_sec) * 1e9)
@@ -588,7 +592,7 @@ class StateTracker:
                 target_speed=0.0,
             )
 
-        if st.crosswalk_active:
+        if st.crosswalk_zone_slowdown_active or st.crosswalk_sign_slowdown_active:
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_CHANGE,
                 reason=LONGITUDINAL_REASON_CROSSWALK,

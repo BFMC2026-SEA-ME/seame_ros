@@ -5,6 +5,7 @@ import json
 import math
 import bisect
 from collections import deque
+from dataclasses import replace
 from typing import Optional
 
 import rclpy
@@ -206,6 +207,10 @@ class ObstacleRoiFilter(Node):
         self.pf_pose = None
         self._pose_buffer = deque()
         self._event_last_pub_ns = {}
+        self._event_confirm_counts = {}
+        self._crosswalk_zone_boxes = self._parse_crosswalk_zone_boxes(
+            self.cfg.crosswalk_zone_boxes
+        )
 
         # --- parking slot occupancy (v6) ---
         # _parking_slot_mode 은 /parking/mode_enter / mode_exit 로 토글된다.
@@ -511,6 +516,49 @@ class ObstacleRoiFilter(Node):
             return False, False
         return bool(msg.in_crosswalk_zone), True
 
+    def _parse_crosswalk_zone_boxes(self, value) -> list:
+        text = str(value or "").strip()
+        if not text:
+            return []
+        for ch in "[],;":
+            text = text.replace(ch, " ")
+        nums = []
+        for token in text.split():
+            try:
+                nums.append(float(token))
+            except ValueError:
+                continue
+        if len(nums) < 4:
+            self.get_logger().warn(
+                "crosswalk_zone_boxes is set but no valid box was parsed.",
+                throttle_duration_sec=2.0,
+            )
+            return []
+        if len(nums) % 4 != 0:
+            self.get_logger().warn(
+                "crosswalk_zone_boxes length is not a multiple of 4; "
+                "trailing values will be ignored.",
+                throttle_duration_sec=2.0,
+            )
+        boxes = []
+        for i in range(0, len(nums) - 3, 4):
+            x1, y1, x2, y2 = nums[i : i + 4]
+            boxes.append(
+                (
+                    min(x1, x2),
+                    min(y1, y2),
+                    max(x1, x2),
+                    max(y1, y2),
+                )
+            )
+        return boxes
+
+    def _point_in_crosswalk_zone_box(self, x: float, y: float) -> bool:
+        for xmin, ymin, xmax, ymax in self._crosswalk_zone_boxes:
+            if xmin <= x <= xmax and ymin <= y <= ymax:
+                return True
+        return False
+
     def _eval_zone_event_in_msg(self, zone_name: str, is_active: bool, now_ns: int):
         # rising edge 1회 발행. 머무는 동안 무발행. 재진입 정상 발행.
         # min_gap 안전망: 마지막 발행 후 N초 내 재 rising edge 는 chatter 로 무시.
@@ -778,7 +826,11 @@ class ObstacleRoiFilter(Node):
         min_score = float(self.cfg.parking_slot_min_score)
         car_class_id = int(self.cfg.car_class_id)
         publish_debug = bool(self.cfg.publish_parking_slot_debug_event)
-        confirm_frames = max(1, int(self.cfg.parking_slot_occupied_confirm_frames))
+        confirm_frames = max(
+            1,
+            int(getattr(self.cfg, "detection_event_min_confirm_frames", 3)),
+            int(self.cfg.parking_slot_occupied_confirm_frames),
+        )
         hit_points = {}
 
         for idx, det in enumerate(detections):
@@ -2526,11 +2578,118 @@ class ObstacleRoiFilter(Node):
         msg.range_m = float(st.locked_range_m)
         self.locked_obstacle_state_pub.publish(msg)
 
+    def _filter_crosswalk_result_for_zone(self, result, pose):
+        if not result.crosswalk_hit:
+            return result
+        if pose is None or not self._crosswalk_zone_boxes:
+            return replace(
+                result,
+                crosswalk_hit=False,
+                crosswalk_release_s=None,
+                crosswalk_points=[],
+            )
+        map_tf = make_bl_to_map_transform(pose)
+        if map_tf is None:
+            return replace(
+                result,
+                crosswalk_hit=False,
+                crosswalk_release_s=None,
+                crosswalk_points=[],
+            )
+
+        filtered_points = []
+        for x_bl, y_bl in result.crosswalk_points:
+            map_x, map_y = apply_bl_to_map_transform(x_bl, y_bl, map_tf)
+            if self._point_in_crosswalk_zone_box(map_x, map_y):
+                filtered_points.append((x_bl, y_bl))
+
+        if not filtered_points:
+            return replace(
+                result,
+                crosswalk_hit=False,
+                crosswalk_release_s=None,
+                crosswalk_points=[],
+            )
+        release_s = result.crosswalk_release_s
+        if len(filtered_points) != len(result.crosswalk_points):
+            release_s = None
+        return replace(
+            result,
+            crosswalk_hit=True,
+            crosswalk_release_s=release_s,
+            crosswalk_points=filtered_points,
+        )
+
     def _quantize_position(self, value: float) -> int:
         step = float(self.cfg.detection_event_pos_quant_m)
         if step <= 1e-6:
             return int(round(value * 1000.0))
         return int(round(value / step))
+
+    def _event_confirm_needed_for_class(self, class_id: int) -> int:
+        base = max(1, int(getattr(self.cfg, "detection_event_min_confirm_frames", 3)))
+        cid = int(class_id)
+        if cid in set(self.cfg.lane_change_class_ids):
+            return max(base, int(self.cfg.car_blocking_confirm_frames))
+        if cid in set(self.cfg.path_stop_class_ids):
+            return max(base, int(self.cfg.pedestrian_confirm_frames))
+        if cid in set(self.cfg.stop_class_ids):
+            return max(base, int(self.cfg.stop_confirm_frames))
+        if cid in set(self.cfg.crosswalk_class_ids):
+            return max(base, int(self.cfg.crosswalk_confirm_frames))
+        if cid in set(self.cfg.park_class_ids):
+            return max(base, int(self.cfg.parking_sign_confirm_frames))
+        return base
+
+    def _nearest_event_confirm_key(self, class_id: int, qx: int, qy: int):
+        neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
+        best_key = None
+        best_count = -1
+        for dx in range(-neighbor_cells, neighbor_cells + 1):
+            for dy in range(-neighbor_cells, neighbor_cells + 1):
+                key = (int(class_id), qx + dx, qy + dy)
+                count = self._event_confirm_counts.get(key)
+                if count is not None and count > best_count:
+                    best_key = key
+                    best_count = count
+        return best_key
+
+    def _event_confirmed(
+        self,
+        *,
+        class_id: int,
+        qx: int,
+        qy: int,
+        now_ns: int,
+        touched_keys: set,
+    ) -> tuple[bool, tuple]:
+        confirm_needed = self._event_confirm_needed_for_class(class_id)
+        key = (int(class_id), int(qx), int(qy))
+        match_key = self._nearest_event_confirm_key(class_id, qx, qy)
+        if match_key is not None and match_key in touched_keys:
+            key = match_key
+        elif match_key is not None and match_key != key:
+            prev_count = self._event_confirm_counts.pop(match_key, 0)
+            self._event_confirm_counts[key] = max(
+                self._event_confirm_counts.get(key, 0), prev_count
+            )
+
+        if key not in touched_keys:
+            prev_count = int(self._event_confirm_counts.get(key, 0))
+            self._event_confirm_counts[key] = min(confirm_needed, prev_count + 1)
+            touched_keys.add(key)
+
+        return self._event_confirm_counts.get(key, 0) >= confirm_needed, key
+
+    def _drop_unseen_event_confirm_counts(self, touched_keys: set) -> None:
+        if not self._event_confirm_counts:
+            return
+        touched = set(touched_keys)
+        self._event_confirm_counts = {
+            key: value
+            for key, value in self._event_confirm_counts.items()
+            if key in touched
+        }
 
     def _publish_roi_events(self, result, now_ns: int, pose):
         if self.detection_event_pub is None:
@@ -2538,8 +2697,10 @@ class ObstacleRoiFilter(Node):
         if self.detection_event_pub.get_subscription_count() == 0:
             return
         if not result.event_candidates:
+            self._drop_unseen_event_confirm_counts(set())
             return
         if pose is None:
+            self._drop_unseen_event_confirm_counts(set())
             self.get_logger().warn(
                 "ROI event publish skipped: pose missing for map conversion.",
                 throttle_duration_sec=2.0,
@@ -2548,16 +2709,33 @@ class ObstacleRoiFilter(Node):
 
         map_tf = make_bl_to_map_transform(pose)
         if map_tf is None:
+            self._drop_unseen_event_confirm_counts(set())
             return
 
         cooldown_ns = int(max(0.0, self.cfg.detection_event_cooldown_sec) * 1e9)
         neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
+        crosswalk_ids = set(self.cfg.crosswalk_class_ids)
+        touched_confirm_keys = set()
         published = 0
         for cand in result.event_candidates:
             map_x, map_y = apply_bl_to_map_transform(cand.x, cand.y, map_tf)
             class_id = int(cand.class_id)
+            if class_id in crosswalk_ids and not self._point_in_crosswalk_zone_box(
+                map_x, map_y
+            ):
+                continue
             qx = self._quantize_position(map_x)
             qy = self._quantize_position(map_y)
+
+            confirmed, _ = self._event_confirmed(
+                class_id=class_id,
+                qx=qx,
+                qy=qy,
+                now_ns=now_ns,
+                touched_keys=touched_confirm_keys,
+            )
+            if not confirmed:
+                continue
 
             skip_publish = False
             for dx in range(-neighbor_cells, neighbor_cells + 1):
@@ -2589,6 +2767,8 @@ class ObstacleRoiFilter(Node):
             out.data = f"{class_name},{x_out:.3f},{y_out:.3f}"
             self.detection_event_pub.publish(out)
             published += 1
+
+        self._drop_unseen_event_confirm_counts(touched_confirm_keys)
 
         if published > 0 and len(self._event_last_pub_ns) > 2048:
             keep_after_ns = now_ns - max(cooldown_ns, int(2e9))
@@ -2722,6 +2902,7 @@ class ObstacleRoiFilter(Node):
                 self._clear_vehicle_obstacles()
                 self._reset_progress_tracking()
             return
+        result = self._filter_crosswalk_result_for_zone(result, pose_for_path)
 
         if result.last_car_seg is not None:
             self._update_car_seed(

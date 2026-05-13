@@ -103,6 +103,7 @@ obstacle_roi_filter:
     crosswalk_sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
     crosswalk_fallback_distance_m: 1.5
+    crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
     bl_x_min: 0.0
     bl_x_max: 1.5
     bl_y_half: 0.3
@@ -178,6 +179,7 @@ obstacle_roi_filter:
     parking_sign_rearm_on_miss: false
 
     # roi event publish
+    detection_event_min_confirm_frames: 3
     detection_event_cooldown_sec: 6.0
     detection_event_pos_quant_m: 0.18
     detection_event_neighbor_cells: 1

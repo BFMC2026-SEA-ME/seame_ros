@@ -28,6 +28,22 @@ def _parse_bool(value: str) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _read_crosswalk_zone_boxes(params_file: str) -> str:
+    try:
+        with open(params_file, "r", encoding="utf-8") as f:
+            for line in f:
+                stripped = line.strip()
+                if not stripped.startswith("crosswalk_zone_boxes:"):
+                    continue
+                value = stripped.split(":", 1)[1].strip()
+                if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+                    value = value[1:-1]
+                return value
+    except OSError:
+        return ""
+    return ""
+
+
 def _prompt_node_id(prompt: str) -> str:
     while True:
         raw = input(prompt).strip()
@@ -165,6 +181,10 @@ def _build_runtime_nodes(
     lane_change_yaml_path = LaunchConfiguration(
         "lane_change_params_file"
     ).perform(context)
+    crosswalk_zone_boxes = _read_crosswalk_zone_boxes(lane_change_yaml_path)
+    roi_filter_overrides = {"use_sim_time": use_sim_time}
+    if crosswalk_zone_boxes:
+        roi_filter_overrides["crosswalk_zone_boxes"] = crosswalk_zone_boxes
 
     planning_node = Node(
         package="planning",
@@ -262,7 +282,7 @@ def _build_runtime_nodes(
         name="obstacle_roi_filter",
         parameters=[
             roi_filter_params,
-            {"use_sim_time": use_sim_time},
+            roi_filter_overrides,
         ],
         output="screen",
         emulate_tty=True,

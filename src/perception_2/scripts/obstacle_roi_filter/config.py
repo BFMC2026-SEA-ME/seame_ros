@@ -114,6 +114,7 @@ class ObstacleRoiFilterConfig:
     crosswalk_sign_roi_y_m: float = 1.4
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
+    crosswalk_zone_boxes: str = ""
     bl_x_min: float = 0.0
     bl_x_max: float = 1.5
     bl_y_half: float = 0.3
@@ -231,6 +232,7 @@ class ObstacleRoiFilterConfig:
     parking_sign_topic: str = "/parking/sign"
     parking_sign_confirm_frames: int = 1
     parking_sign_rearm_on_miss: bool = False
+    detection_event_min_confirm_frames: int = 3
     detection_event_cooldown_sec: float = 6.0
     detection_event_pos_quant_m: float = 0.12
     detection_event_neighbor_cells: int = 1
@@ -417,6 +419,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         crosswalk_sign_roi_y_m=float(gp("crosswalk_sign_roi_y_m")),
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
+        crosswalk_zone_boxes=str(gp("crosswalk_zone_boxes")),
         bl_x_min=float(gp("bl_x_min")),
         bl_x_max=float(gp("bl_x_max")),
         bl_y_half=float(gp("bl_y_half")),
@@ -530,6 +533,9 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         parking_sign_topic=str(gp("parking_sign_topic")),
         parking_sign_confirm_frames=int(gp("parking_sign_confirm_frames")),
         parking_sign_rearm_on_miss=bool(gp("parking_sign_rearm_on_miss")),
+        detection_event_min_confirm_frames=int(
+            gp("detection_event_min_confirm_frames")
+        ),
         detection_event_cooldown_sec=float(gp("detection_event_cooldown_sec")),
         detection_event_pos_quant_m=float(gp("detection_event_pos_quant_m")),
         detection_event_neighbor_cells=int(gp("detection_event_neighbor_cells")),
@@ -701,6 +707,8 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("follow_target_speed must be >= 0")
     if cfg.parking_sign_confirm_frames < 1:
         raise ValueError("parking_sign_confirm_frames must be >= 1")
+    if cfg.detection_event_min_confirm_frames < 1:
+        raise ValueError("detection_event_min_confirm_frames must be >= 1")
     if cfg.detection_event_cooldown_sec < 0.0:
         raise ValueError("detection_event_cooldown_sec must be >= 0")
     if cfg.detection_event_pos_quant_m < 0.0:
