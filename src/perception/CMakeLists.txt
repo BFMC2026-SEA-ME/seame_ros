@@ -264,6 +264,7 @@ install(PROGRAMS
   scripts/check_engine.py
   scripts/bench_trt.py
   src/bisenet_lane_node.py
+  scripts/localization_serial_node.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
