@@ -7,8 +7,8 @@ bfmc_parking_orchestrator:
     # 결정한 target_slot 의 row_idx 와 1:1 매핑되어 사용된다.
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
-    forward_x_values: [10.229, 11.000, 11.857, 12.596, 13.385]
-    # forward_x_values: [10.029, 10.800, 11.657, 12.296, 13.185]
+    # forward_x_values: [10.229, 11.000, 11.857, 12.596, 13.385]
+    forward_x_values: [10.029, 10.800, 11.657, 12.296, 13.185]
 
     # ============================================================
     # 2. Path 기반 주차 모드
@@ -35,7 +35,7 @@ bfmc_parking_orchestrator:
     # park-out은 초반 짧은 구간에서 원래 경로로 복귀한 뒤 직진한다.
     # ramp_done을 start에 가깝게 둘수록 더 빨리 꺾고 이후 일직선으로 유지한다.
     park_out_shift_ramp_done_rows: [96, 122, 149, 175, 201]
-    park_shift_source_end_rows: [103, 129, 156, 182, 208]
+    park_shift_source_end_rows: [96, 122, 151, 172, 202]
     park_shift_y_offset_start: 0.0
     park_shift_y_offset_final: 0.32
     park_in_bridge_samples: 16
