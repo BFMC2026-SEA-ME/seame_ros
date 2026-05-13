@@ -5,3 +5,8 @@ doc/html
 *.cproject
 *.project
 *.settings
+
+*.bisenet.trt
+bisenet.trt
+*.bisenet.onnx
+bisenet.onnx
