@@ -125,7 +125,7 @@ public:
 
     RCLCPP_INFO(
       get_logger(),
-      "bisenet_trt_projector ready: input=%dx%d engine=%s",
+      "[인지] TensorRT 통합 노드 준비 완료 | 입력=%dx%d 엔진=%s",
       model_width_, model_height_, engine_path_.c_str());
   }
 
@@ -245,7 +245,7 @@ private:
       return;
     }
     if (msg->width == 0 || msg->height == 0) {
-      RCLCPP_WARN(get_logger(), "invalid camera_info size");
+      RCLCPP_WARN(get_logger(), "[인지] camera_info 크기가 올바르지 않음");
       return;
     }
 
@@ -260,7 +260,7 @@ private:
 
     RCLCPP_INFO(
       get_logger(),
-      "camera_info received: fx=%.2f fy=%.2f size=%dx%d valid_pixels=%zu",
+      "[인지] 카메라 보정 수신 | fx=%.2f fy=%.2f 마스크=%dx%d 투영픽셀=%zu",
       fx_, fy_, model_width_, model_height_, lut_.size());
   }
 
@@ -320,7 +320,7 @@ private:
     if (encoding != "bgr8" && encoding != "rgb8") {
       RCLCPP_WARN_THROTTLE(
         get_logger(), *get_clock(), 2000,
-        "expected bgr8/rgb8 image, got %s", encoding.c_str());
+        "[인지] bgr8/rgb8 이미지만 처리 가능 | 현재=%s", encoding.c_str());
       return false;
     }
     if (msg->height == 0 || msg->width == 0 || msg->data.empty()) {
@@ -379,7 +379,7 @@ private:
         cudaMemcpyHostToDevice, stream_),
       "cudaMemcpyAsync input");
     if (!context_->enqueueV3(stream_)) {
-      RCLCPP_ERROR(get_logger(), "TensorRT enqueueV3 failed");
+      RCLCPP_ERROR(get_logger(), "[인지] TensorRT 추론 실행 실패");
       return false;
     }
     check_cuda(
@@ -399,7 +399,7 @@ private:
     }
     if (!lut_ready_) {
       if (!warned_no_camera_) {
-        RCLCPP_WARN(get_logger(), "camera_info not received yet; skipping images");
+        RCLCPP_WARN(get_logger(), "[인지] camera_info 대기 중 | 이미지 처리 보류");
         warned_no_camera_ = true;
       }
       return;
@@ -432,8 +432,8 @@ private:
       const double t4 = now_seconds();
       RCLCPP_INFO(
         get_logger(),
-        "profile ms: image=%.1f pre=%.1f infer=%.1f project_publish=%.1f total=%.1f "
-        "lane_pts=%zu stop_pts=%zu",
+        "[인지] 처리시간(ms) 수신=%.1f 전처리=%.1f 추론=%.1f 투영/발행=%.1f 전체=%.1f "
+        "차선=%zu 정지선=%zu",
         (t1 - t0) * 1000.0,
         (t2 - t1) * 1000.0,
         (t3 - t2) * 1000.0,
