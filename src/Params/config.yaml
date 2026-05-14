@@ -242,7 +242,7 @@ parking_maneuver_reverse_lookahead_distance: 0.12
 
 # parking_maneuver_active=true 중 전진 시 lookahead 거리 [m]
 # park-out 동작처럼 기동 중 전진할 때 사용한다.
-parking_maneuver_forward_lookahead_distance: 0.25
+parking_maneuver_forward_lookahead_distance: 0.35
 
 # 후진 시 제어점 오프셋 [m] (음수 = 차량 뒤쪽)
 # 후진 목표점 탐색 기준을 차량 후방 축 방향으로 이동한다.
