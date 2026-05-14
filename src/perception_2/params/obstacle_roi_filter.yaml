@@ -229,7 +229,7 @@ obstacle_roi_filter:
     # 시각화 / 디버그.
     publish_parking_slot_markers: true
     parking_slot_marker_topic: /parking/slot_markers
-    publish_parking_slot_debug_event: false
+    publish_parking_slot_debug_event: true
     # 10개 슬롯 AABB [x_min, y_min, x_max, y_max] (총 40개 float).
     # 1-indexed 슬롯 #: 홀수=LEFT (y 큰 쪽), 짝수=RIGHT (y 작은 쪽).
     parking_slot_boxes:

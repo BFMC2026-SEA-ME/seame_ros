@@ -83,14 +83,17 @@ obstacle_roi_filter:
     # seed 없는 초기 projection 은 path 시작 구간으로만 제한 (route 시작 근처 출발 전제).
     projection_initial_search_max_s: 2.0
     # stale seed 를 full-search 로 풀지 않고 마지막 progress 주변에서 복구.
+    # forward = stale_timeout(1.0s) × max_speed(0.6 m/s) × 안전 마진(2.0).
     projection_stale_recovery_back_m: 0.3
     projection_stale_recovery_forward_m: 1.2
     # rollback 용: true 면 seed 없음/stale 시 기존 full-search 허용.
     projection_allow_unseeded_full_search: false
-    # ROI ego projection 기준점 (base_link).
+    # ROI ego projection 기준점 (base_link). control 의 control_point_x_offset_ 와
+    # 맞추려면 0.2 로 실험 가능 (1차에선 0.0 유지).
     projection_ego_x_bl: 0.0
     projection_ego_y_bl: 0.0
-    # ROI heading guard. (1차에선 60.0 유지)
+    # ROI heading guard. control 의 heading_consistency 와 맞추려면 35.0 으로 실험
+    # 가능 (1차에선 60.0 유지).
     projection_heading_tol_deg: 60.0
     sign_roi_x_m: 0.5
     lights_roi_x_m: 0.6
@@ -99,11 +102,14 @@ obstacle_roi_filter:
     park_sign_roi_x_m: 1.0
     park_sign_roi_y_m: 1.4
     # crosswalk 전용 sign ROI. 보행자 분류 timing 확보 위해 공용 sign_roi보다 넓게.
-    crosswalk_sign_roi_x_m: 1.0
+    crosswalk_sign_roi_x_m: 0.8
     crosswalk_sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
-    crosswalk_fallback_distance_m: 1.5
+    crosswalk_fallback_distance_m: 1.2
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
+    # parking_sign 전용 map-frame 게이팅 박스 (crosswalk_zone_boxes 와 동일 포맷).
+    # 빈 값이면 필터 비활성 → parking_sign 이 ROI 기준으로만 동작 (기존 동작).
+    parking_sign_zone_boxes: "[8.64, 1.75, 13.2, 0.2]"
     bl_x_min: 0.0
     bl_x_max: 1.5
     bl_y_half: 0.3
@@ -130,16 +136,16 @@ obstacle_roi_filter:
     car_require_forward_detection: true
     car_min_forward_x_m: 0.05
     car_current_lane_half_width_m: 0.12
-    car_blocking_confirm_frames: 2
+    car_blocking_confirm_frames: 3
     car_projection_use_path_order: true
     car_projection_backtrack_m: 0.20
     car_projection_forward_m: 4.00
     car_lane_hysteresis_m: 0.01
 
     # confirmation / holding
-    stop_confirm_frames: 1
+    stop_confirm_frames: 3
     pedestrian_confirm_frames: 3
-    crosswalk_confirm_frames: 1
+    crosswalk_confirm_frames: 3
     lane_change_max_hold_sec: 7.0
     mission_event_hold_sec: 0.5
     stop_hold_sec: 3.0
@@ -175,7 +181,7 @@ obstacle_roi_filter:
     # /parking/sign (std_msgs/Bool) oneshot 발행. 미션 노드 트리거용.
     # subscriber QoS: TRANSIENT_LOCAL + RELIABLE + depth=1 (latched)
     parking_sign_topic: /parking/sign
-    parking_sign_confirm_frames: 1
+    parking_sign_confirm_frames: 3
     parking_sign_rearm_on_miss: false
 
     # roi event publish
@@ -206,7 +212,7 @@ obstacle_roi_filter:
     parking_slot_occupied_confirm_frames: 3
     parking_slot_free_confirm_frames: 3
     parking_slot_observation_window_m: 1.0
-    # AABB margin (map frame). Negative x margin shrinks the slot box inward.
+    # AABB margin (map frame).
     parking_slot_box_margin_x_m: -0.05
     parking_slot_box_margin_y_m: 0.05
     # lifecycle 토픽 (orchestrator가 authoritative).
@@ -215,8 +221,10 @@ obstacle_roi_filter:
     parking_slot_occupancy_topic: /parking/slot_occupancy
     # target_slot 결정 (Int8, 1..10 target, 0 invalidation).
     parking_target_slot_topic: /parking/target_slot
-    # ego_x + 이 마진 보다 앞의 슬롯만 후보. 0.18 m/s × 0.15 m → 0.83s 마진(>토픽 지연).
-    parking_target_slot_min_ahead_m: -0.15
+    # slot_x_max > ego_x + 마진 인 슬롯만 후보 (slot 의 far edge 기준).
+    # 음수 허용 — camera 가 base_link 뒤에 있어 ego_x 가 slot 을 약간 넘어가도
+    # 관측/주차 feasible 인 경우 마진을 음수로 두면 더 늦게까지 commit 가능.
+    parking_target_slot_min_ahead_m: 0.0
     parking_target_slot_selection: greedy_first_ahead
     # 시각화 / 디버그.
     publish_parking_slot_markers: true
