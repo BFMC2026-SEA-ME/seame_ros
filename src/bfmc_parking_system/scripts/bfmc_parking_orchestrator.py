@@ -32,7 +32,8 @@ class State(Enum):
     PARK_IN_POST_MOVE = 7
     WAIT_PARK_OUT = 8
     PARK_OUT = 9
-    DONE = 10
+    PARK_OUT_ALIGN = 10
+    DONE = 11
 
 
 class BfmcParkingOrchestrator(Node):
@@ -62,6 +63,7 @@ class BfmcParkingOrchestrator(Node):
         self.parking_side = "right"
         self.park_in_goal_abs: Optional[Tuple[float, float]] = None
         self.park_out_goal_abs: Optional[Tuple[float, float]] = None
+        self.park_out_target_yaw: Optional[float] = None
         self.park_in_entry_yaw: Optional[float] = None
         self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
         self._active_maneuver_yaws: Optional[List[float]] = None
@@ -295,14 +297,15 @@ class BfmcParkingOrchestrator(Node):
                 10.0,
                 2.0,
             ],
-            # If True, run an additional yaw-alignment phase after park_out_steps.
-            # If False, finish parking immediately after park_out_steps.
+            # If True, run an additional yaw-alignment phase before parking exit.
+            # Path-based park-out uses the generated path's final yaw when available.
             "use_park_out_final_align": True,
             "park_out_final_target_yaw": TARGET_YAW,
             "park_out_final_steer_deg": 25.0,
             "park_out_final_speed": 0.10,
             "park_out_final_yaw_tol": 0.05,
             "park_out_final_yaw_max_sec": 8.0,
+            "park_out_final_reverse_steer_sign": -1.0,
         }
         for k, v in defaults.items():
             self.declare_parameter(k, v)
@@ -449,6 +452,9 @@ class BfmcParkingOrchestrator(Node):
         self.park_out_final_speed = float(self.get_parameter("park_out_final_speed").value)
         self.park_out_final_yaw_tol = float(self.get_parameter("park_out_final_yaw_tol").value)
         self.park_out_final_yaw_max_sec = float(self.get_parameter("park_out_final_yaw_max_sec").value)
+        self.park_out_final_reverse_steer_sign = float(
+            self.get_parameter("park_out_final_reverse_steer_sign").value
+        )
 
         if self.distance_mode not in ("x_only", "euclidean"):
             self.get_logger().warn(
@@ -795,6 +801,7 @@ class BfmcParkingOrchestrator(Node):
         self.parking_side = "right"
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
+        self.park_out_target_yaw = None
         self.park_in_entry_yaw = None
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
@@ -833,6 +840,7 @@ class BfmcParkingOrchestrator(Node):
         self.parking_side = "right"
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
+        self.park_out_target_yaw = None
         self.park_in_entry_yaw = None
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
@@ -971,7 +979,7 @@ class BfmcParkingOrchestrator(Node):
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
             if dist is not None and dist <= self.parking_goal_stop_dist:
                 self.get_logger().info(f"Park-out path goal reached (dist={dist:.3f})")
-                self._complete_park_out()
+                self._on_park_out_path_goal_reached()
             elif self._path_park_out_timed_out():
                 self._complete_park_out_after_timeout(dist)
             return
@@ -1467,6 +1475,7 @@ class BfmcParkingOrchestrator(Node):
             steer_limit_deg=self.park_in_imu_yaw_align_steer_deg,
             speed_mps=self.park_in_imu_yaw_align_speed,
             reverse_steer_sign=self.park_in_imu_yaw_align_reverse_steer_sign,
+            log_prefix="Park-in IMU yaw align",
         )
         return True
 
@@ -1520,6 +1529,7 @@ class BfmcParkingOrchestrator(Node):
         self.state = State.PARK_OUT
         self.control_pause_pub.publish(Bool(data=True))
         self.publish_stop_speed()
+        self.park_out_target_yaw = self.park_out_final_target_yaw
 
         def _after_steps():
             if not self.use_park_out_final_align:
@@ -1558,6 +1568,9 @@ class BfmcParkingOrchestrator(Node):
                 self.state = State.PARK_OUT
                 self._set_parking_maneuver_active(True)
                 self.park_out_goal_abs = abs_points[-1]
+                self.park_out_target_yaw = (
+                    abs_yaws[-1] if abs_yaws else self.park_out_final_target_yaw
+                )
                 self.path_park_out_start_time = self.get_clock().now()
                 self._active_maneuver_path = abs_points
                 self._active_maneuver_yaws = abs_yaws
@@ -1584,6 +1597,9 @@ class BfmcParkingOrchestrator(Node):
         self.state = State.PARK_OUT
         self._set_parking_maneuver_active(True)
         self.park_out_goal_abs = reversed_points[-1]
+        self.park_out_target_yaw = (
+            reversed_yaws[-1] if reversed_yaws else self.park_out_final_target_yaw
+        )
         self.path_park_out_start_time = self.get_clock().now()
         self._active_maneuver_path = reversed_points
         self._active_maneuver_yaws = reversed_yaws
@@ -1597,8 +1613,59 @@ class BfmcParkingOrchestrator(Node):
             f"Start path-based park OUT: goal=({gx:.4f}, {gy:.4f}), points={len(reversed_points)}"
         )
 
+    def _on_park_out_path_goal_reached(self):
+        self.path_park_out_start_time = None
+        self.park_out_goal_abs = None
+        if self._maybe_start_park_out_final_yaw_align():
+            return
+        self._complete_park_out()
+
+    def _maybe_start_park_out_final_yaw_align(self) -> bool:
+        if not self.use_park_out_final_align:
+            return False
+        pose = self.pose_for_checks()
+        target_yaw = self.park_out_target_yaw
+        if pose is None or target_yaw is None:
+            self.get_logger().warn(
+                "Park-out final yaw align requested but pose/target yaw is unavailable."
+            )
+            return False
+
+        target_yaw = self._normalize_angle(target_yaw)
+        current_yaw = self._quat_to_yaw(pose.orientation)
+        yaw_err = self._normalize_angle(target_yaw - current_yaw)
+        yaw_tol = abs(self.park_out_final_yaw_tol)
+        if abs(yaw_err) <= yaw_tol:
+            self.get_logger().info(
+                f"Park-out final yaw align skipped: yaw_err={yaw_err:.3f} "
+                f"tol={yaw_tol:.3f}"
+            )
+            return False
+
+        self.state = State.PARK_OUT_ALIGN
+        self._set_parking_maneuver_active(False)
+        self.control_pause_pub.publish(Bool(data=True))
+        self.publish_stop_speed()
+        self.get_logger().info(
+            f"Park-out final yaw align started: yaw_err={yaw_err:.3f}, "
+            f"target_yaw={target_yaw:.3f}, current_yaw={current_yaw:.3f}, "
+            f"tol={yaw_tol:.3f}"
+        )
+        self._run_until_yaw_signed(
+            target_yaw,
+            self._complete_park_out,
+            tol=self.park_out_final_yaw_tol,
+            max_sec=self.park_out_final_yaw_max_sec,
+            steer_limit_deg=self.park_out_final_steer_deg,
+            speed_mps=self.park_out_final_speed,
+            reverse_steer_sign=self.park_out_final_reverse_steer_sign,
+            log_prefix="Park-out final yaw align",
+        )
+        return True
+
     def _complete_park_out(self):
         self.path_park_out_start_time = None
+        self.park_out_target_yaw = None
         self._set_parking_maneuver_active(False)
         self.get_logger().info(f"Park OUT complete (side={self.parking_side}) -> exit parking mode")
         self.finish_mission(publish_stop=False)
@@ -1735,6 +1802,7 @@ class BfmcParkingOrchestrator(Node):
         steer_limit_deg: float = 25.0,
         speed_mps: float = 15.0,
         reverse_steer_sign: float = -1.0,
+        log_prefix: str = "Yaw align",
     ):
         self._cancel_hardcoded_timer()
         start = self.get_clock().now()
@@ -1749,9 +1817,7 @@ class BfmcParkingOrchestrator(Node):
             if pose is None:
                 self._cancel_hardcoded_timer()
                 self._brake()
-                self.get_logger().warn(
-                    "Park-in yaw align stopped: global_pose unavailable"
-                )
+                self.get_logger().warn(f"{log_prefix} stopped: global_pose unavailable")
                 if on_complete:
                     on_complete()
                 return
@@ -1763,6 +1829,17 @@ class BfmcParkingOrchestrator(Node):
             if reached or elapsed >= max_duration:
                 self._cancel_hardcoded_timer()
                 self._brake()
+                if reached:
+                    self.get_logger().info(
+                        f"{log_prefix} reached: yaw_err={yaw_err:.3f}, "
+                        f"elapsed={elapsed:.1f}s"
+                    )
+                else:
+                    self.get_logger().warn(
+                        f"{log_prefix} timed out after {elapsed:.1f}s "
+                        f"(yaw_err={yaw_err:.3f}, target_yaw={target_yaw:.3f}, "
+                        f"current_yaw={yaw:.3f})"
+                    )
                 if on_complete:
                     on_complete()
                 return
