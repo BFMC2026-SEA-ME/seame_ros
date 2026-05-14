@@ -2658,6 +2658,43 @@ private:
                 idx, cached_path_.poses.size());
   }
 
+  bool set_selected_path_trimmed_from_pose(const nav_msgs::msg::Path& source_path,
+                                           const std::vector<int>& source_edge_ids,
+                                           const std::vector<int>& source_node_ids,
+                                           size_t min_index,
+                                           size_t& out_idx)
+  {
+    if (!latest_start_pose_.has_value() || source_path.poses.size() < 2) {
+      return false;
+    }
+
+    size_t idx = 0;
+    if (!nearest_path_index_from_pose(source_path, latest_start_pose_.value(), min_index, idx)) {
+      return false;
+    }
+    if (idx + 2 >= source_path.poses.size()) {
+      idx = (source_path.poses.size() > 2) ? (source_path.poses.size() - 2) : 0;
+    }
+
+    selected_path_ = source_path;
+    selected_path_.poses.erase(selected_path_.poses.begin(),
+                               selected_path_.poses.begin() + idx);
+
+    if (!source_edge_ids.empty() && source_edge_ids.size() == source_path.poses.size()) {
+      selected_edge_ids_.assign(source_edge_ids.begin() + idx, source_edge_ids.end());
+    } else {
+      selected_edge_ids_.clear();
+    }
+    if (!source_node_ids.empty() && source_node_ids.size() == source_path.poses.size()) {
+      selected_node_ids_.assign(source_node_ids.begin() + idx, source_node_ids.end());
+    } else {
+      selected_node_ids_.clear();
+    }
+
+    out_idx = idx;
+    return true;
+  }
+
   // 즉시 /control_path 발행 (on_timer 2Hz 주기 대기 없이). on_patch_path 콜백과
   // on_timer 양쪽에서 호출해 동일 경로를 통해 publish 가능.
   // graph 미로드 / cached_path_ 미준비 시 noop.
@@ -3147,6 +3184,16 @@ private:
 
     pre_parking_mode_ = planning_mode_;
     pre_parking_global_resume_min_index_ = global_resume_min_index_;
+    pre_parking_selected_path_ = selected_path_;
+    pre_parking_selected_edge_ids_ = selected_edge_ids_;
+    pre_parking_selected_node_ids_ = selected_node_ids_;
+    pre_parking_selected_resume_min_index_ = 0;
+    if (latest_start_pose_.has_value() && selected_path_.poses.size() >= 2) {
+      size_t entry_idx = 0;
+      if (nearest_path_index_from_pose(selected_path_, latest_start_pose_.value(), 0, entry_idx)) {
+        pre_parking_selected_resume_min_index_ = entry_idx;
+      }
+    }
     set_runtime_planning_mode(PlanningMode::Parking);
     const std::string& parking_path = path_file_for_mode(PlanningMode::Parking);
     if (!load_default_path_safe(parking_path)) {
@@ -3187,14 +3234,40 @@ private:
       global_resume_min_index_ = 0;
     } else {
       const std::string& restore_path = path_file_for_mode(restore_mode);
-      if (!load_default_path_safe(restore_path)) {
+      const bool restore_loaded = load_default_path_safe(restore_path);
+      if (!restore_loaded) {
         RCLCPP_WARN(get_logger(),
                     "parking_mode_exit: failed to load restore path (%s). keep current path.",
                     restore_path.c_str());
-        set_active_path_global_trimmed_from_pose();
-      } else {
+      }
+
+      if (pre_parking_selected_path_.has_value() &&
+          pre_parking_selected_path_->poses.size() >= 2) {
+        size_t resume_idx = 0;
+        if (set_selected_path_trimmed_from_pose(
+              pre_parking_selected_path_.value(),
+              pre_parking_selected_edge_ids_,
+              pre_parking_selected_node_ids_,
+              pre_parking_selected_resume_min_index_,
+              resume_idx)) {
+          default_connector_active_ = false;
+          default_connector_activation_stamp_valid_ = false;
+          default_connector_fresh_pose_updates_ = 0;
+          connector_offset_idx_ = 0;
+          RCLCPP_INFO(
+            get_logger(),
+            "parking_mode_exit: resumed pre-parking active path from index=%zu/%zu",
+            resume_idx,
+            pre_parking_selected_path_->poses.size());
+        } else if (restore_loaded) {
+          global_resume_min_index_ = pre_parking_global_resume_min_index_.value_or(0);
+          set_active_path_global_trimmed_from_pose();
+        }
+      } else if (restore_loaded) {
         global_resume_min_index_ = pre_parking_global_resume_min_index_.value_or(0);
         set_active_path_global_trimmed_from_pose();
+      }
+      if (restore_loaded) {
         RCLCPP_INFO(get_logger(), "parking_mode_exit: restored path file %s", restore_path.c_str());
       }
     }
@@ -3202,6 +3275,10 @@ private:
     set_runtime_planning_mode(restore_mode);
     pre_parking_mode_.reset();
     pre_parking_global_resume_min_index_.reset();
+    pre_parking_selected_path_.reset();
+    pre_parking_selected_edge_ids_.clear();
+    pre_parking_selected_node_ids_.clear();
+    pre_parking_selected_resume_min_index_ = 0;
     publish_control_path_now();
     RCLCPP_INFO(get_logger(),
                 "parking_mode_exit=true -> runtime planning_mode restored to %s",
@@ -3625,6 +3702,10 @@ private:
   std::vector<int> selected_node_ids_;
   size_t global_resume_min_index_{0};
   std::optional<size_t> pre_parking_global_resume_min_index_;
+  std::optional<nav_msgs::msg::Path> pre_parking_selected_path_;
+  std::vector<int> pre_parking_selected_edge_ids_;
+  std::vector<int> pre_parking_selected_node_ids_;
+  size_t pre_parking_selected_resume_min_index_{0};
 
   // selected_path_ 안에서 cached_path_ 가 시작되는 인덱스 (connector merge 후 갱신).
   // connector 절단 시 selected_path_ 를 통째 교체하는 대신 size 를 유지하기 위해
