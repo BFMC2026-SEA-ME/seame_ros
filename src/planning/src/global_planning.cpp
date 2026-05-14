@@ -1832,21 +1832,27 @@ private:
   {
     if (map_tf_initialized_) return;
     if (!graph_loaded_ || !path_start_valid_) return;
+    if (planning_mode_ == PlanningMode::Default && !default_connector_resolved_) return;
 
     const double odom_x = odom.pose.pose.position.x;
     const double odom_y = odom.pose.pose.position.y;
     const double odom_yaw = yaw_from_quat(odom.pose.pose.orientation);
 
+    NodeXY anchor = path_start_;
+    double anchor_yaw = path_start_yaw_;
+    bool anchor_yaw_valid = path_start_yaw_valid_;
+    resolve_map_odom_anchor(anchor, anchor_yaw, anchor_yaw_valid);
+
     double yaw_offset = 0.0;
-    if (map_odom_use_path_yaw_ && path_start_yaw_valid_) {
-      yaw_offset = normalize_angle(path_start_yaw_ - odom_yaw);
+    if (map_odom_use_path_yaw_ && anchor_yaw_valid) {
+      yaw_offset = normalize_angle(anchor_yaw - odom_yaw);
     }
 
     map_tf_yaw_ = normalize_angle(yaw_offset + map_odom_yaw_offset_);
     map_tf_c_ = std::cos(map_tf_yaw_);
     map_tf_s_ = std::sin(map_tf_yaw_);
-    map_tf_x_ = path_start_.x + map_odom_x_offset_ - (map_tf_c_ * odom_x - map_tf_s_ * odom_y);
-    map_tf_y_ = path_start_.y + map_odom_y_offset_ - (map_tf_s_ * odom_x + map_tf_c_ * odom_y);
+    map_tf_x_ = anchor.x + map_odom_x_offset_ - (map_tf_c_ * odom_x - map_tf_s_ * odom_y);
+    map_tf_y_ = anchor.y + map_odom_y_offset_ - (map_tf_s_ * odom_x + map_tf_c_ * odom_y);
     map_tf_initialized_ = true;
 
     if (publish_map_odom_tf_ && static_tf_broadcaster_ && !map_odom_published_) {
@@ -1885,6 +1891,38 @@ private:
   double pose_point_distance(const geometry_msgs::msg::PoseStamped& pose, const NodeXY& point) const
   {
     return dist2d(pose.pose.position.x, pose.pose.position.y, point.x, point.y);
+  }
+
+  bool compute_path_start_yaw(const nav_msgs::msg::Path& path, double& yaw_out) const
+  {
+    if (path.poses.size() < 2) return false;
+    const auto& p0 = path.poses.front().pose.position;
+    for (size_t i = 1; i < path.poses.size(); ++i) {
+      const auto& p = path.poses[i].pose.position;
+      const double dx = p.x - p0.x;
+      const double dy = p.y - p0.y;
+      if (std::hypot(dx, dy) > 1e-3) {
+        yaw_out = std::atan2(dy, dx);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void resolve_map_odom_anchor(NodeXY& anchor, double& yaw, bool& yaw_valid) const
+  {
+    if (planning_mode_ != PlanningMode::Default || selected_path_.poses.empty()) {
+      return;
+    }
+
+    const auto& p = selected_path_.poses.front().pose.position;
+    anchor = NodeXY{p.x, p.y};
+
+    double selected_yaw = 0.0;
+    if (compute_path_start_yaw(selected_path_, selected_yaw)) {
+      yaw = selected_yaw;
+      yaw_valid = true;
+    }
   }
 
   std::string resolve_default_path_start_node_id()
@@ -2152,6 +2190,62 @@ private:
     return true;
   }
 
+  bool try_start_from_near_default_path(const geometry_msgs::msg::PoseStamped& start_pose)
+  {
+    if (cached_path_.poses.size() < 2) {
+      return false;
+    }
+
+    size_t idx = 0;
+    if (!nearest_path_index_from_pose(cached_path_, start_pose, 0, idx)) {
+      return false;
+    }
+
+    const auto& nearest = cached_path_.poses[idx].pose.position;
+    const double nearest_dist =
+      std::hypot(nearest.x - start_pose.pose.position.x,
+                 nearest.y - start_pose.pose.position.y);
+    if (nearest_dist > default_start_match_dist_m_) {
+      return false;
+    }
+
+    if (idx + 2 >= cached_path_.poses.size()) {
+      idx = (cached_path_.poses.size() > 2) ? (cached_path_.poses.size() - 2) : 0;
+    }
+
+    selected_path_ = cached_path_;
+    selected_path_.poses.erase(
+      selected_path_.poses.begin(),
+      selected_path_.poses.begin() + static_cast<std::ptrdiff_t>(idx));
+
+    if (!cached_edge_ids_.empty() && cached_edge_ids_.size() == cached_path_.poses.size()) {
+      selected_edge_ids_.assign(cached_edge_ids_.begin() + idx, cached_edge_ids_.end());
+    } else {
+      selected_edge_ids_.clear();
+    }
+
+    if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
+      selected_node_ids_.assign(cached_node_ids_.begin() + idx, cached_node_ids_.end());
+    } else {
+      selected_node_ids_.clear();
+    }
+
+    default_connector_active_ = false;
+    default_connector_activation_stamp_valid_ = false;
+    default_connector_fresh_pose_updates_ = 0;
+    connector_offset_idx_ = 0;
+    default_connector_resolved_ = true;
+
+    RCLCPP_INFO(
+      get_logger(),
+      "default mode: start pose is on default path (idx=%zu/%zu dist=%.3f <= %.3f). resume path forward.",
+      idx,
+      cached_path_.poses.size(),
+      nearest_dist,
+      default_start_match_dist_m_);
+    return true;
+  }
+
   bool try_build_default_entry_connector(const geometry_msgs::msg::PoseStamped& start_pose)
   {
     const double start_dist = pose_point_distance(start_pose, path_start_);
@@ -2164,6 +2258,10 @@ private:
         "default mode: current pose already at path start (dist=%.3f <= %.3f). use default path directly.",
         start_dist,
         direct_dist);
+      return true;
+    }
+
+    if (try_start_from_near_default_path(start_pose)) {
       return true;
     }
 
