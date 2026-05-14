@@ -404,8 +404,11 @@ def generate_launch_description() -> LaunchDescription:
     default_yolo_params = os.path.join(perception2_share, "params", "yolo_fusion.yaml")
     default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter.yaml")
 
-    ekf_launch_file = str(repo_root / "src" / "robot_localization" / "launch" / "ekf.launch.py")
-    ekf_params_file = str(repo_root / "src" / "robot_localization" / "params" / "ekf.yaml")
+    ekf_launch_file = os.path.join(
+        get_package_share_directory("robot_localization"),
+        "launch",
+        "ekf.launch.py",
+    )
 
     parking_launch_file = os.path.join(
         get_package_share_directory("bfmc_parking_system"),
@@ -604,9 +607,6 @@ def generate_launch_description() -> LaunchDescription:
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(ekf_launch_file),
-            launch_arguments={
-                "params_file": ekf_params_file,
-            }.items(),
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(parking_launch_file),
