@@ -204,11 +204,12 @@ class ObstacleRoiFilter(Node):
         self._slot_free_miss_count = [0] * PARKING_SLOT_COUNT
         self._slot_occupied_hit_count = [0] * PARKING_SLOT_COUNT
         self._prev_in_parking_zone = False
+        self._parking_zone_inactive_since_ns: Optional[int] = None
         self._parking_zone_static_event_sent = [False] * PARKING_SLOT_COUNT
         self._target_slot_published = False
         self._target_slot_id: Optional[int] = None
         # parking_slot_boxes (40 floats) → 10 AABB tuples.
-        self._slot_boxes: List[tuple] = []
+        self._slot_boxes: list[tuple[float, float, float, float]] = []
         if (
             getattr(self.cfg, "parking_slot_occupancy_enabled", False)
             and len(self.cfg.parking_slot_boxes) == 4 * PARKING_SLOT_COUNT
@@ -848,15 +849,37 @@ class ObstacleRoiFilter(Node):
             self._invalidate_target_slot_if_matches(slot_idx)
         return hit_slots
 
-    def _update_parking_zone_event_latch(self, in_parking_zone: bool) -> None:
-        if in_parking_zone and not self._prev_in_parking_zone:
-            self._parking_zone_static_event_sent = [False] * PARKING_SLOT_COUNT
-        self._prev_in_parking_zone = bool(in_parking_zone)
+    def _update_parking_zone_event_latch(
+        self, in_parking_zone: bool, now_ns: int
+    ) -> None:
+        exit_reset_ns = int(
+            max(0.0, float(self.cfg.parking_zone_exit_reset_sec)) * 1e9
+        )
+        if in_parking_zone:
+            if not self._prev_in_parking_zone:
+                if (
+                    self._parking_zone_inactive_since_ns is None
+                    or now_ns - self._parking_zone_inactive_since_ns >= exit_reset_ns
+                ):
+                    self._parking_zone_static_event_sent = (
+                        [False] * PARKING_SLOT_COUNT
+                    )
+            self._parking_zone_inactive_since_ns = None
+            self._prev_in_parking_zone = True
+            return
+
+        if self._prev_in_parking_zone and self._parking_zone_inactive_since_ns is None:
+            self._parking_zone_inactive_since_ns = now_ns
+        if (
+            self._parking_zone_inactive_since_ns is not None
+            and now_ns - self._parking_zone_inactive_since_ns >= exit_reset_ns
+        ):
+            self._prev_in_parking_zone = False
 
     def _publish_parking_zone_static_car_events(
-        self, in_parking_zone: bool
+        self, in_parking_zone: bool, now_ns: int
     ) -> None:
-        self._update_parking_zone_event_latch(in_parking_zone)
+        self._update_parking_zone_event_latch(in_parking_zone, now_ns)
         if not in_parking_zone or self.detection_event_pub is None:
             return
         if not self._slot_boxes:
@@ -2830,7 +2853,7 @@ class ObstacleRoiFilter(Node):
                     self._update_free_confirmation(
                         pose_for_slot_match, hit_slots
                     )
-        self._publish_parking_zone_static_car_events(parking_zone_active)
+        self._publish_parking_zone_static_car_events(parking_zone_active, now_ns)
         # 슬롯 안 CAR 는 모든 후속 평가에서 제외.
         if slot_detection_idx:
             detections = [
@@ -3249,7 +3272,7 @@ class ObstacleRoiFilter(Node):
 
         self._publish_parking_sign_oneshot(now_ns)
 
-        self._publish_parking_zone_static_car_events(parking_zone_active)
+        self._publish_parking_zone_static_car_events(parking_zone_active, now_ns)
 
         # 슬롯 occupancy/markers 는 parking_zone 안에서만 발행.
         # target_slot 발행은 parking_slot_mode 안에서만.

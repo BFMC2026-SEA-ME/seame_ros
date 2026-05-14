@@ -312,6 +312,7 @@ private:
     crosswalk_release_margin_m_ = param<double>("crosswalk_release_margin_m", 1.0);
     crosswalk_fallback_distance_m_ = param<double>("crosswalk_fallback_distance_m", 1.2);
     parking_zone_target_speed_ = param<double>("parking_zone_target_speed", 20.0);
+    parking_zone_exit_reset_sec_ = param<double>("parking_zone_exit_reset_sec", 2.0);
     crosswalk_zone_boxes_ = boxesFromString(param<std::string>("crosswalk_zone_boxes", ""));
     parking_sign_zone_boxes_ = boxesFromString(param<std::string>("parking_sign_zone_boxes", ""));
 
@@ -580,7 +581,7 @@ private:
     if (parking_slot_occupancy_enabled_ && pose_for_det.has_value() && parking_zone_active) {
       updateParkingSlots(detections, *pose_for_det, &parking_detection_indices);
     }
-    publishParkingZoneStaticCarEvents(parking_zone_active);
+    publishParkingZoneStaticCarEvents(parking_zone_active, now_ns);
 
     const auto ego_proj = projectEgoIfPossible(pose_for_det);
     for (size_t i = 0; i < detections.size(); ++i) {
@@ -1179,17 +1180,35 @@ private:
     target_slot_id_ = 0;
   }
 
-  void updateParkingZoneEventLatch(bool parking_zone_active)
+  void updateParkingZoneEventLatch(bool parking_zone_active, int64_t now_ns)
   {
-    if (parking_zone_active && !prev_in_parking_zone_) {
-      std::fill(parking_zone_static_event_sent_.begin(), parking_zone_static_event_sent_.end(), false);
+    const int64_t exit_reset_ns =
+      static_cast<int64_t>(std::max(0.0, parking_zone_exit_reset_sec_) * kNsPerSec);
+    if (parking_zone_active) {
+      if (
+        !prev_in_parking_zone_ &&
+        (parking_zone_inactive_since_ns_ == kUnsetTimeNs ||
+        now_ns - parking_zone_inactive_since_ns_ >= exit_reset_ns)) {
+        std::fill(parking_zone_static_event_sent_.begin(), parking_zone_static_event_sent_.end(), false);
+      }
+      parking_zone_inactive_since_ns_ = kUnsetTimeNs;
+      prev_in_parking_zone_ = true;
+      return;
     }
-    prev_in_parking_zone_ = parking_zone_active;
+
+    if (prev_in_parking_zone_ && parking_zone_inactive_since_ns_ == kUnsetTimeNs) {
+      parking_zone_inactive_since_ns_ = now_ns;
+    }
+    if (
+      parking_zone_inactive_since_ns_ != kUnsetTimeNs &&
+      now_ns - parking_zone_inactive_since_ns_ >= exit_reset_ns) {
+      prev_in_parking_zone_ = false;
+    }
   }
 
-  void publishParkingZoneStaticCarEvents(bool parking_zone_active)
+  void publishParkingZoneStaticCarEvents(bool parking_zone_active, int64_t now_ns)
   {
-    updateParkingZoneEventLatch(parking_zone_active);
+    updateParkingZoneEventLatch(parking_zone_active, now_ns);
     if (!parking_zone_active || !detection_event_pub_) {
       return;
     }
@@ -1279,7 +1298,7 @@ private:
       msg.target_speed = static_cast<float>(parking_zone_target_speed_);
     }
 
-    publishParkingZoneStaticCarEvents(parking_zone_active);
+    publishParkingZoneStaticCarEvents(parking_zone_active, now_ns);
     if (parking_zone_active) {
       publishParkingSlotOccupancy();
       publishParkingSlotMarkers();
@@ -1734,6 +1753,7 @@ private:
   double crosswalk_release_margin_m_ = 1.0;
   double crosswalk_fallback_distance_m_ = 1.2;
   double parking_zone_target_speed_ = 20.0;
+  double parking_zone_exit_reset_sec_ = 2.0;
 
   int car_class_id_ = 12;
   double car_min_score_ = 0.6;
@@ -1795,6 +1815,8 @@ private:
   std::vector<int> parking_slot_occ_counts_;
   std::vector<int> parking_slot_free_counts_;
   bool prev_in_parking_zone_ = false;
+  static constexpr int64_t kUnsetTimeNs = std::numeric_limits<int64_t>::min() / 4;
+  int64_t parking_zone_inactive_since_ns_ = kUnsetTimeNs;
   std::vector<bool> parking_zone_static_event_sent_;
 
   std::vector<PathPoint> path_;
