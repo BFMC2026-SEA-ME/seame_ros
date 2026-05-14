@@ -6,7 +6,7 @@ global_planning_node:
     zone_jump_max: 80
     zone_reacquire_dist_threshold: 1.0
     lane_change_node_ranges:
-      "151 163 165 176 305 316 319 330 349 365 370 389 444 462 463 482 483 501 502 520"
+      "151 161 165 174 305 315 319 328 347 364 369 388 444 459 463 479 483 499 502 517"
     # Highway zone (path 기반 fallback). 비어 있으면 in_highway_zone은 항상 false →
     # highway_mode은 표지판 감지에만 의존 (현재 동작 유지). 실제 highway 구간 node ID
     # 쌍을 채우면 표지판 감지 실패 시에도 zone rising/falling edge로 자동 ON/OFF.
