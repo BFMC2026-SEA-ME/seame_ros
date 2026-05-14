@@ -354,7 +354,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription([
         DeclareLaunchArgument(
             "engine_path",
-            # default_value="/home/dongmin/seame/seame_ros/bisenet.trt",
+            default_value="/home/dongmin/seame/seame_ros/bisenet.trt",
             description="BiSeNet TRT .engine 파일 절대 경로",
         ),
         DeclareLaunchArgument(

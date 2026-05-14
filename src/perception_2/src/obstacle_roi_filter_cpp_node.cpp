@@ -409,7 +409,7 @@ private:
             return;
           }
           parking_mode_active_ = true;
-          resetParkingSlots();
+          prepareParkingModeEntry();
         }
       });
 
@@ -1116,12 +1116,19 @@ private:
     }
   }
 
-  void resetParkingSlots()
+  void prepareParkingModeEntry()
   {
-    std::fill(parking_slot_state_.begin(), parking_slot_state_.end(), kParkingSlotUnknown);
-    std::fill(parking_slot_occ_counts_.begin(), parking_slot_occ_counts_.end(), 0);
-    std::fill(parking_slot_free_counts_.begin(), parking_slot_free_counts_.end(), 0);
-    std::fill(parking_zone_static_event_sent_.begin(), parking_zone_static_event_sent_.end(), false);
+    for (size_t i = 0; i < parking_slot_state_.size(); ++i) {
+      if (parking_slot_state_[i] != kParkingSlotOccupied) {
+        parking_slot_state_[i] = kParkingSlotUnknown;
+      }
+      if (i < parking_slot_occ_counts_.size()) {
+        parking_slot_occ_counts_[i] = 0;
+      }
+      if (i < parking_slot_free_counts_.size()) {
+        parking_slot_free_counts_[i] = 0;
+      }
+    }
     target_slot_published_ = false;
     target_slot_id_ = 0;
     latest_target_slot_ = 0;

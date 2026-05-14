@@ -737,15 +737,16 @@ class ObstacleRoiFilter(Node):
         self._push_pose_sample(msg)
 
     # ── parking slot occupancy (v6) ──────────────────────────────
-    # orchestrator authoritative. mode_enter 시 모든 슬롯 UNKNOWN 으로 초기화한다.
+    # orchestrator authoritative. mode_enter 는 target_slot/free 후보만 새로 시작한다.
+    # parking_zone 진입 후 이미 확인한 OCCUPIED/static event latch 는 유지한다.
     # mode_exit 시에는 최종 인식 결과 확인을 위해 슬롯 상태/마커를 유지한다.
 
-    def _reset_parking_slot_state(self) -> None:
+    def _prepare_parking_mode_entry(self) -> None:
         for i in range(PARKING_SLOT_COUNT):
-            self._slot_state[i] = PARKING_SLOT_UNKNOWN
+            if self._slot_state[i] != PARKING_SLOT_OCCUPIED:
+                self._slot_state[i] = PARKING_SLOT_UNKNOWN
             self._slot_free_miss_count[i] = 0
             self._slot_occupied_hit_count[i] = 0
-            self._parking_zone_static_event_sent[i] = False
         self._target_slot_published = False
         self._target_slot_id = None
 
@@ -762,9 +763,9 @@ class ObstacleRoiFilter(Node):
             )
             return
         self._parking_slot_mode = True
-        self._reset_parking_slot_state()
+        self._prepare_parking_mode_entry()
         self.get_logger().info(
-            "parking slot occupancy enabled: 10 slots initialized to UNKNOWN."
+            "parking slot occupancy enabled: occupied slots/static events preserved."
         )
 
     def _parking_mode_exit_cb(self, msg: Bool) -> None:
