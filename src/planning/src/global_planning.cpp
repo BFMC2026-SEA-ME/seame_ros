@@ -7,6 +7,7 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/int32_multi_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <seame_msgs/msg/obstacle_state.hpp>
 #include <seame_msgs/msg/zone_states.hpp>
@@ -520,6 +521,7 @@ public:
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
+    track_node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>("track_path_node_ids", rclcpp::QoS(1).transient_local().reliable());
     // Bool zone topic 통합: /zone_states (seame_msgs/ZoneStates).
     // atomicity (한 시점 zone 일관성) + 코드 가독성 + 향후 확장성.
     // 외부 소비자 0 확인 후 완전 교체 (호환층 없음).
@@ -3625,6 +3627,12 @@ private:
         ps.header.stamp = t;
       }
       path_pub_->publish(cached_path_);
+
+      if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
+        std_msgs::msg::Int32MultiArray node_ids_msg;
+        node_ids_msg.data.assign(cached_node_ids_.begin(), cached_node_ids_.end());
+        track_node_ids_pub_->publish(node_ids_msg);
+      }
     }
 
     // ─── 2) /control_path 발행 — publish_control_path_now() 헬퍼로 통합 ───
@@ -3860,6 +3868,7 @@ private:
   // ros
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
+  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr track_node_ids_pub_;  // track_path_node_ids
   rclcpp::Publisher<seame_msgs::msg::ZoneStates>::SharedPtr zone_states_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
