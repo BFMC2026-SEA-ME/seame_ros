@@ -1602,6 +1602,7 @@ private:
     cached_path_ = msg;
     cached_edge_ids_.clear();
     cached_node_ids_.clear();
+    track_node_ids_dirty_ = true;
 
     auto remap_dense_ids = [&](const std::vector<int>& raw_ids, std::vector<int>& out_ids) -> bool {
       out_ids.clear();
@@ -2353,6 +2354,7 @@ private:
     cached_path_ = std::move(path_msg);
     cached_edge_ids_ = std::move(edge_ids);
     cached_node_ids_ = std::move(node_ids_dense);
+    track_node_ids_dirty_ = true;
     graph_loaded_ = true;
     set_active_path_from_global();
 
@@ -3628,10 +3630,13 @@ private:
       }
       path_pub_->publish(cached_path_);
 
-      if (!cached_node_ids_.empty() && cached_node_ids_.size() == cached_path_.poses.size()) {
+      if (track_node_ids_dirty_ &&
+          !cached_node_ids_.empty() &&
+          cached_node_ids_.size() == cached_path_.poses.size()) {
         std_msgs::msg::Int32MultiArray node_ids_msg;
         node_ids_msg.data.assign(cached_node_ids_.begin(), cached_node_ids_.end());
         track_node_ids_pub_->publish(node_ids_msg);
+        track_node_ids_dirty_ = false;
       }
     }
 
@@ -3869,6 +3874,7 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
   rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr track_node_ids_pub_;  // track_path_node_ids
+  bool track_node_ids_dirty_{false};
   rclcpp::Publisher<seame_msgs::msg::ZoneStates>::SharedPtr zone_states_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr start_goal_marker_pub_;
