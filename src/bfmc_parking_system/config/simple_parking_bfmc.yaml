@@ -8,7 +8,9 @@ bfmc_parking_orchestrator:
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
     forward_x_values: [10.180, 10.960, 11.700, 12.556, 13.345]
-    # forward_x_values: [10.229, 11.000, 11.857, 12.596, 13.385]
+
+    # 시뮬레이터에서 테스트 시 forward_x_values를 아래와 같이 약간 조정한다. 실제 차량에서는 원래 값 사용.
+    # forward_x_values: [10.180, 10.960, 11.810, 12.556, 13.345]
 
     # ============================================================
     # 2. Path 기반 주차 모드
@@ -32,10 +34,14 @@ bfmc_parking_orchestrator:
     # source_start row가 주차 최종 target 기준 row이고, source_end row는 forward_x_values와 대응된다.
     park_shift_source_start_rows: [71, 95, 122, 155, 177]
     park_in_shift_ramp_done_rows: [76, 100, 127, 160, 182]
-    # park-out은 초반 짧은 구간에서 원래 경로로 복귀한 뒤 직진한다.
-    # ramp_done을 start에 가깝게 둘수록 더 빨리 꺾고 이후 일직선으로 유지한다.
     park_out_shift_ramp_done_rows: [96, 122, 149, 175, 201]
     park_shift_source_end_rows: [101, 127, 152, 181, 207]
+
+    # 시뮬레이터에서 테스트 시 source row를 아래와 같이 약간 조정한다. 실제 차량에서는 원래 값 사용.
+    # park_shift_source_start_rows: [71, 95, 127, 152, 177]
+    # park_in_shift_ramp_done_rows: [76, 100, 131, 157, 184]
+    # park_shift_source_end_rows: [101, 127, 156, 181, 207]
+
     park_shift_y_offset_start: 0.0
     park_shift_y_offset_final: 0.32
     # right park-in 전용 row별 final offset. 4/5번째 row만 더 깊게 진입.
