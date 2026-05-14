@@ -813,6 +813,7 @@ class BfmcParkingOrchestrator(Node):
 
     def finish_mission(self, publish_stop: bool = True):
         self._cancel_timers()
+        self._brake()  # Reset legacy adapter speed to 0 before unpausing global_control
         if publish_stop:
             self.publish_stop_speed()
         self.control_pause_pub.publish(Bool(data=False))
@@ -998,9 +999,10 @@ class BfmcParkingOrchestrator(Node):
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
         self.path_park_in_start_time = None
-        yaw_pose = self.yaw_pose_for_checks()
         self.park_in_entry_yaw = (
-            self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
+            self._quat_to_yaw(self.current_map_pose.orientation)
+            if self.current_map_pose is not None
+            else None
         )
         self._active_maneuver_path = None
         self._active_maneuver_yaws = None
@@ -1025,9 +1027,10 @@ class BfmcParkingOrchestrator(Node):
         self.park_in_goal_abs = abs_points[-1]
         self.park_out_goal_abs = abs_points[0]
         self.path_park_in_start_time = self.get_clock().now()
-        yaw_pose = self.yaw_pose_for_checks() or self.pose_for_checks()
         self.park_in_entry_yaw = (
-            self._quat_to_yaw(yaw_pose.orientation) if yaw_pose is not None else None
+            self._quat_to_yaw(self.current_map_pose.orientation)
+            if self.current_map_pose is not None
+            else None
         )
         self._active_maneuver_path = abs_points
         self._active_maneuver_yaws = abs_yaws
@@ -1420,19 +1423,19 @@ class BfmcParkingOrchestrator(Node):
             f"(goal_dist={dist_text}, side={self.parking_side}) -> fallback hardcoded park OUT"
         )
 
-        def _start_out():
-            self._start_hardcoded_park_out()
-
-        self.get_logger().info(
-            f"Wait {self.park_in_to_park_out_wait_sec:.1f}s before fallback hardcoded park OUT"
-        )
-        self._schedule_once(self.park_in_to_park_out_wait_sec, _start_out)
+        # Attempt yaw realignment using global_pose before hardcoded park-out.
+        # On success, _on_park_in_imu_yaw_align_complete -> _begin_wait_park_out -> _start_hardcoded_park_out.
+        if not self._maybe_start_park_in_imu_yaw_align():
+            self.get_logger().info(
+                f"Wait {self.park_in_to_park_out_wait_sec:.1f}s before fallback hardcoded park OUT"
+            )
+            self._schedule_once(self.park_in_to_park_out_wait_sec, self._start_hardcoded_park_out)
 
     def _maybe_start_park_in_imu_yaw_align(self) -> bool:
         if not self.use_park_in_imu_yaw_align:
             return False
         target_yaw = self.park_in_entry_yaw
-        pose = self.yaw_pose_for_checks()
+        pose = self.current_map_pose
         if target_yaw is None or pose is None:
             self.get_logger().warn(
                 "Park-in IMU yaw align requested but entry/current yaw is unavailable."
@@ -1742,12 +1745,12 @@ class BfmcParkingOrchestrator(Node):
 
         def _cb():
             elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
-            pose = self.yaw_pose_for_checks()
+            pose = self.current_map_pose
             if pose is None:
                 self._cancel_hardcoded_timer()
                 self._brake()
                 self.get_logger().warn(
-                    "Park-in IMU yaw align stopped: yaw pose unavailable"
+                    "Park-in yaw align stopped: global_pose unavailable"
                 )
                 if on_complete:
                     on_complete()
