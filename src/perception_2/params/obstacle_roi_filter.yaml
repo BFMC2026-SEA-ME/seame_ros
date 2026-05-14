@@ -171,7 +171,7 @@ obstacle_roi_filter:
 
     # roi event publish
     detection_event_min_confirm_frames: 3
-    detection_event_cooldown_sec: 6.0
+    detection_event_cooldown_sec: 12.0
     detection_event_pos_quant_m: 0.18
     detection_event_neighbor_cells: 1
 
