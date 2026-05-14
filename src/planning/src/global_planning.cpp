@@ -1606,6 +1606,7 @@ private:
     cached_path_ = msg;
     cached_edge_ids_.clear();
     cached_node_ids_.clear();
+    last_track_node_ids_msg_.data.clear();
     track_node_ids_dirty_ = true;
 
     auto remap_dense_ids = [&](const std::vector<int>& raw_ids, std::vector<int>& out_ids) -> bool {
@@ -2358,6 +2359,7 @@ private:
     cached_path_ = std::move(path_msg);
     cached_edge_ids_ = std::move(edge_ids);
     cached_node_ids_ = std::move(node_ids_dense);
+    last_track_node_ids_msg_.data.clear();
     track_node_ids_dirty_ = true;
     graph_loaded_ = true;
     set_active_path_from_global();
