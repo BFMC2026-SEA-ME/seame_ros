@@ -29,9 +29,9 @@ planning_graphml_path: "src/map/bfmc/track4.graphml"
 # planning_default_path_file: "src/map/bfmc/optimal_path2.csv"
 
 # 회전교차로 
-# planning_default_path_file: "src/map/bfmc/rotary_path2.csv" # 로터리 -> 고속도로 
+planning_default_path_file: "src/map/bfmc/rotary_path2.csv" # 로터리 -> 고속도로 
 
-planning_default_path_file: "src/map/bfmc/rotary_path3.csv" # 고속도로 -> 로터리 
+# planning_default_path_file: "src/map/bfmc/rotary_path3.csv" # 고속도로 -> 로터리 
 
 
 # 랜덤포인트 
