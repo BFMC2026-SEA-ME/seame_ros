@@ -203,6 +203,7 @@ class ObstacleRoiFilter(Node):
         self._slot_state = [PARKING_SLOT_UNKNOWN] * PARKING_SLOT_COUNT
         self._slot_free_miss_count = [0] * PARKING_SLOT_COUNT
         self._slot_occupied_hit_count = [0] * PARKING_SLOT_COUNT
+        self._slot_static_debug_published = [False] * PARKING_SLOT_COUNT
         self._target_slot_published = False
         self._target_slot_id: Optional[int] = None
         # parking_slot_boxes (40 floats) → 10 AABB tuples.
@@ -737,6 +738,7 @@ class ObstacleRoiFilter(Node):
             self._slot_state[i] = PARKING_SLOT_UNKNOWN
             self._slot_free_miss_count[i] = 0
             self._slot_occupied_hit_count[i] = 0
+            self._slot_static_debug_published[i] = False
         self._target_slot_published = False
         self._target_slot_id = None
 
@@ -842,14 +844,16 @@ class ObstacleRoiFilter(Node):
 
             self._slot_state[slot_idx] = PARKING_SLOT_OCCUPIED
             self._invalidate_target_slot_if_matches(slot_idx)
-            if publish_debug and self.detection_event_pub is not None:
+            if (
+                publish_debug
+                and self.detection_event_pub is not None
+                and not self._slot_static_debug_published[slot_idx]
+            ):
                 mx, my = hit_points[slot_idx]
                 evt = String()
-                evt.data = (
-                    f"STATIC_CAR_ON_PARKING,{slot_idx + 1},"
-                    f"{mx:.3f},{my:.3f}"
-                )
+                evt.data = f"STATIC_CAR_ON_PARKING,{mx:.2f},{my:.2f}"
                 self.detection_event_pub.publish(evt)
+                self._slot_static_debug_published[slot_idx] = True
         return hit_slots
 
     def _update_free_confirmation(self, pose, hit_slots: set) -> None:

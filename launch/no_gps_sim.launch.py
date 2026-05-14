@@ -222,6 +222,7 @@ def _build_runtime_nodes(
 
     obstacle_roi_filter = Node(
         package="perception_2",
+        # executable="obstacle_roi_filter_cpp_node",
         executable="obstacle_roi_filter.py",
         name="obstacle_roi_filter",
         parameters=[

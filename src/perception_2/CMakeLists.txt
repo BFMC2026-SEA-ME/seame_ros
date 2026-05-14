@@ -146,9 +146,23 @@ ament_target_dependencies(tracking_node
   tf2_geometry_msgs
 )
 
+add_executable(obstacle_roi_filter_cpp_node
+  src/obstacle_roi_filter_cpp_node.cpp
+)
+ament_target_dependencies(obstacle_roi_filter_cpp_node
+  rclcpp
+  nav_msgs
+  geometry_msgs
+  std_msgs
+  vision_msgs
+  visualization_msgs
+  seame_msgs
+)
+
 install(TARGETS
   simple_tracker
   tracking_node
+  obstacle_roi_filter_cpp_node
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME}
