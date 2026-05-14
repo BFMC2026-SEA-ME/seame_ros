@@ -2630,7 +2630,7 @@ class ObstacleRoiFilter(Node):
         base = max(1, int(getattr(self.cfg, "detection_event_min_confirm_frames", 3)))
         cid = int(class_id)
         if cid in set(self.cfg.lane_change_class_ids):
-            return max(base, int(self.cfg.car_blocking_confirm_frames))
+            return 1
         if cid in set(self.cfg.path_stop_class_ids):
             return max(base, int(self.cfg.pedestrian_confirm_frames))
         if cid in set(self.cfg.stop_class_ids):
@@ -2691,41 +2691,6 @@ class ObstacleRoiFilter(Node):
             if key in touched
         }
 
-    def _publish_blocking_vehicle_event(self, blocking_vehicle, now_ns: int, pose):
-        if self.detection_event_pub is None:
-            return
-        if blocking_vehicle is None or pose is None:
-            return
-        if not (self.state.state.lane_change_needed or self.state.state.locked_obstacle_active):
-            return
-        map_tf = make_bl_to_map_transform(pose)
-        if map_tf is None:
-            return
-        map_x, map_y = apply_bl_to_map_transform(
-            float(blocking_vehicle.x_local),
-            float(blocking_vehicle.y_local),
-            map_tf,
-        )
-        class_id = int(self.cfg.car_class_id)
-        qx = self._quantize_position(map_x)
-        qy = self._quantize_position(map_y)
-        cooldown_ns = int(max(0.0, self.cfg.detection_event_cooldown_sec) * 1e9)
-        neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
-        for dx in range(-neighbor_cells, neighbor_cells + 1):
-            for dy in range(-neighbor_cells, neighbor_cells + 1):
-                last = self._event_last_pub_ns.get((class_id, qx + dx, qy + dy))
-                if last is not None and (now_ns - last) < cooldown_ns:
-                    return
-        self._event_last_pub_ns[(class_id, qx, qy)] = now_ns
-        class_name = (
-            CUSTOM_CLASS_NAMES[class_id]
-            if 0 <= class_id < len(CUSTOM_CLASS_NAMES)
-            else str(class_id)
-        )
-        out = String()
-        out.data = f"{class_name},{round(float(map_x), 3):.3f},{round(float(map_y), 3):.3f}"
-        self.detection_event_pub.publish(out)
-
     def _publish_roi_events(self, result, now_ns: int, pose):
         if self.detection_event_pub is None:
             return
@@ -2750,14 +2715,11 @@ class ObstacleRoiFilter(Node):
         cooldown_ns = int(max(0.0, self.cfg.detection_event_cooldown_sec) * 1e9)
         neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
         crosswalk_ids = set(self.cfg.crosswalk_class_ids)
-        lane_change_ids = set(self.cfg.lane_change_class_ids)
         touched_confirm_keys = set()
         published = 0
         for cand in result.event_candidates:
-            class_id = int(cand.class_id)
-            if class_id in lane_change_ids:
-                continue
             map_x, map_y = apply_bl_to_map_transform(cand.x, cand.y, map_tf)
+            class_id = int(cand.class_id)
             if class_id in crosswalk_ids and not self._point_in_crosswalk_zone_box(
                 map_x, map_y
             ):
@@ -3207,7 +3169,6 @@ class ObstacleRoiFilter(Node):
         if bool(self.state.state.locked_obstacle_active) != prev_locked_active:
             self._publish_locked_obstacle_state(self.get_clock().now().to_msg())
 
-        self._publish_blocking_vehicle_event(blocking_vehicle, now_ns, pose_for_path)
         self._publish_roi_events(result, now_ns, pose_for_path)
 
         if collect_debug:
