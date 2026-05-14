@@ -522,6 +522,10 @@ public:
     path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     track_node_ids_pub_ = create_publisher<std_msgs::msg::Int32MultiArray>("track_path_node_ids", rclcpp::QoS(1).transient_local().reliable());
+    track_node_ids_republish_timer_ = create_wall_timer(
+      std::chrono::seconds(2),
+      std::bind(&GlobalPlanningNode::on_track_node_ids_republish_timer, this)
+    );
     // Bool zone topic 통합: /zone_states (seame_msgs/ZoneStates).
     // atomicity (한 시점 zone 일관성) + 코드 가독성 + 향후 확장성.
     // 외부 소비자 0 확인 후 완전 교체 (호환층 없음).
@@ -3586,6 +3590,14 @@ private:
     replan_from_current_pose(false);
   }
 
+  void on_track_node_ids_republish_timer()
+  {
+    if (last_track_node_ids_msg_.data.empty()) {
+      return;
+    }
+    track_node_ids_pub_->publish(last_track_node_ids_msg_);
+  }
+
   void on_timer()
   {
     if (!graph_loaded_) {
@@ -3635,6 +3647,7 @@ private:
           cached_node_ids_.size() == cached_path_.poses.size()) {
         std_msgs::msg::Int32MultiArray node_ids_msg;
         node_ids_msg.data.assign(cached_node_ids_.begin(), cached_node_ids_.end());
+        last_track_node_ids_msg_ = node_ids_msg;
         track_node_ids_pub_->publish(node_ids_msg);
         track_node_ids_dirty_ = false;
       }
@@ -3874,6 +3887,7 @@ private:
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;               // /global_path
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr control_path_pub_;       // /control_path
   rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr track_node_ids_pub_;  // track_path_node_ids
+  std_msgs::msg::Int32MultiArray last_track_node_ids_msg_;
   bool track_node_ids_dirty_{false};
   rclcpp::Publisher<seame_msgs::msg::ZoneStates>::SharedPtr zone_states_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr start_goal_pub_;
@@ -3891,6 +3905,7 @@ private:
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;
   rclcpp::TimerBase::SharedPtr replan_timer_;
+  rclcpp::TimerBase::SharedPtr track_node_ids_republish_timer_;
 };
 
 int main(int argc, char** argv)
