@@ -115,6 +115,9 @@ class ObstacleRoiFilterConfig:
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
     crosswalk_zone_boxes: str = ""
+    # parking_sign 전용 map-frame 게이팅 박스. 빈 값이면 필터 비활성(기존 동작 유지).
+    # 형식: "[x1, y1, x2, y2], [x1, y1, x2, y2], ..." (crosswalk_zone_boxes 와 동일).
+    parking_sign_zone_boxes: str = ""
     bl_x_min: float = 0.0
     bl_x_max: float = 1.5
     bl_y_half: float = 0.3
@@ -420,6 +423,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
         crosswalk_zone_boxes=str(gp("crosswalk_zone_boxes")),
+        parking_sign_zone_boxes=str(gp("parking_sign_zone_boxes")),
         bl_x_min=float(gp("bl_x_min")),
         bl_x_max=float(gp("bl_x_max")),
         bl_y_half=float(gp("bl_y_half")),

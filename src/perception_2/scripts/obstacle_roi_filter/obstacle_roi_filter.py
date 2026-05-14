@@ -208,8 +208,11 @@ class ObstacleRoiFilter(Node):
         self._pose_buffer = deque()
         self._event_last_pub_ns = {}
         self._event_confirm_counts = {}
-        self._crosswalk_zone_boxes = self._parse_crosswalk_zone_boxes(
-            self.cfg.crosswalk_zone_boxes
+        self._crosswalk_zone_boxes = self._parse_zone_boxes(
+            self.cfg.crosswalk_zone_boxes, "crosswalk_zone_boxes"
+        )
+        self._parking_sign_zone_boxes = self._parse_zone_boxes(
+            self.cfg.parking_sign_zone_boxes, "parking_sign_zone_boxes"
         )
 
         # --- parking slot occupancy (v6) ---
@@ -516,7 +519,7 @@ class ObstacleRoiFilter(Node):
             return False, False
         return bool(msg.in_crosswalk_zone), True
 
-    def _parse_crosswalk_zone_boxes(self, value) -> list:
+    def _parse_zone_boxes(self, value, param_name: str) -> list:
         text = str(value or "").strip()
         if not text:
             return []
@@ -530,13 +533,13 @@ class ObstacleRoiFilter(Node):
                 continue
         if len(nums) < 4:
             self.get_logger().warn(
-                "crosswalk_zone_boxes is set but no valid box was parsed.",
+                f"{param_name} is set but no valid box was parsed.",
                 throttle_duration_sec=2.0,
             )
             return []
         if len(nums) % 4 != 0:
             self.get_logger().warn(
-                "crosswalk_zone_boxes length is not a multiple of 4; "
+                f"{param_name} length is not a multiple of 4; "
                 "trailing values will be ignored.",
                 throttle_duration_sec=2.0,
             )
@@ -555,6 +558,12 @@ class ObstacleRoiFilter(Node):
 
     def _point_in_crosswalk_zone_box(self, x: float, y: float) -> bool:
         for xmin, ymin, xmax, ymax in self._crosswalk_zone_boxes:
+            if xmin <= x <= xmax and ymin <= y <= ymax:
+                return True
+        return False
+
+    def _point_in_parking_sign_zone_box(self, x: float, y: float) -> bool:
+        for xmin, ymin, xmax, ymax in self._parking_sign_zone_boxes:
             if xmin <= x <= xmax and ymin <= y <= ymax:
                 return True
         return False
@@ -2620,6 +2629,28 @@ class ObstacleRoiFilter(Node):
             crosswalk_points=filtered_points,
         )
 
+    def _filter_park_result_for_zone(self, result, pose):
+        # parking_sign_zone_boxes 미설정 시 기존 동작 유지 (필터 비활성).
+        if not self._parking_sign_zone_boxes:
+            return result
+        if not result.park_hit:
+            return result
+        if pose is None:
+            return replace(result, park_hit=False, park_points=[])
+        map_tf = make_bl_to_map_transform(pose)
+        if map_tf is None:
+            return replace(result, park_hit=False, park_points=[])
+
+        filtered_points = []
+        for x_bl, y_bl in result.park_points:
+            map_x, map_y = apply_bl_to_map_transform(x_bl, y_bl, map_tf)
+            if self._point_in_parking_sign_zone_box(map_x, map_y):
+                filtered_points.append((x_bl, y_bl))
+
+        if not filtered_points:
+            return replace(result, park_hit=False, park_points=[])
+        return replace(result, park_hit=True, park_points=filtered_points)
+
     def _quantize_position(self, value: float) -> int:
         step = float(self.cfg.detection_event_pos_quant_m)
         if step <= 1e-6:
@@ -2715,6 +2746,7 @@ class ObstacleRoiFilter(Node):
         cooldown_ns = int(max(0.0, self.cfg.detection_event_cooldown_sec) * 1e9)
         neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
         crosswalk_ids = set(self.cfg.crosswalk_class_ids)
+        park_ids = set(self.cfg.park_class_ids)
         touched_confirm_keys = set()
         published = 0
         for cand in result.event_candidates:
@@ -2722,6 +2754,12 @@ class ObstacleRoiFilter(Node):
             class_id = int(cand.class_id)
             if class_id in crosswalk_ids and not self._point_in_crosswalk_zone_box(
                 map_x, map_y
+            ):
+                continue
+            if (
+                class_id in park_ids
+                and self._parking_sign_zone_boxes
+                and not self._point_in_parking_sign_zone_box(map_x, map_y)
             ):
                 continue
             qx = self._quantize_position(map_x)
@@ -2903,6 +2941,7 @@ class ObstacleRoiFilter(Node):
                 self._reset_progress_tracking()
             return
         result = self._filter_crosswalk_result_for_zone(result, pose_for_path)
+        result = self._filter_park_result_for_zone(result, pose_for_path)
 
         if result.last_car_seg is not None:
             self._update_car_seed(

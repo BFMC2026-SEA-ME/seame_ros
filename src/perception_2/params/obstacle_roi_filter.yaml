@@ -107,6 +107,9 @@ obstacle_roi_filter:
     crosswalk_release_margin_m: 1.0
     crosswalk_fallback_distance_m: 1.2
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
+    # parking_sign 전용 map-frame 게이팅 박스 (crosswalk_zone_boxes 와 동일 포맷).
+    # 빈 값이면 필터 비활성 → parking_sign 이 ROI 기준으로만 동작 (기존 동작).
+    parking_sign_zone_boxes: "[8.64, 1.75, 13.2, 0.2]"
     bl_x_min: 0.0
     bl_x_max: 1.5
     bl_y_half: 0.3

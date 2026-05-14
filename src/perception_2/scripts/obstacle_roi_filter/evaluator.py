@@ -36,6 +36,7 @@ class EvaluationResult:
     highway_exit_hit: bool
     path_obstacle_hit: bool
     crosswalk_points: List[Tuple[float, float]]
+    park_points: List[Tuple[float, float]]
     event_candidates: List[DetectionEventCandidate]
     debug_out: List[Dict[str, Any]]
     last_car_seg: Optional[int]
@@ -150,6 +151,7 @@ def evaluate_detections(
     path_obstacle_hit = False
     crosswalk_release_s = None
     crosswalk_points: List[Tuple[float, float]] = []
+    park_points: List[Tuple[float, float]] = []
     event_candidates: List[DetectionEventCandidate] = []
     debug_out: List[Dict[str, Any]] = []
 
@@ -253,6 +255,7 @@ def evaluate_detections(
         if class_id in park_ids and park_sign_rect_hit:
             park_hit = True
             event_hit = True
+            park_points.append((x, y))
 
         if class_id in highway_enter_ids and sign_rect_hit:
             highway_enter_hit = True
@@ -328,6 +331,7 @@ def evaluate_detections(
         highway_exit_hit=highway_exit_hit,
         path_obstacle_hit=path_obstacle_hit,
         crosswalk_points=crosswalk_points,
+        park_points=park_points,
         event_candidates=event_candidates,
         debug_out=debug_out,
         last_car_seg=car_seg,
