@@ -463,7 +463,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "control_debug_logs",
-            default_value="false",
+            default_value="true",
             description="Enable non-steer debug/info logs for global_control_node",
         ),
         DeclareLaunchArgument(
