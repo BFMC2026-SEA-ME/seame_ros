@@ -159,6 +159,7 @@ class BfmcParkingOrchestrator(Node):
             "park_shift_source_end_rows": [-1],
             "park_shift_y_offset_start": 0.0,
             "park_shift_y_offset_final": 0.35,
+            "park_in_right_shift_y_offset_finals": [-1.0],
             "park_in_bridge_samples": 16,
             "park_out_bridge_samples": 16,
             "parking_goal_stop_dist": 0.08,
@@ -375,6 +376,9 @@ class BfmcParkingOrchestrator(Node):
         )
         self.park_shift_y_offset_final = float(
             self.get_parameter("park_shift_y_offset_final").value
+        )
+        self.park_in_right_shift_y_offset_finals = self._parse_nonnegative_float_list(
+            list(self.get_parameter("park_in_right_shift_y_offset_finals").value)
         )
         self.park_in_bridge_samples = int(self.get_parameter("park_in_bridge_samples").value)
         self.park_out_bridge_samples = int(self.get_parameter("park_out_bridge_samples").value)
@@ -1099,6 +1103,14 @@ class BfmcParkingOrchestrator(Node):
             return (-dy / length, dx / length)
         return (dy / length, -dx / length)
 
+    def _park_in_shift_y_offset_final(self, slot_idx: int) -> float:
+        if (
+            self.parking_side == "right"
+            and 0 <= slot_idx < len(self.park_in_right_shift_y_offset_finals)
+        ):
+            return float(self.park_in_right_shift_y_offset_finals[slot_idx])
+        return float(self.park_shift_y_offset_final)
+
     def _build_shifted_park_in_path(self) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
         slot_idx = self._shift_segment_index()
         if slot_idx is None:
@@ -1125,6 +1137,7 @@ class BfmcParkingOrchestrator(Node):
             return None
 
         side = self._normal_side_for_parking()
+        final_offset = self._park_in_shift_y_offset_final(slot_idx)
         ramp_len = max(1, end_row - ramp_done_row)
         points: List[Tuple[float, float]] = []
         for row in range(end_row, start_row - 1, -1):
@@ -1133,10 +1146,10 @@ class BfmcParkingOrchestrator(Node):
             if row >= ramp_done_row:
                 t = float(end_row - row) / float(ramp_len)
                 offset = self.park_shift_y_offset_start + (
-                    self.park_shift_y_offset_final - self.park_shift_y_offset_start
+                    final_offset - self.park_shift_y_offset_start
                 ) * self._smoothstep(t)
             else:
-                offset = self.park_shift_y_offset_final
+                offset = final_offset
             nx, ny = self._path_normal_at_index(self.parking_path_points, source_idx, side)
             points.append((x + nx * offset, y + ny * offset))
 
@@ -1149,7 +1162,7 @@ class BfmcParkingOrchestrator(Node):
         self.current_shifted_park_start_row = start_row
         self.get_logger().info(
             f"Shifted park-in path: slot={slot_idx + 1}, side={side}, rows={end_row}->{start_row}, "
-            f"offset={self.park_shift_y_offset_start:.3f}->{self.park_shift_y_offset_final:.3f}, "
+            f"offset={self.park_shift_y_offset_start:.3f}->{final_offset:.3f}, "
             f"points={len(points)}, goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
         )
         return points, yaws
@@ -1742,6 +1755,10 @@ class BfmcParkingOrchestrator(Node):
         self._set_steer(steer_deg)
         self._set_speed(speed_mps)
         start = self.get_clock().now()
+        start_pose = self.pose_for_checks()
+        start_xy: Optional[Tuple[float, float]] = None
+        if start_pose is not None:
+            start_xy = (float(start_pose.position.x), float(start_pose.position.y))
         reach_dist = max(0.0, stop_dist)
         max_duration = max(0.1, max_sec)
 
@@ -1749,12 +1766,31 @@ class BfmcParkingOrchestrator(Node):
             elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
             dist = self._distance_to_point(target_x, target_y, use_euclidean=True)
             reached = dist is not None and dist <= reach_dist
-            if reached or elapsed >= max_duration:
+            passed_target = False
+            pose = self.pose_for_checks()
+            if start_xy is not None and pose is not None:
+                sx, sy = start_xy
+                gx = float(target_x) - sx
+                gy = float(target_y) - sy
+                goal_len = math.hypot(gx, gy)
+                if goal_len > 1e-6:
+                    px = float(pose.position.x) - float(target_x)
+                    py = float(pose.position.y) - float(target_y)
+                    along = (px * gx + py * gy) / goal_len
+                    lateral = abs(px * gy - py * gx) / goal_len
+                    lateral_tol = max(0.12, 2.0 * reach_dist)
+                    passed_target = along >= 0.0 and lateral <= lateral_tol
+            if reached or passed_target or elapsed >= max_duration:
                 self._cancel_hardcoded_timer()
                 self._brake()
                 if reached:
                     self.get_logger().info(
                         f"Post yaw-align parking target reached: dist={dist:.3f}"
+                    )
+                elif passed_target:
+                    self.get_logger().info(
+                        "Post yaw-align parking target passed -> stop "
+                        f"(dist={'unknown' if dist is None else f'{dist:.3f}'})"
                     )
                 else:
                     self.get_logger().warn(

@@ -38,6 +38,8 @@ bfmc_parking_orchestrator:
     park_shift_source_end_rows: [101, 127, 152, 181, 207]
     park_shift_y_offset_start: 0.0
     park_shift_y_offset_final: 0.32
+    # right park-in 전용 row별 final offset. 4/5번째 row만 더 깊게 진입.
+    park_in_right_shift_y_offset_finals: [0.32, 0.32, 0.32, 0.34, 0.34]
     park_in_bridge_samples: 16
     park_out_bridge_samples: 8
 
