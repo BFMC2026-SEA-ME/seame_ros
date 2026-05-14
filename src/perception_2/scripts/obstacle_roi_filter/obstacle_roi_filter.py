@@ -893,7 +893,7 @@ class ObstacleRoiFilter(Node):
             cx = 0.5 * (xmin + xmax)
             cy = 0.5 * (ymin + ymax)
             evt = String()
-            evt.data = f"STATIC_CAR_ON_PARKING,{cx:.2f},{cy:.2f}"
+            evt.data = f"CAR,{cx:.3f},{cy:.3f}"
             self.detection_event_pub.publish(evt)
             self._parking_zone_static_event_sent[i] = True
 

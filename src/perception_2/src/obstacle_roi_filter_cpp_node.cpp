@@ -1230,7 +1230,7 @@ private:
       const double cx = 0.5 * (box.x_min + box.x_max);
       const double cy = 0.5 * (box.y_min + box.y_max);
       std::ostringstream payload;
-      payload << "STATIC_CAR_ON_PARKING," << std::fixed << std::setprecision(2) << cx << "," << cy;
+      payload << "CAR," << std::fixed << std::setprecision(3) << cx << "," << cy;
       std_msgs::msg::String msg;
       msg.data = payload.str();
       detection_event_pub_->publish(msg);
