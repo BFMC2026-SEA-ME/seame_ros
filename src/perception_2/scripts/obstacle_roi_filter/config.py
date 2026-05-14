@@ -31,8 +31,8 @@ class ObstacleRoiFilterConfig:
     car_blocking_window_show_rejected: bool = True
     blocking_reference_path_topic: str = ""
     # Zone SSOT: global_planning 이 발행하는 /zone_states (seame_msgs/ZoneStates).
-    # 5개 Bool topic (in_lane_change/highway/tunnel/fog/ramp_zone) 통합 — 한 메시지로
-    # 받아 atomicity 보장 + 코드/멤버 간소화. 빈 문자열이면 구독 skip = 모든 zone
+    # zone Bool topic 통합 — 한 메시지로 받아 atomicity 보장 + 코드/멤버 간소화.
+    # 빈 문자열이면 구독 skip = 모든 zone
     # 게이트/event 비활성 (테스트/dry-run 용도).
     zone_states_topic: str = "/zone_states"
     zone_states_timeout_sec: float = 0.5
@@ -105,6 +105,7 @@ class ObstacleRoiFilterConfig:
     crosswalk_sign_roi_y_m: float = 1.4
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
+    parking_zone_target_speed: float = 20.0
     crosswalk_zone_boxes: str = ""
     # parking_sign 전용 map-frame 게이팅 박스. 빈 값이면 필터 비활성(기존 동작 유지).
     # 형식: "[x1, y1, x2, y2], [x1, y1, x2, y2], ..." (crosswalk_zone_boxes 와 동일).
@@ -196,7 +197,6 @@ class ObstacleRoiFilterConfig:
     parking_target_slot_min_ahead_m: float = 0.0
     publish_parking_slot_markers: bool = True
     parking_slot_marker_topic: str = "/parking/slot_markers"
-    publish_parking_slot_debug_event: bool = False
     # Default placeholder ([0.0]) — ROS 2 Humble rclpy 는 빈 list 의 type 추론을
     # 못 하므로 1-element default 가 필요. parking_slot_occupancy_enabled=True 면
     # validate_config 가 40 원소 (10 박스 × 4 float) 강제.
@@ -384,6 +384,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         crosswalk_sign_roi_y_m=float(gp("crosswalk_sign_roi_y_m")),
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
+        parking_zone_target_speed=float(gp("parking_zone_target_speed")),
         crosswalk_zone_boxes=str(gp("crosswalk_zone_boxes")),
         parking_sign_zone_boxes=str(gp("parking_sign_zone_boxes")),
         # class ids (normalized)
@@ -461,9 +462,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         ),
         publish_parking_slot_markers=bool(gp("publish_parking_slot_markers")),
         parking_slot_marker_topic=str(gp("parking_slot_marker_topic")),
-        publish_parking_slot_debug_event=bool(
-            gp("publish_parking_slot_debug_event")
-        ),
         parking_slot_boxes=_normalize_float_list(gp("parking_slot_boxes")),
         blocking_vehicle_stop_outside_zone_enabled=bool(
             gp("blocking_vehicle_stop_outside_zone_enabled")

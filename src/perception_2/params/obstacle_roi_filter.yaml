@@ -93,6 +93,7 @@ obstacle_roi_filter:
     crosswalk_sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
     crosswalk_fallback_distance_m: 1.2
+    parking_zone_target_speed: 20.0
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
     # parking_sign 전용 map-frame 게이팅 박스 (crosswalk_zone_boxes 와 동일 포맷).
     # 빈 값이면 필터 비활성 → parking_sign 이 ROI 기준으로만 동작 (기존 동작).
@@ -211,7 +212,6 @@ obstacle_roi_filter:
     # 시각화 / 디버그.
     publish_parking_slot_markers: false
     parking_slot_marker_topic: /parking/slot_markers
-    publish_parking_slot_debug_event: false
     # 10개 슬롯 AABB [x_min, y_min, x_max, y_max] (총 40개 float).
     # 1-indexed 슬롯 #: 홀수=LEFT (y 큰 쪽), 짝수=RIGHT (y 작은 쪽).
     parking_slot_boxes:

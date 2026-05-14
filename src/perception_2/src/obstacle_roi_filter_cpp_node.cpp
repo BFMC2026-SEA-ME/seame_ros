@@ -261,7 +261,6 @@ private:
     publish_locked_obstacle_markers_ = param<bool>("publish_locked_obstacle_markers", false);
     publish_car_blocking_window_markers_ = param<bool>("publish_car_blocking_window_markers", false);
     publish_parking_slot_markers_ = param<bool>("publish_parking_slot_markers", false);
-    publish_parking_slot_debug_event_ = param<bool>("publish_parking_slot_debug_event", false);
     locked_marker_use_fixed_box_ = param<bool>("locked_marker_use_fixed_box", true);
     use_path_roi_ = param<bool>("use_path_roi", true);
     near_path_enabled_ = param<bool>("near_path_enabled", true);
@@ -312,6 +311,7 @@ private:
     crosswalk_sign_roi_y_m_ = param<double>("crosswalk_sign_roi_y_m", 1.4);
     crosswalk_release_margin_m_ = param<double>("crosswalk_release_margin_m", 1.0);
     crosswalk_fallback_distance_m_ = param<double>("crosswalk_fallback_distance_m", 1.2);
+    parking_zone_target_speed_ = param<double>("parking_zone_target_speed", 20.0);
     crosswalk_zone_boxes_ = boxesFromString(param<std::string>("crosswalk_zone_boxes", ""));
     parking_sign_zone_boxes_ = boxesFromString(param<std::string>("parking_sign_zone_boxes", ""));
 
@@ -377,7 +377,7 @@ private:
     parking_slot_state_.assign(parking_slot_boxes_.size(), kParkingSlotUnknown);
     parking_slot_occ_counts_.assign(parking_slot_boxes_.size(), 0);
     parking_slot_free_counts_.assign(parking_slot_boxes_.size(), 0);
-    parking_slot_static_debug_published_.assign(parking_slot_boxes_.size(), false);
+    parking_zone_static_event_sent_.assign(parking_slot_boxes_.size(), false);
   }
 
   void setupRos()
@@ -575,10 +575,12 @@ private:
     DetectionHits hits;
     std::vector<EventCandidate> events;
     std::unordered_set<size_t> parking_detection_indices;
+    const bool parking_zone_active = parkingZoneActive(now_ns);
 
-    if (parking_slot_occupancy_enabled_ && pose_for_det.has_value()) {
+    if (parking_slot_occupancy_enabled_ && pose_for_det.has_value() && parking_zone_active) {
       updateParkingSlots(detections, *pose_for_det, &parking_detection_indices);
     }
+    publishParkingZoneStaticCarEvents(parking_zone_active);
 
     const auto ego_proj = projectEgoIfPossible(pose_for_det);
     for (size_t i = 0; i < detections.size(); ++i) {
@@ -605,7 +607,9 @@ private:
         hits.light_hit = true;
         events.push_back(eventFromDetection("TRAFFIC_LIGHT", det, pose_for_det));
       }
-      if (park_class_ids_.count(det.class_id) && park_rect && parkSignZoneAccept(det, pose_for_det)) {
+      if (
+        park_class_ids_.count(det.class_id) && park_rect && parking_zone_active &&
+        parkSignZoneAccept(det, pose_for_det)) {
         hits.park_hit = true;
         events.push_back(eventFromDetection("PARK", det, pose_for_det));
       }
@@ -847,6 +851,13 @@ private:
     return map_xy.has_value() && pointInBoxes(map_xy->first, map_xy->second, parking_sign_zone_boxes_);
   }
 
+  bool parkingZoneActive(int64_t now_ns) const
+  {
+    const bool valid =
+      (now_ns - zone_valid_ns_) <= static_cast<int64_t>(zone_states_timeout_sec_ * kNsPerSec);
+    return valid && zone_states_.in_parking_zone;
+  }
+
   EventCandidate eventFromDetection(
     const std::string & label, const Detection & det, const std::optional<Pose2d> &) const
   {
@@ -1018,7 +1029,6 @@ private:
       return;
     }
     std::vector<bool> hit(parking_slot_boxes_.size(), false);
-    std::vector<std::optional<std::pair<double, double>>> hit_points(parking_slot_boxes_.size());
     const int occupied_confirm_frames =
       std::max({1, detection_event_min_confirm_frames_, parking_slot_occupied_confirm_frames_});
     for (size_t det_idx = 0; det_idx < detections.size(); ++det_idx) {
@@ -1051,7 +1061,6 @@ private:
       if (best_slot >= 0) {
         const auto slot_idx = static_cast<size_t>(best_slot);
         hit[slot_idx] = true;
-        hit_points[slot_idx] = *map_xy;
         used_detection_indices->insert(det_idx);
       }
     }
@@ -1067,7 +1076,6 @@ private:
         if (parking_slot_occ_counts_[i] >= occupied_confirm_frames) {
           parking_slot_state_[i] = kParkingSlotOccupied;
           invalidateTargetSlotIfMatches(static_cast<int8_t>(i + 1));
-          publishParkingSlotDebugEvent(i, hit_points[i]);
         }
         continue;
       }
@@ -1112,7 +1120,7 @@ private:
     std::fill(parking_slot_state_.begin(), parking_slot_state_.end(), kParkingSlotUnknown);
     std::fill(parking_slot_occ_counts_.begin(), parking_slot_occ_counts_.end(), 0);
     std::fill(parking_slot_free_counts_.begin(), parking_slot_free_counts_.end(), 0);
-    std::fill(parking_slot_static_debug_published_.begin(), parking_slot_static_debug_published_.end(), false);
+    std::fill(parking_zone_static_event_sent_.begin(), parking_zone_static_event_sent_.end(), false);
     target_slot_published_ = false;
     target_slot_id_ = 0;
     latest_target_slot_ = 0;
@@ -1171,22 +1179,37 @@ private:
     target_slot_id_ = 0;
   }
 
-  void publishParkingSlotDebugEvent(
-    size_t slot_idx, const std::optional<std::pair<double, double>> & hit_point)
+  void updateParkingZoneEventLatch(bool parking_zone_active)
   {
-    if (
-      !publish_parking_slot_debug_event_ || !detection_event_pub_ || !hit_point.has_value() ||
-      slot_idx >= parking_slot_static_debug_published_.size() ||
-      parking_slot_static_debug_published_[slot_idx]) {
+    if (parking_zone_active && !prev_in_parking_zone_) {
+      std::fill(parking_zone_static_event_sent_.begin(), parking_zone_static_event_sent_.end(), false);
+    }
+    prev_in_parking_zone_ = parking_zone_active;
+  }
+
+  void publishParkingZoneStaticCarEvents(bool parking_zone_active)
+  {
+    updateParkingZoneEventLatch(parking_zone_active);
+    if (!parking_zone_active || !detection_event_pub_) {
       return;
     }
-    std::ostringstream payload;
-    payload << "STATIC_CAR_ON_PARKING," << std::fixed << std::setprecision(2) << hit_point->first << ","
-            << hit_point->second;
-    std_msgs::msg::String msg;
-    msg.data = payload.str();
-    detection_event_pub_->publish(msg);
-    parking_slot_static_debug_published_[slot_idx] = true;
+    for (size_t i = 0; i < parking_slot_boxes_.size(); ++i) {
+      if (i >= parking_slot_state_.size() || i >= parking_zone_static_event_sent_.size()) {
+        continue;
+      }
+      if (parking_slot_state_[i] != kParkingSlotOccupied || parking_zone_static_event_sent_[i]) {
+        continue;
+      }
+      const auto & box = parking_slot_boxes_[i];
+      const double cx = 0.5 * (box.x_min + box.x_max);
+      const double cy = 0.5 * (box.y_min + box.y_max);
+      std::ostringstream payload;
+      payload << "STATIC_CAR_ON_PARKING," << std::fixed << std::setprecision(2) << cx << "," << cy;
+      std_msgs::msg::String msg;
+      msg.data = payload.str();
+      detection_event_pub_->publish(msg);
+      parking_zone_static_event_sent_[i] = true;
+    }
   }
 
   void publishState()
@@ -1203,7 +1226,6 @@ private:
     publishLockedObstacleState();
     publishLockedObstacleMarkers();
     publishCarBlockingWindowMarkers();
-    publishParkingSlotMarkers();
 
     seame_msgs::msg::LongitudinalCommand msg;
     msg.header.stamp = now();
@@ -1216,6 +1238,7 @@ private:
     const bool zone_valid =
       (now_ns - zone_valid_ns_) <= static_cast<int64_t>(zone_states_timeout_sec_ * kNsPerSec);
     const bool crosswalk_zone_active = zone_valid && zone_states_.in_crosswalk_zone;
+    const bool parking_zone_active = zone_valid && zone_states_.in_parking_zone;
     if (locked_vehicle_.active && locked_vehicle_.confirmed && locked_vehicle_.stop_candidate) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_STOP;
@@ -1248,6 +1271,21 @@ private:
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_NONE;
       msg.target_speed = static_cast<float>(cruise_target_speed_);
+    }
+
+    if (parking_zone_active && msg.command != seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
+      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
+      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_PARKING;
+      msg.target_speed = static_cast<float>(parking_zone_target_speed_);
+    }
+
+    publishParkingZoneStaticCarEvents(parking_zone_active);
+    if (parking_zone_active) {
+      publishParkingSlotOccupancy();
+      publishParkingSlotMarkers();
+      if (parking_mode_active_ && latest_pose_.has_value()) {
+        maybePublishTargetSlot(*latest_pose_);
+      }
     }
 
     longitudinal_cmd_pub_->publish(msg);
@@ -1649,7 +1687,6 @@ private:
   bool publish_locked_obstacle_markers_ = false;
   bool publish_car_blocking_window_markers_ = false;
   bool publish_parking_slot_markers_ = false;
-  bool publish_parking_slot_debug_event_ = false;
   bool locked_marker_use_fixed_box_ = true;
   bool use_path_roi_ = true;
   bool near_path_enabled_ = true;
@@ -1696,6 +1733,7 @@ private:
   double crosswalk_sign_roi_y_m_ = 1.4;
   double crosswalk_release_margin_m_ = 1.0;
   double crosswalk_fallback_distance_m_ = 1.2;
+  double parking_zone_target_speed_ = 20.0;
 
   int car_class_id_ = 12;
   double car_min_score_ = 0.6;
@@ -1756,7 +1794,8 @@ private:
   std::vector<int8_t> parking_slot_state_;
   std::vector<int> parking_slot_occ_counts_;
   std::vector<int> parking_slot_free_counts_;
-  std::vector<bool> parking_slot_static_debug_published_;
+  bool prev_in_parking_zone_ = false;
+  std::vector<bool> parking_zone_static_event_sent_;
 
   std::vector<PathPoint> path_;
   std::optional<int> last_ego_seg_;

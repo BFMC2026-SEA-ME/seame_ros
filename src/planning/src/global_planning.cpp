@@ -328,8 +328,9 @@ public:
     std::vector<std::pair<int, int>> tunnel_node_ranges;
     std::vector<std::pair<int, int>> fog_node_ranges;
     std::vector<std::pair<int, int>> ramp_node_ranges;
-    // crosswalk 만 pose-based box 평가. 각 box = [x1, y1, x2, y2] (대각 두 꼭짓점, 순서 무관).
+    // pose-based box 평가. 각 box = [x1, y1, x2, y2] (대각 두 꼭짓점, 순서 무관).
     std::vector<std::array<double, 4>> crosswalk_zone_boxes;
+    std::vector<std::array<double, 4>> parking_zone_boxes;
   };
 
   struct ZoneResult {
@@ -339,6 +340,7 @@ public:
     bool in_fog_zone{false};
     bool in_ramp_zone{false};
     bool in_crosswalk_zone{false};
+    bool in_parking_zone{false};
     bool valid{false};
   };
 
@@ -356,20 +358,20 @@ public:
 
   // returns ZoneResult{in_lane_change_zone, in_highway_zone,
   //                    in_tunnel_zone, in_fog_zone, in_ramp_zone,
-  //                    in_crosswalk_zone, valid}
+  //                    in_crosswalk_zone, in_parking_zone, valid}
   ZoneResult on_pose(double x, double y)
   {
-    if (points_.empty()) return {false, false, false, false, false, false, false};
+    if (points_.empty()) return {false, false, false, false, false, false, false, false};
 
     auto nearest = find_nearest_index(x, y);
     int idx = nearest.first;
     double dist2 = nearest.second;
-    if (idx < 0) return {false, false, false, false, false, false, false};
+    if (idx < 0) return {false, false, false, false, false, false, false, false};
 
     const double dist = std::sqrt(dist2);
     if (cfg_.reacquire_dist_threshold > 0.0 && dist > cfg_.reacquire_dist_threshold) {
       auto g = global_search(x, y);
-      if (g.first < 0) return {false, false, false, false, false, false, false};
+      if (g.first < 0) return {false, false, false, false, false, false, false, false};
       idx = g.first;
     }
 
@@ -397,9 +399,10 @@ public:
       && node_in_any_range(node_id, cfg_.fog_node_ranges);
     const bool in_ramp = (node_id >= 0)
       && node_in_any_range(node_id, cfg_.ramp_node_ranges);
-    // crosswalk 는 path 무관 pose-based box 평가.
+    // crosswalk / parking 은 path 무관 pose-based box 평가.
     const bool in_cw = point_in_any_box(x, y, cfg_.crosswalk_zone_boxes);
-    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, in_cw, true};
+    const bool in_parking = point_in_any_box(x, y, cfg_.parking_zone_boxes);
+    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, in_cw, in_parking, true};
   }
 
 private:
@@ -517,8 +520,8 @@ public:
 
     path_pub_ = create_publisher<nav_msgs::msg::Path>(GLOBAL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
     control_path_pub_ = create_publisher<nav_msgs::msg::Path>(CONTROL_PATH_TOPIC, rclcpp::QoS(1).transient_local().reliable());
-    // 5개 Bool zone topic 통합: /zone_states (seame_msgs/ZoneStates).
-    // atomicity (한 시점 5 zone 일관성) + 코드 가독성 + 향후 확장성.
+    // Bool zone topic 통합: /zone_states (seame_msgs/ZoneStates).
+    // atomicity (한 시점 zone 일관성) + 코드 가독성 + 향후 확장성.
     // 외부 소비자 0 확인 후 완전 교체 (호환층 없음).
     zone_states_pub_ = create_publisher<seame_msgs::msg::ZoneStates>(
       "/zone_states", rclcpp::QoS(10));
@@ -616,7 +619,7 @@ public:
       load_zone_ranges("tunnel_node_ranges", tcfg.tunnel_node_ranges, "tunnel");
       load_zone_ranges("fog_node_ranges",    tcfg.fog_node_ranges,    "fog");
       load_zone_ranges("ramp_node_ranges",   tcfg.ramp_node_ranges,   "ramp");
-      // crosswalk 만 pose-based box. parse_zone_boxes 로 별도 파싱.
+      // crosswalk / parking 은 pose-based box. parse_zone_boxes 로 별도 파싱.
       const std::string cw_boxes_str =
         declare_parameter<std::string>("crosswalk_zone_boxes", "");
       tcfg.crosswalk_zone_boxes = parse_zone_boxes(cw_boxes_str);
@@ -629,6 +632,19 @@ public:
           oss << "[" << b[0] << "," << b[1] << "," << b[2] << "," << b[3] << "] ";
         }
         RCLCPP_INFO(get_logger(), "crosswalk_zone_boxes: %s", oss.str().c_str());
+      }
+      const std::string parking_boxes_str =
+        declare_parameter<std::string>("parking_zone_boxes", "");
+      tcfg.parking_zone_boxes = parse_zone_boxes(parking_boxes_str);
+      if (tcfg.parking_zone_boxes.empty()) {
+        RCLCPP_INFO(get_logger(),
+          "parking_zone_boxes is empty — in_parking_zone will always be false.");
+      } else {
+        std::ostringstream oss;
+        for (const auto& b : tcfg.parking_zone_boxes) {
+          oss << "[" << b[0] << "," << b[1] << "," << b[2] << "," << b[3] << "] ";
+        }
+        RCLCPP_INFO(get_logger(), "parking_zone_boxes: %s", oss.str().c_str());
       }
 
       path_progress_tracker_.set_config(tcfg);
@@ -3367,6 +3383,7 @@ private:
       in_fog_zone_ = res.in_fog_zone;
       in_ramp_zone_ = res.in_ramp_zone;
       in_crosswalk_zone_ = res.in_crosswalk_zone;
+      in_parking_zone_ = res.in_parking_zone;
 
       seame_msgs::msg::ZoneStates zs;
       zs.header.stamp = msg->header.stamp;
@@ -3377,6 +3394,7 @@ private:
       zs.in_fog_zone         = res.in_fog_zone;
       zs.in_ramp_zone        = res.in_ramp_zone;
       zs.in_crosswalk_zone   = res.in_crosswalk_zone;
+      zs.in_parking_zone     = res.in_parking_zone;
       zone_states_pub_->publish(zs);
     }
   }
@@ -3762,6 +3780,7 @@ private:
   bool in_fog_zone_{false};
   bool in_ramp_zone_{false};
   bool in_crosswalk_zone_{false};
+  bool in_parking_zone_{false};
 
   // PathProgressTracker (edge_tracker 흡수)
   PathProgressTracker path_progress_tracker_;
