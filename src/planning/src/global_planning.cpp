@@ -3146,6 +3146,7 @@ private:
     if (planning_mode_ == PlanningMode::Parking) return;
 
     pre_parking_mode_ = planning_mode_;
+    pre_parking_global_resume_min_index_ = global_resume_min_index_;
     set_runtime_planning_mode(PlanningMode::Parking);
     const std::string& parking_path = path_file_for_mode(PlanningMode::Parking);
     if (!load_default_path_safe(parking_path)) {
@@ -3192,7 +3193,7 @@ private:
                     restore_path.c_str());
         set_active_path_global_trimmed_from_pose();
       } else {
-        global_resume_min_index_ = 0;
+        global_resume_min_index_ = pre_parking_global_resume_min_index_.value_or(0);
         set_active_path_global_trimmed_from_pose();
         RCLCPP_INFO(get_logger(), "parking_mode_exit: restored path file %s", restore_path.c_str());
       }
@@ -3200,6 +3201,7 @@ private:
 
     set_runtime_planning_mode(restore_mode);
     pre_parking_mode_.reset();
+    pre_parking_global_resume_min_index_.reset();
     publish_control_path_now();
     RCLCPP_INFO(get_logger(),
                 "parking_mode_exit=true -> runtime planning_mode restored to %s",
@@ -3622,6 +3624,7 @@ private:
   std::vector<int> selected_edge_ids_;
   std::vector<int> selected_node_ids_;
   size_t global_resume_min_index_{0};
+  std::optional<size_t> pre_parking_global_resume_min_index_;
 
   // selected_path_ 안에서 cached_path_ 가 시작되는 인덱스 (connector merge 후 갱신).
   // connector 절단 시 selected_path_ 를 통째 교체하는 대신 size 를 유지하기 위해

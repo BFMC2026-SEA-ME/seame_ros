@@ -180,7 +180,8 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   const int N = static_cast<int>(msg->poses.size());
   const bool first_path = (prev_path_size_ < 0);
   const bool size_changed = (!first_path && N != prev_path_size_);
-  const bool do_full_search = first_path || size_changed;
+  const bool forced_reseed = force_reseed_next_path_;
+  const bool do_full_search = first_path || size_changed || forced_reseed;
 
   int reseed_idx = std::clamp(last_nearest_idx_, 0, std::max(0, N - 1));
   if (do_full_search && N > 0) {
@@ -237,7 +238,7 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
           reseed_idx, bootstrap_yaw_ * 180.0 / M_PI);
       }
     } else if (latest_pose_.has_value()) {
-      // size_changed (주행 중 경로 교체): 기존 Euclidean 탐색 유지.
+      // size_changed/forced reseed: 현재 pose 기준 Euclidean 탐색.
       const double ex = latest_pose_->pose.position.x;
       const double ey = latest_pose_->pose.position.y;
       double best_d2 = std::numeric_limits<double>::infinity();
@@ -254,6 +255,7 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
       reseed_idx = best_i;
     }
   }
+  force_reseed_next_path_ = false;
   prev_path_size_ = N;
   // same-size 교체(patch ↔ original 복귀)에서는 target tracking 상태를 보존해
   // lookahead target이 nearest로 접히거나 sign-flip guard가 풀리는 것을 막는다.
@@ -264,10 +266,12 @@ void GlobalControlNode::on_path(const nav_msgs::msg::Path::SharedPtr msg)
   }
 
   if (control_debug_logs_) {
+    const char * change_reason = first_path ? "첫수신" : (size_changed ? "크기변경" : "강제재시드");
     RCLCPP_INFO(get_logger(),
-                "[경로] 경로 교체: reseed_idx=%d N=%d %s",
+                "[경로] 경로 교체: reseed_idx=%d N=%d %s%s",
                 reseed_idx, N,
-                first_path ? "첫수신" : "크기변경");
+                change_reason,
+                forced_reseed ? " forced_reseed" : "");
   }
 
   if (do_full_search) {
@@ -619,6 +623,15 @@ void GlobalControlNode::on_parking_mode_exit(const std_msgs::msg::Bool::SharedPt
   if (!msg || !msg->data) return;
   parking_mode_active_ = false;
   parking_maneuver_active_ = false;
+  reverse_tracking_ = false;
+  goal_reached_ = false;
+  lane_steer_lp_ = 0.0;
+  has_prev_target_base_ = false;
+  pending_target_flip_sign_ = 0;
+  pending_target_flip_cycles_ = 0;
+  has_bootstrap_yaw_ = false;
+  has_blended_yaw_ = false;
+  force_reseed_next_path_ = true;
   post_parking_exit_stamp_ = this->now();
 }
 
