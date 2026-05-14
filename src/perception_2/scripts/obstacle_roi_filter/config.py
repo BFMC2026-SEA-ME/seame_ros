@@ -29,16 +29,7 @@ class ObstacleRoiFilterConfig:
     car_blocking_window_lifetime_sec: float = 0.40
     car_blocking_window_ds: float = 0.05
     car_blocking_window_show_rejected: bool = True
-    control_path_topic: str = ""
     blocking_reference_path_topic: str = ""
-    control_path_file: str = ""
-    control_path_file_frame: str = "map"
-    blocking_reference_path_file: str = ""
-    blocking_reference_path_file_frame: str = "map"
-    static_blocking_reference_priority: bool = True
-    # Legacy aliases (kept for backward compatibility)
-    path_topic: str = ""
-    fallback_path_topic: str = "/global_path"
     # Zone SSOT: global_planning 이 발행하는 /zone_states (seame_msgs/ZoneStates).
     # 5개 Bool topic (in_lane_change/highway/tunnel/fog/ramp_zone) 통합 — 한 메시지로
     # 받아 atomicity 보장 + 코드/멤버 간소화. 빈 문자열이면 구독 skip = 모든 zone
@@ -118,10 +109,6 @@ class ObstacleRoiFilterConfig:
     # parking_sign 전용 map-frame 게이팅 박스. 빈 값이면 필터 비활성(기존 동작 유지).
     # 형식: "[x1, y1, x2, y2], [x1, y1, x2, y2], ..." (crosswalk_zone_boxes 와 동일).
     parking_sign_zone_boxes: str = ""
-    bl_x_min: float = 0.0
-    bl_x_max: float = 1.5
-    bl_y_half: float = 0.3
-
     # ---- class ids ----
     lane_change_class_ids: List[int] = field(default_factory=lambda: [12])
     lights_class_ids: List[int] = field(default_factory=lambda: [9])
@@ -207,7 +194,6 @@ class ObstacleRoiFilterConfig:
     # 음수 허용 (camera 가 base_link 뒤에 있어 ego_x 가 slot 을 약간 넘어가도
     # 관측/주차 feasible 한 경우 반영).
     parking_target_slot_min_ahead_m: float = 0.0
-    parking_target_slot_selection: str = "greedy_first_ahead"
     publish_parking_slot_markers: bool = True
     parking_slot_marker_topic: str = "/parking/slot_markers"
     publish_parking_slot_debug_event: bool = False
@@ -296,18 +282,6 @@ def declare_params(node) -> None:
 
 def load_config(node) -> ObstacleRoiFilterConfig:
     gp = lambda name: node.get_parameter(name).value
-    default_cfg = ObstacleRoiFilterConfig()
-
-    control_path_topic = str(gp("control_path_topic")).strip()
-    if not control_path_topic:
-        control_path_topic = str(gp("path_topic")).strip()
-    # 최종 폴백 없음 — 양쪽 다 빈 문자열이면 구독하지 않는다
-
-    blocking_reference_path_topic = str(gp("blocking_reference_path_topic")).strip()
-    if not blocking_reference_path_topic:
-        blocking_reference_path_topic = str(gp("fallback_path_topic")).strip()
-    if not blocking_reference_path_topic:
-        blocking_reference_path_topic = str(default_cfg.fallback_path_topic)
 
     cfg = ObstacleRoiFilterConfig(
         # topics
@@ -337,19 +311,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         car_blocking_window_show_rejected=bool(
             gp("car_blocking_window_show_rejected")
         ),
-        control_path_topic=str(control_path_topic),
-        blocking_reference_path_topic=str(blocking_reference_path_topic),
-        control_path_file=str(gp("control_path_file")).strip(),
-        control_path_file_frame=str(gp("control_path_file_frame")).strip(),
-        blocking_reference_path_file=str(gp("blocking_reference_path_file")).strip(),
-        blocking_reference_path_file_frame=str(
-            gp("blocking_reference_path_file_frame")
-        ).strip(),
-        static_blocking_reference_priority=bool(
-            gp("static_blocking_reference_priority")
-        ),
-        path_topic=str(gp("path_topic")),
-        fallback_path_topic=str(gp("fallback_path_topic")),
+        blocking_reference_path_topic=str(gp("blocking_reference_path_topic")).strip(),
         zone_states_topic=str(gp("zone_states_topic")),
         zone_states_timeout_sec=float(gp("zone_states_timeout_sec")),
         zone_event_min_gap_sec=float(gp("zone_event_min_gap_sec")),
@@ -424,10 +386,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
         crosswalk_zone_boxes=str(gp("crosswalk_zone_boxes")),
         parking_sign_zone_boxes=str(gp("parking_sign_zone_boxes")),
-        bl_x_min=float(gp("bl_x_min")),
-        bl_x_max=float(gp("bl_x_max")),
-        bl_y_half=float(gp("bl_y_half")),
-
         # class ids (normalized)
         lane_change_class_ids=_normalize_int_list(gp("lane_change_class_ids")),
         lights_class_ids=_normalize_int_list(gp("lights_class_ids")),
@@ -501,7 +459,6 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         parking_target_slot_min_ahead_m=float(
             gp("parking_target_slot_min_ahead_m")
         ),
-        parking_target_slot_selection=str(gp("parking_target_slot_selection")),
         publish_parking_slot_markers=bool(gp("publish_parking_slot_markers")),
         parking_slot_marker_topic=str(gp("parking_slot_marker_topic")),
         publish_parking_slot_debug_event=bool(
@@ -588,10 +545,6 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("projection_stale_recovery_forward_m must be > 0")
     if cfg.projection_heading_tol_deg <= 0.0 or cfg.projection_heading_tol_deg > 180.0:
         raise ValueError("projection_heading_tol_deg must be in (0, 180]")
-    if cfg.bl_x_min > cfg.bl_x_max:
-        raise ValueError("bl_x_min must be <= bl_x_max")
-    if cfg.bl_y_half < 0.0:
-        raise ValueError("bl_y_half must be >= 0")
     if cfg.car_min_score < 0.0:
         raise ValueError("car_min_score must be >= 0")
     if cfg.car_box_length_m <= 0.0:

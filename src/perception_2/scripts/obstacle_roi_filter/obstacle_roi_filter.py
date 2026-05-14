@@ -41,7 +41,6 @@ from .path_utils import (
     apply_bl_to_map_transform,
     build_near_path_cache,
     build_path_cache,
-    build_path_cache_from_csv,
     make_bl_to_map_transform,
     offset_point_with_normal,
     project_point_to_sd,
@@ -128,23 +127,7 @@ class ObstacleRoiFilter(Node):
         self.locked_obstacle_history_max_markers = max(
             0, int(self.cfg.locked_obstacle_history_max_markers)
         )
-        self.control_path_topic = self.cfg.control_path_topic
         self.blocking_reference_path_topic = self.cfg.blocking_reference_path_topic
-        self.control_path_file = str(self.cfg.control_path_file).strip()
-        self.control_path_file_frame = (
-            str(self.cfg.control_path_file_frame).strip() or "map"
-        )
-        self.blocking_reference_path_file = (
-            str(self.cfg.blocking_reference_path_file).strip()
-        )
-        self.blocking_reference_path_file_frame = (
-            str(self.cfg.blocking_reference_path_file_frame).strip() or "map"
-        )
-        self.static_blocking_reference_priority = bool(
-            self.cfg.static_blocking_reference_priority
-        )
-        self.path_topic = self.cfg.path_topic  # legacy alias
-        self.fallback_path_topic = self.cfg.fallback_path_topic  # legacy alias
         self.control_lookahead_state_topic = (
             self.cfg.control_lookahead_state_topic
         )
@@ -191,8 +174,6 @@ class ObstacleRoiFilter(Node):
         self._lock_requested = False
         self._lock_request_start_ns = 0
         self._locked_obstacle_history = []
-        self._static_blocking_reference_loaded = False
-        self._ignore_blocking_reference_topic = False
         # Zone SSOT: /zone_states (seame_msgs/ZoneStates). 5 zone (lane_change /
         # highway / tunnel / fog / ramp) 통합 메시지 단일 source. 한 시점의 5 zone
         # 상태가 atomic 으로 도착 → 의사결정 게이트 (lane_change/highway) +
@@ -243,30 +224,6 @@ class ObstacleRoiFilter(Node):
 
         self.state = StateTracker()
 
-        init_now_ns = self.get_clock().now().nanoseconds
-        if self.blocking_reference_path_file:
-            static_global = build_path_cache_from_csv(
-                self.blocking_reference_path_file,
-                self.cfg.resample_ds,
-                self.blocking_reference_path_file_frame,
-            )
-            if static_global is not None:
-                self._global_path = static_global
-                self._last_global_ns = int(init_now_ns)
-                self._static_blocking_reference_loaded = True
-                self._ignore_blocking_reference_topic = bool(
-                    self.static_blocking_reference_priority
-                )
-            else:
-                self.get_logger().warn(
-                    (
-                        "Failed to load blocking_reference_path_file='%s'. "
-                        "blocking reference topic subscription will be used."
-                    )
-                    % self.blocking_reference_path_file,
-                    throttle_duration_sec=2.0,
-                )
-
         # --- ROS I/O ---
         path_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -275,14 +232,7 @@ class ObstacleRoiFilter(Node):
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
         reference_topic = str(self.blocking_reference_path_topic).strip()
-        if self._ignore_blocking_reference_topic and self._static_blocking_reference_loaded:
-            self.get_logger().info(
-                (
-                    "Using static blocking reference path from file; "
-                    "topic subscription is disabled."
-                )
-            )
-        elif reference_topic:
+        if reference_topic:
             self.create_subscription(
                 Path, reference_topic, self._global_path_cb, path_qos
             )
@@ -444,11 +394,7 @@ class ObstacleRoiFilter(Node):
 
         self.get_logger().info(
             "ObstacleRoiFilter started (modular). "
-            f"control_path_topic={self.control_path_topic}, "
             f"blocking_reference_path_topic={self.blocking_reference_path_topic}, "
-            f"control_path_file={self.control_path_file or '-'}, "
-            f"blocking_reference_path_file={self.blocking_reference_path_file or '-'}, "
-            f"static_blocking_reference_priority={int(self.static_blocking_reference_priority)}, "
             f"pf_pose_topic={self.pf_pose_topic}, detections_topic={self.detections_topic}, "
             f"locked_obstacle_state_topic={self.locked_obstacle_state_topic}, "
             f"locked_obstacle_marker_topic={self.locked_obstacle_marker_topic}, "
@@ -1290,12 +1236,6 @@ class ObstacleRoiFilter(Node):
         self.state.set_traffic_light_color(color)
 
     def _global_path_cb(self, msg: Path):
-        if (
-            self._ignore_blocking_reference_topic
-            and self._static_blocking_reference_loaded
-        ):
-            return
-
         new_cache = build_path_cache(msg, self.cfg.resample_ds)
         if new_cache is None:
             return

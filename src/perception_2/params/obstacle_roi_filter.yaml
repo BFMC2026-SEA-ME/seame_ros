@@ -3,10 +3,10 @@ obstacle_roi_filter:
     # topics
     detections_topic: /yolo/detections
     debug_topic: /obstacle_roi_debug
-    publish_debug_topic: true
+    publish_debug_topic: false
     detection_event_topic: /obstacle_roi/event_xy
     publish_detection_event_topic: true
-    publish_locked_obstacle_markers: true
+    publish_locked_obstacle_markers: false
     locked_obstacle_marker_topic: /locked_obstacle_markers
     locked_marker_use_fixed_box: true
     locked_marker_box_length_m: 0.37
@@ -14,29 +14,16 @@ obstacle_roi_filter:
     locked_marker_box_height_m: 0.18
     locked_obstacle_state_topic: /planning/locked_obstacle_state
     # true: LOCK-HIST marker를 RViz2에 계속 남김, false: live locked obstacle만 표시
-    persist_locked_obstacle_history: true
+    persist_locked_obstacle_history: false
     # RViz2에 유지할 locked obstacle history 개수
     locked_obstacle_history_max_markers: 20
-    publish_car_blocking_window_markers: true
+    publish_car_blocking_window_markers: false
     car_blocking_window_marker_topic: /car_blocking_window_markers
     car_blocking_window_lifetime_sec: 0.40
     car_blocking_window_ds: 0.05
-    car_blocking_window_show_rejected: true
-    control_path_topic: ""
-    # 차량이 실제 추종하는 path(/control_path). patch 반영된 경로 위에 ROI를 정렬한다.
-    # /global_path(원본 cached_path_)로 두면 patch 활성 시 ROI가 중심선에 고정되어
-    # 실제 주행선과 어긋나 장애물 감지가 실패한다. (0421_research 분석 참조)
+    car_blocking_window_show_rejected: false
+    # 차량이 실제 추종하는 /control_path 기준으로 blocking/lock ROI를 정렬한다.
     blocking_reference_path_topic: /control_path
-    # Optional static path files (leave empty to keep topic-based behavior)
-    control_path_file: ""
-    control_path_file_frame: map
-    blocking_reference_path_file: ""
-    blocking_reference_path_file_frame: map
-    # true면 blocking reference를 파일에서 로드했을 때 토픽 업데이트를 무시한다.
-    static_blocking_reference_priority: true
-    # legacy aliases (kept for backward compatibility)
-    path_topic: ""
-    fallback_path_topic: /global_path
     # Zone SSOT: global_planning 이 발행하는 /zone_states (seame_msgs/ZoneStates).
     # 5 zone (lane_change/highway/tunnel/fog/ramp) 통합 메시지 단일 source.
     zone_states_topic: /zone_states
@@ -110,10 +97,6 @@ obstacle_roi_filter:
     # parking_sign 전용 map-frame 게이팅 박스 (crosswalk_zone_boxes 와 동일 포맷).
     # 빈 값이면 필터 비활성 → parking_sign 이 ROI 기준으로만 동작 (기존 동작).
     parking_sign_zone_boxes: "[8.64, 1.75, 13.2, 0.2]"
-    bl_x_min: 0.0
-    bl_x_max: 1.5
-    bl_y_half: 0.3
-
     # class ids
     lane_change_class_ids: [12]
     lights_class_ids: [9]
@@ -225,11 +208,10 @@ obstacle_roi_filter:
     # 음수 허용 — camera 가 base_link 뒤에 있어 ego_x 가 slot 을 약간 넘어가도
     # 관측/주차 feasible 인 경우 마진을 음수로 두면 더 늦게까지 commit 가능.
     parking_target_slot_min_ahead_m: 0.0
-    parking_target_slot_selection: greedy_first_ahead
     # 시각화 / 디버그.
-    publish_parking_slot_markers: true
+    publish_parking_slot_markers: false
     parking_slot_marker_topic: /parking/slot_markers
-    publish_parking_slot_debug_event: true
+    publish_parking_slot_debug_event: false
     # 10개 슬롯 AABB [x_min, y_min, x_max, y_max] (총 40개 float).
     # 1-indexed 슬롯 #: 홀수=LEFT (y 큰 쪽), 짝수=RIGHT (y 작은 쪽).
     parking_slot_boxes:

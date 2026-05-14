@@ -12,25 +12,6 @@ PathCache = Dict[str, object]
 BlToMapTransform = Tuple[float, float, float, float]
 
 
-def _parse_double_token(text: str) -> Optional[float]:
-    try:
-        value = float(text)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(value):
-        return None
-    return value
-
-
-def _split_tokens(line: str) -> List[str]:
-    normalized = line.replace(",", " ").replace("\t", " ")
-    return [tok for tok in normalized.strip().split() if tok]
-
-
-def _lower_copy(text: str) -> str:
-    return str(text).strip().lower()
-
-
 def _build_segment_cache(pts: List[Point2D]) -> Dict[str, List[float]]:
     """Precompute segment geometry used by point-to-path projection."""
     ax_list: List[float] = []
@@ -85,78 +66,6 @@ def build_path_cache(msg, resample_ds: float) -> Optional[PathCache]:
         "s": s,
         "segments": segments,
         "frame_id": msg.header.frame_id or "map",
-    }
-
-
-def build_path_cache_from_csv(
-    csv_file: str,
-    resample_ds: float,
-    frame_id: str = "map",
-) -> Optional[PathCache]:
-    if not str(csv_file).strip():
-        return None
-
-    points: List[Point2D] = []
-    header_parsed = False
-    ix = -1
-    iy = -1
-
-    try:
-        with open(csv_file, "r", encoding="utf-8") as f:
-            for raw_line in f:
-                line = raw_line.strip()
-                if not line:
-                    continue
-                if line.startswith("#") or line.startswith("//"):
-                    continue
-
-                tokens = _split_tokens(line)
-                if not tokens:
-                    continue
-
-                if not header_parsed:
-                    tx = _parse_double_token(tokens[0]) if len(tokens) >= 1 else None
-                    ty = _parse_double_token(tokens[1]) if len(tokens) >= 2 else None
-                    first_row_is_data = tx is not None and ty is not None
-                    if not first_row_is_data:
-                        header_parsed = True
-                        for i, token in enumerate(tokens):
-                            key = _lower_copy(token)
-                            if key == "x":
-                                ix = int(i)
-                            elif key == "y":
-                                iy = int(i)
-                        if ix < 0 or iy < 0:
-                            return None
-                        continue
-                    header_parsed = True
-                    ix = 0
-                    iy = 1
-
-                if ix < 0 or iy < 0 or max(ix, iy) >= len(tokens):
-                    continue
-
-                x = _parse_double_token(tokens[ix])
-                y = _parse_double_token(tokens[iy])
-                if x is None or y is None:
-                    continue
-                points.append((float(x), float(y)))
-    except OSError:
-        return None
-
-    if len(points) < 2:
-        return None
-    if resample_ds > 1e-4:
-        points = resample_points(points, resample_ds)
-    if len(points) < 2:
-        return None
-    s = compute_s(points)
-    segments = _build_segment_cache(points)
-    return {
-        "points": points,
-        "s": s,
-        "segments": segments,
-        "frame_id": str(frame_id or "map"),
     }
 
 

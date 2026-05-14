@@ -8,7 +8,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from .detection_utils import extract_class_id_and_score
 from .projection import project_detection_to_path, project_vehicle_to_path
 from .roi_checks import (
-    in_base_link_roi,
     in_crosswalk_sign_rect,
     in_lights_rect,
     in_park_sign_rect,
@@ -215,19 +214,6 @@ def evaluate_detections(
                 if path_stop_hit_now:
                     path_obstacle_hit = True
                     event_hit = True
-            else:
-                in_bl_roi = in_base_link_roi(x, y, cfg)
-                if class_id in lane_change_ids:
-                    in_cur = in_bl_roi
-                    if in_cur:
-                        lane_change_hit = True
-                        event_hit = True
-                if class_id in path_stop_ids:
-                    in_cur = in_bl_roi
-                    if in_cur:
-                        path_obstacle_hit = True
-                        event_hit = True
-
         if class_id in stop_ids and sign_rect_hit:
             stop_sign_hit = True
             event_hit = True
