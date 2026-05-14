@@ -54,7 +54,7 @@ LanePFLocalizer:
   motion_xy_noise_per_rad: 0.008
   motion_yaw_noise_deg_base: 0.6
   motion_yaw_noise_deg_per_meter: 1.0
-  motion_yaw_noise_deg_per_rad: 4.0
+  motion_yaw_noise_deg_per_rad: 3.0
 
   # init_sigma_xy / init_sigma_yaw_deg:
   # PF 초기화 시 particle을 얼마나 넓게 퍼뜨릴지.

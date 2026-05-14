@@ -2110,6 +2110,11 @@ private:
     const double map_y = s * odom_x + c * odom_y + map_odom_y_;
     const double map_yaw = normalize_angle(odom_yaw + map_odom_yaw_);
     particle_filter_.initialize_from_pose(map_x, map_y, map_yaw, rng_);
+    // estimate_pose()의 첫 파티클 랜덤 yaw에 의존하지 않고 정확한 초기화 pose로 설정.
+    // map_yaw = path_yaw (connector 방향 또는 path 방향) 그대로 유지됨.
+    stabilized_pose_ = {map_x, map_y, map_yaw};
+    stabilized_pose_valid_ = true;
+    last_pose_stamp_ = rclcpp::Time(odom_msg.header.stamp);
     pf_state_stamp_ = rclcpp::Time(odom_msg.header.stamp);
     pf_state_stamp_valid_ = true;
     push_pf_snapshot(pf_state_stamp_);
