@@ -967,8 +967,14 @@ class BfmcParkingOrchestrator(Node):
         if self.state == State.PARK_IN and self.park_in_goal_abs is not None:
             goal_x, goal_y = self.park_in_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
-            if dist is not None and dist <= self.parking_goal_stop_dist:
-                self.get_logger().info(f"Park-in path goal reached (dist={dist:.3f})")
+            reached_by_distance = dist is not None and dist <= self.parking_goal_stop_dist
+            reached_by_passed_goal = self._maneuver_goal_passed(State.PARK_IN)
+            if reached_by_distance or reached_by_passed_goal:
+                reason = "distance" if reached_by_distance else "passed_goal"
+                dist_text = "unknown" if dist is None else f"{dist:.3f}"
+                self.get_logger().info(
+                    f"Park-in path goal reached (dist={dist_text}, reason={reason})"
+                )
                 self._on_park_in_complete()
             elif self._path_park_in_timed_out():
                 self._fallback_to_hardcoded_park_out_after_park_in_timeout(dist)
@@ -978,7 +984,7 @@ class BfmcParkingOrchestrator(Node):
             goal_x, goal_y = self.park_out_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
             reached_by_distance = dist is not None and dist <= self.parking_goal_stop_dist
-            reached_by_passed_goal = self._park_out_goal_passed()
+            reached_by_passed_goal = self._maneuver_goal_passed(State.PARK_OUT)
             if reached_by_distance or reached_by_passed_goal:
                 reason = "distance" if reached_by_distance else "passed_goal"
                 dist_text = "unknown" if dist is None else f"{dist:.3f}"
@@ -1972,10 +1978,10 @@ class BfmcParkingOrchestrator(Node):
             return abs(tx - px)
         return math.hypot(tx - px, ty - py)
 
-    def _park_out_goal_passed(self) -> bool:
+    def _maneuver_goal_passed(self, expected_state: State) -> bool:
         path = self._active_maneuver_path
         pose = self.pose_for_checks()
-        if self.state != State.PARK_OUT or pose is None or not path or len(path) < 2:
+        if self.state != expected_state or pose is None or not path or len(path) < 2:
             return False
         prev_x, prev_y = path[-2]
         goal_x, goal_y = path[-1]
