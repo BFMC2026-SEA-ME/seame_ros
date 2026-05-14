@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 BFMC Gazebo 시뮬레이션용 launch 파일.
-total_system.launch.py 와 동일한 구성 (perception_2: obj_detect / obstacle_roi_filter /
+total_system.launch.py 와 동일한 C++ TensorRT perception 구성
+(bisenet_trt_projector + perception_2: obj_detect / obstacle_roi_filter /
 traffic_light_selector 포함) 이나 아래 항목이 다르다:
   - use_sim_time 기본값: true
   - use_gps 기본값: true
@@ -20,6 +21,7 @@ from launch.event_handlers import OnProcessStart
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 import os
 from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
@@ -38,7 +40,7 @@ def _prompt_node_id(prompt: str) -> str:
 
 
 def _create_obj_detect_node(context, yolo_params):
-    engine_path = LaunchConfiguration('engine_path').perform(context).strip()
+    engine_path = LaunchConfiguration('yolo_engine_path').perform(context).strip()
     yolo_params_file = yolo_params.perform(context)
 
     parameters = [
@@ -64,15 +66,12 @@ def _create_obj_detect_node(context, yolo_params):
 def _build_runtime_nodes(
     context,
     *,
-    lane_filtering_param: str,
-    model_pth_path: str,
     map_image_name: str,
     config_path: str,
     rviz_config_path: str,
 ):
     use_sim_time = LaunchConfiguration("use_sim_time")
     use_rviz = LaunchConfiguration("use_rviz")
-    device = LaunchConfiguration("device").perform(context).strip()
 
     planning_mode = LaunchConfiguration("planning_mode").perform(context).strip().lower()
     use_gps = _parse_bool(LaunchConfiguration("use_gps").perform(context))
@@ -92,29 +91,38 @@ def _build_runtime_nodes(
                     "Pass planning_manual_start_node_id:=<node_id> instead."
                 ) from exc
 
-    bisenet_node = Node(
+    cpp_trt_projector = Node(
         package="perception",
-        executable="bisenet_lane_node.py",
-        name="bisenet_lane_node",
+        executable="bisenet_trt_projector",
+        name="bisenet_trt_projector",
         output="screen",
+        arguments=[
+            "--ros-args",
+            "--log-level",
+            LaunchConfiguration("perception_log_level"),
+        ],
         parameters=[{
             "use_sim_time": use_sim_time,
-            "model_path": model_pth_path,
-            "device": device,
+            "engine_path": LaunchConfiguration("engine_path"),
             "n_classes": 3,
             "model_width": 640,
             "model_height": 352,
-        }],
-    )
-
-    lane_detection_ipm = Node(
-        package="perception",
-        executable="ipm_lane_detection_model",
-        name="lane_detection",
-        parameters=[{
-            "use_sim_time": use_sim_time,
-            "config_file": lane_filtering_param,
-            "use_dl_mask": True,
+            "process_every_n": ParameterValue(
+                LaunchConfiguration("process_every_n"), value_type=int),
+            "profile_every_n": ParameterValue(
+                LaunchConfiguration("profile_every_n"), value_type=int),
+            "publish_class_map": ParameterValue(
+                LaunchConfiguration("publish_class_map"), value_type=bool),
+            "cam_height": 0.27,
+            "cam_pitch": 0.31,
+            "cam_x": -0.042,
+            "cam_y": 0.0,
+            "x_min": 0.0,
+            "x_max": 1.5,
+            "y_min": -0.35,
+            "y_max": 0.35,
+            "polar_bins": 120,
+            "target_points": 150,
         }],
     )
 
@@ -244,9 +252,6 @@ def _build_runtime_nodes(
     bisenet_start_delay = float(
         LaunchConfiguration("bisenet_start_delay").perform(context)
     )
-    lane_detection_start_delay = float(
-        LaunchConfiguration("lane_detection_start_delay").perform(context)
-    )
     pf_localizer_start_delay = float(
         LaunchConfiguration("pf_localizer_start_delay").perform(context)
     )
@@ -275,11 +280,7 @@ def _build_runtime_nodes(
             on_start=[
                 TimerAction(
                     period=bisenet_start_delay,
-                    actions=[bisenet_node],
-                ),
-                TimerAction(
-                    period=lane_detection_start_delay,
-                    actions=[lane_detection_ipm],
+                    actions=[cpp_trt_projector],
                 ),
                 TimerAction(
                     period=pf_localizer_start_delay,
@@ -320,18 +321,9 @@ def _build_runtime_nodes(
 
 def generate_launch_description() -> LaunchDescription:
 
-    perception_share = get_package_share_directory("perception")
     perception2_share = get_package_share_directory("perception_2")
     repo_root = Path(__file__).resolve().parent.parent
     params_dir = repo_root / "src" / "Params"
-
-    lane_filtering_param = str(params_dir / "lane_filtering.yaml")
-    if not os.path.exists(lane_filtering_param):
-        lane_filtering_param = os.path.join(perception_share, "config", "lane_filtering.yaml")
-
-    model_pth_installed = os.path.join(perception_share, "models", "finetuned.pth")
-    model_pth_source = str(repo_root / "src" / "perception" / "models" / "finetuned.pth")
-    model_pth_path = model_pth_installed if os.path.exists(model_pth_installed) else model_pth_source
 
     map_image_name = "bfmc_track.pgm"
     config_path = os.path.abspath(
@@ -361,9 +353,24 @@ def generate_launch_description() -> LaunchDescription:
 
     return LaunchDescription([
         DeclareLaunchArgument(
-            "device",
-            default_value="cuda",
-            description="BiSeNet 추론 장치: cpu 또는 cuda",
+            "engine_path",
+            default_value="/home/team1/cmh/seame_ros/bisenet.trt",
+            description="BiSeNet TRT .engine 파일 절대 경로",
+        ),
+        DeclareLaunchArgument(
+            "process_every_n",
+            default_value="1",
+            description="N 프레임마다 1회 추론 (2=30fps→15fps)",
+        ),
+        DeclareLaunchArgument(
+            "profile_every_n",
+            default_value="0",
+            description="N 처리 프레임마다 perception timing 로그 출력 (0=비활성)",
+        ),
+        DeclareLaunchArgument(
+            "publish_class_map",
+            default_value="false",
+            description="cpp_trt backend에서 /lane_segmentation_perspective 디버그 발행",
         ),
         DeclareLaunchArgument(
             "use_rviz",
@@ -395,14 +402,14 @@ def generate_launch_description() -> LaunchDescription:
             description="Enable non-steer debug/info logs for global_control_node",
         ),
         DeclareLaunchArgument(
+            "perception_log_level",
+            default_value="warn",
+            description="bisenet_trt_projector 로그 레벨",
+        ),
+        DeclareLaunchArgument(
             "bisenet_start_delay",
             default_value="0.0",
             description="BiSeNet 노드 시작 딜레이 [s]",
-        ),
-        DeclareLaunchArgument(
-            "lane_detection_start_delay",
-            default_value="5.0",
-            description="ipm_lane_detection_model 시작 딜레이 [s]",
         ),
         DeclareLaunchArgument(
             "pf_localizer_start_delay",
@@ -450,7 +457,7 @@ def generate_launch_description() -> LaunchDescription:
             description="Parameter file for obstacle_roi_filter.py (perception_2)",
         ),
         DeclareLaunchArgument(
-            "engine_path",
+            "yolo_engine_path",
             default_value="",
             description="Optional TensorRT engine path override for obj_detect",
         ),
@@ -488,8 +495,6 @@ def generate_launch_description() -> LaunchDescription:
         OpaqueFunction(
             function=_build_runtime_nodes,
             kwargs={
-                "lane_filtering_param": lane_filtering_param,
-                "model_pth_path": model_pth_path,
                 "map_image_name": map_image_name,
                 "config_path": config_path,
                 "rviz_config_path": rviz_config_path,
