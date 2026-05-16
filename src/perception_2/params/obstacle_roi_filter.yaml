@@ -122,16 +122,16 @@ obstacle_roi_filter:
     car_require_forward_detection: true
     car_min_forward_x_m: 0.05
     car_current_lane_half_width_m: 0.12
-    car_blocking_confirm_frames: 2
+    car_blocking_confirm_frames: 1
     car_projection_use_path_order: true
     car_projection_backtrack_m: 0.20
     car_projection_forward_m: 4.00
     car_lane_hysteresis_m: 0.01
 
     # confirmation / holding
-    stop_confirm_frames: 2
-    pedestrian_confirm_frames: 2
-    crosswalk_confirm_frames: 2
+    stop_confirm_frames: 1
+    pedestrian_confirm_frames: 1
+    crosswalk_confirm_frames: 1
     lane_change_max_hold_sec: 7.0
     mission_event_hold_sec: 0.5
     stop_hold_sec: 3.0
@@ -167,11 +167,11 @@ obstacle_roi_filter:
     # /parking/sign (std_msgs/Bool) oneshot 발행. 미션 노드 트리거용.
     # subscriber QoS: TRANSIENT_LOCAL + RELIABLE + depth=1 (latched)
     parking_sign_topic: /parking/sign
-    parking_sign_confirm_frames: 2
+    parking_sign_confirm_frames: 1
     parking_sign_rearm_on_miss: false
 
     # roi event publish
-    detection_event_min_confirm_frames: 2
+    detection_event_min_confirm_frames: 1
     detection_event_cooldown_sec: 12.0
     detection_event_pos_quant_m: 0.18
     detection_event_neighbor_cells: 1
@@ -195,8 +195,8 @@ obstacle_roi_filter:
     parking_slot_occupancy_enabled: true
     parking_slot_min_score: 0.6
     parking_slot_max_range_m: 2.0
-    parking_slot_occupied_confirm_frames: 3
-    parking_slot_free_confirm_frames: 3
+    parking_slot_occupied_confirm_frames: 1
+    parking_slot_free_confirm_frames: 1
     parking_slot_observation_window_m: 1.0
     # AABB margin (map frame).
     parking_slot_box_margin_x_m: -0.05
