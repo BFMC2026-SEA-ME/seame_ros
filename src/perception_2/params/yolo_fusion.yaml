@@ -52,7 +52,7 @@
     max_base_z_m: 1.0
 
     cam_height: 0.27
-    cam_pitch: 0.31
+    cam_pitch: 0.35
     cam_x: -0.042
     cam_y: -0.02
     cam_z: 0.195
