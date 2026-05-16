@@ -6,12 +6,12 @@ from typing import Optional
 
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TwistWithCovarianceStamped
 from nav_msgs.msg import Odometry, OccupancyGrid, Path
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
-from sensor_msgs.msg import PointCloud2
+from sensor_msgs.msg import Imu, PointCloud2
 
 
 @dataclass
@@ -65,6 +65,8 @@ class Dl3StatusMonitor(Node):
 
         self.lane = TopicStats()
         self.stopline = TopicStats()
+        self.imu = TopicStats()
+        self.wheel_twist = TopicStats()
         self.odom = TopicStats()
         self.global_pose = TopicStats()
         self.path = TopicStats()
@@ -90,6 +92,8 @@ class Dl3StatusMonitor(Node):
         self._status_subs = [
             self.create_subscription(PointCloud2, "/lane_points_base", self._on_lane, sensor_qos),
             self.create_subscription(PointCloud2, "/stopline_points_base", self._on_stopline, sensor_qos),
+            self.create_subscription(Imu, "/Imu", self._on_imu, sensor_qos),
+            self.create_subscription(TwistWithCovarianceStamped, "/wheel_twist", self._on_wheel_twist, sensor_qos),
             self.create_subscription(Odometry, "/odometry/filtered", self._on_odom, sensor_qos),
             self.create_subscription(PoseStamped, "/global_pose", self._on_global_pose, sensor_qos),
             self.create_subscription(Path, "/control_path", self._on_path, 10),
@@ -106,6 +110,12 @@ class Dl3StatusMonitor(Node):
     def _on_stopline(self, msg: PointCloud2):
         self.stopline.update(self.get_clock().now(), msg.header.stamp)
         self.stopline_points = int(msg.width * msg.height)
+
+    def _on_imu(self, msg: Imu):
+        self.imu.update(self.get_clock().now(), msg.header.stamp)
+
+    def _on_wheel_twist(self, msg: TwistWithCovarianceStamped):
+        self.wheel_twist.update(self.get_clock().now(), msg.header.stamp)
 
     def _on_odom(self, msg: Odometry):
         self.odom.update(self.get_clock().now(), msg.header.stamp)
@@ -145,6 +155,8 @@ class Dl3StatusMonitor(Node):
         for stats in (
             self.lane,
             self.stopline,
+            self.imu,
+            self.wheel_twist,
             self.odom,
             self.global_pose,
             self.path,
@@ -166,6 +178,15 @@ class Dl3StatusMonitor(Node):
             f"[bisenet_trt_projector] 인지 {perception_state} | "
             f"차선={self._topic_text(self.lane)} {self.lane_points}점 | "
             f"정지선={self._topic_text(self.stopline)} {self.stopline_points}점"
+        )
+        ekf_input_state = self._combined_state(
+                (self.imu, self.pose_max_age),
+                (self.wheel_twist, self.pose_max_age),
+        )
+        self.get_logger().info(
+            f"[ekf_node] 입력 {ekf_input_state} | "
+            f"imu={self._topic_text(self.imu)} | "
+            f"wheel_twist={self._topic_text(self.wheel_twist)}"
         )
         self.get_logger().info(
             f"[ekf_node] 오도메트리 {self._state(self.odom, self.pose_max_age)} | "
