@@ -3274,13 +3274,13 @@ class ObstacleRoiFilter(Node):
         msg_long.reason = int(long_decision.reason)
         msg_long.highway_mode = bool(long_decision.highway_mode)
         msg_long.target_speed = float(long_decision.target_speed)
-        if (
-            parking_zone_active
-            and msg_long.command != LongitudinalCommand.COMMAND_STOP
-        ):
-            msg_long.command = LongitudinalCommand.COMMAND_CHANGE
-            msg_long.reason = LongitudinalCommand.REASON_PARKING
-            msg_long.target_speed = float(self.cfg.parking_zone_target_speed)
+        # if (
+        #     parking_zone_active
+        #     and msg_long.command != LongitudinalCommand.COMMAND_STOP
+        # ):
+        #     msg_long.command = LongitudinalCommand.COMMAND_CHANGE
+        #     msg_long.reason = LongitudinalCommand.REASON_PARKING
+        #     msg_long.target_speed = float(self.cfg.parking_zone_target_speed)
         self.longitudinal_cmd_pub.publish(msg_long)
 
         self._publish_parking_sign_oneshot(now_ns)
