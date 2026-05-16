@@ -149,6 +149,9 @@ ament_target_dependencies(tracking_node
 add_executable(obstacle_roi_filter_cpp_node
   src/obstacle_roi_filter_cpp_node.cpp
 )
+if(CMAKE_COMPILER_IS_GNUCXX)
+  target_compile_options(obstacle_roi_filter_cpp_node PRIVATE -Wno-psabi)
+endif()
 ament_target_dependencies(obstacle_roi_filter_cpp_node
   rclcpp
   nav_msgs
