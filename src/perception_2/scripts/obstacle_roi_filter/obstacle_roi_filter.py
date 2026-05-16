@@ -2614,9 +2614,7 @@ class ObstacleRoiFilter(Node):
             crosswalk_points=filtered_points,
         )
 
-    def _filter_park_result_for_zone(self, result, pose, in_parking_zone: bool):
-        if not in_parking_zone:
-            return replace(result, park_hit=False, park_points=[])
+    def _filter_park_result_for_zone(self, result, pose):
         # parking_sign_zone_boxes 미설정 시 기존 동작 유지 (필터 비활성).
         if not self._parking_sign_zone_boxes:
             return result
@@ -2734,8 +2732,6 @@ class ObstacleRoiFilter(Node):
         neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
         crosswalk_ids = set(self.cfg.crosswalk_class_ids)
         park_ids = set(self.cfg.park_class_ids)
-        in_parking_zone, parking_zone_valid = self._path_parking_zone_status(now_ns)
-        parking_zone_active = bool(in_parking_zone and parking_zone_valid)
         touched_confirm_keys = set()
         published = 0
         for cand in result.event_candidates:
@@ -2743,11 +2739,6 @@ class ObstacleRoiFilter(Node):
             class_id = int(cand.class_id)
             if class_id in crosswalk_ids and not self._point_in_crosswalk_zone_box(
                 map_x, map_y
-            ):
-                continue
-            if (
-                class_id in park_ids
-                and not parking_zone_active
             ):
                 continue
             if (
@@ -2940,7 +2931,6 @@ class ObstacleRoiFilter(Node):
         result = self._filter_park_result_for_zone(
             result,
             pose_for_path,
-            parking_zone_active,
         )
 
         if result.last_car_seg is not None:
