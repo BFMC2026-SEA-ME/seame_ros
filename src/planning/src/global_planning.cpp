@@ -2261,10 +2261,6 @@ private:
       return true;
     }
 
-    if (try_start_from_near_default_path(start_pose)) {
-      return true;
-    }
-
     const std::string default_start_id = resolve_default_path_start_node_id();
     if (default_start_id.empty()) {
       RCLCPP_WARN(
