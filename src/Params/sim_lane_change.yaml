@@ -23,4 +23,4 @@ global_planning_node:
     # 브래킷/콤마/세미콜론/공백 모두 separator. 빈 값이면 in_crosswalk_zone 항상 false.
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
     # parking zone 은 ego pose 기반 map-frame box. 이 영역 안에서만 parking sign/slot/static car를 처리.
-    parking_zone_boxes: "[8.64, 1.75, 13.2, 0.2]"
+    # parking_zone_boxes: "[8.64, 1.75, 13.2, 0.2]"
