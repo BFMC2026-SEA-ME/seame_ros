@@ -163,6 +163,37 @@ class StateTracker:
         self.clear_locked_obstacle()
         self._clear_detection_flags()
 
+    def clear_path_dependent_state(self) -> None:
+        """Reset only path-dependent state. Sign/light/parking state is preserved.
+
+        Used when path/projection becomes unavailable. stop_count, crosswalk_count,
+        stop_required, traffic_light_stop_active 같은 path-independent sign state 는
+        지우지 않는다 — 그래야 path-independent fallback 에서 sign trigger 가 계속 동작.
+        """
+        st = self.state
+        st.lane_change_count = 0
+        st.front_blocking_count = 0
+        st.pedestrian_count = 0
+        st.lane_change_needed = False
+        st.lane_change_detected = False
+        st.pedestrian_on_path = False
+        st.path_obstacle_active = False
+        st.front_blocking_vehicle_active = False
+        st.path_in_lane_change_zone = False
+        st.path_state_zone_valid = False
+        st.path_in_highway_zone = False
+        st.path_highway_zone_valid = False
+        st._highway_zone_was_active = False
+        st.path_in_crosswalk_zone = False
+        st.path_crosswalk_zone_valid = False
+        st.crosswalk_zone_slowdown_active = False
+        st._crosswalk_zone_was_active = False
+        st._lane_change_true_start_ns = 0
+        st._crosswalk_release_s = -1.0
+        st._blocking_confirmed_last_ns = 0
+        self.clear_locked_obstacle()
+        self._sync_crosswalk_active()
+
     def _sync_crosswalk_active(self) -> None:
         st = self.state
         st.crosswalk_active = bool(

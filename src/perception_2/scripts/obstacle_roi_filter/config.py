@@ -29,7 +29,7 @@ class ObstacleRoiFilterConfig:
     car_blocking_window_lifetime_sec: float = 0.40
     car_blocking_window_ds: float = 0.05
     car_blocking_window_show_rejected: bool = True
-    blocking_reference_path_topic: str = ""
+    blocking_reference_path_topic: str = "/control_path"
     # Zone SSOT: global_planning 이 발행하는 /zone_states (seame_msgs/ZoneStates).
     # zone Bool topic 통합 — 한 메시지로 받아 atomicity 보장 + 코드/멤버 간소화.
     # 빈 문자열이면 구독 skip = 모든 zone

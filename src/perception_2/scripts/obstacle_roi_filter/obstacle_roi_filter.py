@@ -239,11 +239,16 @@ class ObstacleRoiFilter(Node):
             self.create_subscription(
                 Path, reference_topic, self._global_path_cb, path_qos
             )
-        else:
+            self.get_logger().info(
+                f"Subscribing to blocking reference path: {reference_topic}"
+            )
+        elif self.cfg.use_path_roi:
             self.get_logger().warn(
-                "blocking_reference_path_topic is empty; blocking/lock path reference will be unavailable.",
+                "use_path_roi is enabled but blocking_reference_path_topic is empty; "
+                "path-dependent detections will be disabled until configured.",
                 throttle_duration_sec=2.0,
             )
+        self._logged_blocking_reference_path = False
         # Zone SSOT: /zone_states (seame_msgs/ZoneStates) 단일 구독.
         # zone Bool 토픽 통합. 빈 문자열이면 구독 skip → 모든 zone 게이트/event 비활성.
         zone_states_topic = str(self.cfg.zone_states_topic).strip()
@@ -1283,7 +1288,24 @@ class ObstacleRoiFilter(Node):
     def _global_path_cb(self, msg: Path):
         new_cache = build_path_cache(msg, self.cfg.resample_ds)
         if new_cache is None:
+            self.get_logger().warn(
+                f"Ignoring invalid blocking reference path from "
+                f"{self.blocking_reference_path_topic}: raw_poses={len(msg.poses or [])}",
+                throttle_duration_sec=2.0,
+            )
             return
+
+        if not self._logged_blocking_reference_path:
+            raw_count = len(msg.poses or [])
+            resampled_count = len(new_cache.get("points", []) or [])
+            s_list = new_cache.get("s") or []
+            length_m = float(s_list[-1]) if len(s_list) >= 2 else 0.0
+            self.get_logger().info(
+                f"Received blocking reference path from {self.blocking_reference_path_topic}: "
+                f"frame={new_cache.get('frame_id')} raw_poses={raw_count} "
+                f"resampled_points={resampled_count} length={length_m:.2f}m"
+            )
+            self._logged_blocking_reference_path = True
 
         # v3 pattern: path 구조적 교체 여부를 raw /control_path pose 개수로 판정한다.
         # Resampled point 수는 patch ramp로 경로 길이가 조금만 바뀌어도 달라질 수 있다.
@@ -2856,54 +2878,63 @@ class ObstacleRoiFilter(Node):
             pose_for_path = lookahead_ref["pose"]
 
         path = None
+        path_unavailable_reason: Optional[str] = None
         if self.cfg.use_path_roi:
             path = self._get_blocking_reference_path()
-            if not path:
+            if path is None:
+                if str(self.blocking_reference_path_topic).strip():
+                    path_unavailable_reason = "no blocking reference path received yet"
+                else:
+                    path_unavailable_reason = "blocking_reference_path_topic is empty"
+            elif pose_for_path is None:
+                path = None
+                path_unavailable_reason = "missing pose for path projection"
+
+        # path-의존 상태는 항상 정리 — path-independent 모드에서 stale 한
+        # blocking/lane_change 가 유지되지 않도록. sign/light/parking state 는 보존.
+        if path is None:
+            self._clear_vehicle_obstacles()
+            self._reset_progress_tracking()
+            self.state.clear_path_dependent_state()
+            if path_unavailable_reason is not None:
                 self.get_logger().warn(
-                    (
-                        "Detections ignored: no blocking reference path. "
-                        "Check blocking_reference_path_topic publisher."
-                    ),
+                    f"Path unavailable ({path_unavailable_reason}); "
+                    "running path-independent detection only "
+                    "(vehicle blocking/lane-change disabled).",
                     throttle_duration_sec=2.0,
                 )
-                self._clear_vehicle_obstacles()
-                self._reset_progress_tracking()
-                self.state.reset_on_no_path()
-                return
-            if pose_for_path is None:
-                self.get_logger().warn(
-                    (
-                        "Detections ignored: missing pose for path projection. "
-                        f"Check {self.pf_pose_topic} publisher."
-                    ),
-                    throttle_duration_sec=2.0,
-                )
-                self._clear_vehicle_obstacles()
-                self._reset_progress_tracking()
-                return
-            if (
-                lookahead_ref is None
-                and pose_for_sync is None
-                and self.pf_pose is not None
-            ):
-                self.get_logger().info(
-                    "Pose sync miss for detection stamp; using latest global_pose for ROI projection.",
-                    throttle_duration_sec=2.0,
-                )
+
+        if (
+            path is not None
+            and lookahead_ref is None
+            and pose_for_sync is None
+            and self.pf_pose is not None
+        ):
+            self.get_logger().info(
+                "Pose sync miss for detection stamp; using latest global_pose for ROI projection.",
+                throttle_duration_sec=2.0,
+            )
 
         collect_debug = (
             self.debug_pub is not None and self.debug_pub.get_subscription_count() > 0
         )
-        # full path ego projection: resolver 가 seed/bounds/mode 결정.
-        proj_inputs = self._resolve_projection_inputs(path, now_ns)
-        if proj_inputs["mode"] == "disabled":
-            self.get_logger().warn(
-                "ego projection inputs unresolved (bounded search failed); skipping cycle",
-                throttle_duration_sec=2.0,
-            )
-            self._clear_vehicle_obstacles()
-            self._reset_progress_tracking()
-            return
+
+        # proj_inputs 는 path 가 있을 때만 의미 있음. 없으면 no_path mode 로 통일.
+        if path is not None:
+            proj_inputs = self._resolve_projection_inputs(path, now_ns)
+            if proj_inputs["mode"] == "disabled":
+                self.get_logger().warn(
+                    "Ego projection unresolved; running path-independent detection only for this cycle.",
+                    throttle_duration_sec=2.0,
+                )
+                path = None
+                self._clear_vehicle_obstacles()
+                self._reset_progress_tracking()
+                self.state.clear_path_dependent_state()
+                proj_inputs = {"mode": "no_path", "seed": None, "bounds": None}
+        else:
+            proj_inputs = {"mode": "no_path", "seed": None, "bounds": None}
+
         self.get_logger().debug(
             f"roi_projection mode={proj_inputs['mode']} "
             f"seed={proj_inputs['seed']} bounds={proj_inputs['bounds']}"
@@ -2918,15 +2949,6 @@ class ObstacleRoiFilter(Node):
             collect_debug=collect_debug,
             projection_bounds=proj_inputs["bounds"],
         )
-        if result is None:
-            if self.cfg.use_path_roi:
-                self.get_logger().warn(
-                    "Detections ignored: failed to project ego/detections onto path.",
-                    throttle_duration_sec=2.0,
-                )
-                self._clear_vehicle_obstacles()
-                self._reset_progress_tracking()
-            return
         result = self._filter_crosswalk_result_for_zone(result, pose_for_path)
         result = self._filter_park_result_for_zone(
             result,
@@ -2947,7 +2969,7 @@ class ObstacleRoiFilter(Node):
         progress_path = path
         progress_ego_seg = result.last_car_seg
         control_progress_override = False
-        if self.cfg.use_path_roi:
+        if self.cfg.use_path_roi and path is not None and pose_for_path is not None:
             progress_path = self._get_progress_path(path)
             progress_path_sig = self._path_signature(progress_path)
             if progress_path_sig != self._last_progress_path_sig:

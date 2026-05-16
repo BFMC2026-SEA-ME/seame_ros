@@ -158,7 +158,7 @@ obstacle_roi_filter:
     traffic_light_stop_colors: [0, 1]
 
     # target speeds cm/s
-    cruise_target_speed: 30.0
+    cruise_target_speed: 35.0
     crosswalk_target_speed: 20.0
     highway_target_speed: 40.0
     follow_target_speed: 20.0

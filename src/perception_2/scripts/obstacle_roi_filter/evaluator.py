@@ -91,13 +91,13 @@ def evaluate_detections(
     *,
     collect_debug: bool = False,
     projection_bounds: Optional[Tuple[int, int]] = None,
-) -> Optional[EvaluationResult]:
-    use_path_roi = bool(cfg.use_path_roi)
+) -> EvaluationResult:
+    # path 가용성을 런타임에 결정. cfg.use_path_roi 가 True 여도
+    # path_cache / pose / ego projection 중 하나라도 실패하면 False 로 fallback.
+    path_available = bool(cfg.use_path_roi) and bool(path_cache) and pf_pose is not None
     s_car: Optional[float] = None
     car_seg = last_car_seg
-    if use_path_roi:
-        if not path_cache:
-            return None
+    if path_available:
         if projection_bounds is not None:
             min_seg, max_seg = projection_bounds
             car_proj = project_vehicle_to_path(
@@ -107,12 +107,14 @@ def evaluate_detections(
         else:
             car_proj = project_vehicle_to_path(path_cache, pf_pose, cfg, last_car_seg)
         if car_proj is None:
-            return None
-        s_car, car_seg = car_proj
+            # ego projection 실패 → path-independent 모드로 fallback. sign 은 계속 처리.
+            path_available = False
+        else:
+            s_car, car_seg = car_proj
 
     half_w_base = max(0.0, 0.5 * cfg.lane_width_m + cfg.roi_margin_m)
     half_w_path_stop = max(0.0, 0.5 * cfg.lane_width_m + cfg.path_stop_roi_margin_m)
-    if use_path_roi:
+    if path_available:
         s_start_base = float(s_car) + cfg.s_min
         s_end_base = float(s_car) + cfg.s_max
         s_end_path_stop = float(s_car) + cfg.path_stop_s_max
@@ -178,9 +180,9 @@ def evaluate_detections(
         d_p = None
         needs_lane_roi = class_id in lane_change_ids or class_id in path_stop_ids
         needs_crosswalk_projection = (
-            use_path_roi and class_id in crosswalk_ids and crosswalk_sign_rect_hit
+            path_available and class_id in crosswalk_ids and crosswalk_sign_rect_hit
         )
-        if use_path_roi and (needs_lane_roi or needs_crosswalk_projection):
+        if path_available and (needs_lane_roi or needs_crosswalk_projection):
             proj = project_detection_to_path(path_cache, pf_pose, cfg, car_seg, x, y)
             if proj is None and needs_lane_roi:
                 continue
@@ -188,7 +190,7 @@ def evaluate_detections(
                 s_p, d_p, _ = proj
 
         if needs_lane_roi:
-            if use_path_roi:
+            if path_available:
                 (
                     in_cur,
                     in_left,
@@ -226,7 +228,7 @@ def evaluate_detections(
             crosswalk_hit = True
             event_hit = True
             crosswalk_points.append((x, y))
-            if use_path_roi:
+            if path_available:
                 if s_p is not None:
                     candidate = s_p + cfg.crosswalk_release_margin_m
                 elif s_car is not None:
