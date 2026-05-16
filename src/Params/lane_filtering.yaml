@@ -11,7 +11,7 @@
 
     # cam_pitch:
     # 카메라 pitch [rad]. 바닥면을 BEV로 펴는 각도에 사용된다.
-    cam_pitch: 0.31
+    cam_pitch: 0.35
 
     # cam_x:
     # 카메라 기준으로 얻은 lane point를 base_link 기준 앞으로 얼마나 옮길지 [m].
