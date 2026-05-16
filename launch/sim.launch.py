@@ -327,7 +327,7 @@ def generate_launch_description() -> LaunchDescription:
 
     map_image_name = "bfmc_track.pgm"
     config_path = os.path.abspath(
-        os.path.join(os.path.dirname(__file__), "..", "src", "Params", "sim_config.yaml")
+        os.path.join(os.path.dirname(__file__), "..", "src", "Params", "config.yaml")
     )
     rviz_config_path = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "rviz", "global_follow.rviz")
