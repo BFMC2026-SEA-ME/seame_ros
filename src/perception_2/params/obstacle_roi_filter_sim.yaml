@@ -82,12 +82,12 @@ obstacle_roi_filter:
     # ROI heading guard. control 의 heading_consistency 와 맞추려면 35.0 으로 실험
     # 가능 (1차에선 60.0 유지).
     projection_heading_tol_deg: 35.0
-    sign_roi_x_m: 0.5
+    sign_roi_x_m: 0.65
     lights_roi_x_m: 0.6
     sign_roi_y_m: 1.4
     # park sign 전용 ROI. 공용 sign_roi로는 주차 트리거가 늦어 분리.
-    park_sign_roi_x_m: 1.0
-    park_sign_roi_y_m: 1.4
+    park_sign_roi_x_m: 1.1
+    park_sign_roi_y_m: 1.6
     # crosswalk 전용 sign ROI. 보행자 분류 timing 확보 위해 공용 sign_roi보다 넓게.
     crosswalk_sign_roi_x_m: 1.0
     crosswalk_sign_roi_y_m: 1.4
