@@ -94,6 +94,9 @@ class ObstacleRoiFilterConfig:
     # 가능 (1차에선 60.0 유지).
     projection_heading_tol_deg: float = 60.0
     sign_roi_x_m: float = 1.2
+    # x ≤ stop_sign_slowdown_stop_x_m 도달 시 STOP latch. sign_roi_x_m 와 사이에서는
+    # COMMAND_CHANGE 로 선형 감속만 수행 (state_tracker.build_longitudinal_decision).
+    stop_sign_slowdown_stop_x_m: float = 0.5
     lights_roi_x_m: float = 0.7
     sign_roi_y_m: float = 1.6
     # park sign 전용 ROI. 공용 sign_roi(0.45m)로는 주차 트리거 거리가 짧아 분리.
@@ -377,6 +380,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         projection_ego_y_bl=float(gp("projection_ego_y_bl")),
         projection_heading_tol_deg=float(gp("projection_heading_tol_deg")),
         sign_roi_x_m=float(gp("sign_roi_x_m")),
+        stop_sign_slowdown_stop_x_m=float(gp("stop_sign_slowdown_stop_x_m")),
         lights_roi_x_m=float(gp("lights_roi_x_m")),
         sign_roi_y_m=float(gp("sign_roi_y_m")),
         park_sign_roi_x_m=float(gp("park_sign_roi_x_m")),
@@ -514,6 +518,12 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("s_min must be < s_max")
     if cfg.sign_roi_x_m < 0.0:
         raise ValueError("sign_roi_x_m must be >= 0")
+    if cfg.stop_sign_slowdown_stop_x_m < 0.0:
+        raise ValueError("stop_sign_slowdown_stop_x_m must be >= 0")
+    if cfg.stop_sign_slowdown_stop_x_m > cfg.sign_roi_x_m:
+        raise ValueError(
+            "stop_sign_slowdown_stop_x_m must be <= sign_roi_x_m"
+        )
     if cfg.lights_roi_x_m < 0.0:
         raise ValueError("lights_roi_x_m must be >= 0")
     if cfg.sign_roi_y_m < 0.0:

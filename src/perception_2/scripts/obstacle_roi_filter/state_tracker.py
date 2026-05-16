@@ -54,6 +54,8 @@ class FilterState:
     crosswalk_active: bool = False
     crosswalk_zone_slowdown_active: bool = False
     crosswalk_sign_slowdown_active: bool = False
+    stop_sign_slowdown_active: bool = False
+    stop_sign_slowdown_x: float = 0.0
     path_obstacle_active: bool = False
     front_blocking_vehicle_active: bool = False
     locked_obstacle_active: bool = False
@@ -145,6 +147,8 @@ class StateTracker:
         st.crosswalk_active = False
         st.crosswalk_zone_slowdown_active = False
         st.crosswalk_sign_slowdown_active = False
+        st.stop_sign_slowdown_active = False
+        st.stop_sign_slowdown_x = 0.0
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
@@ -363,7 +367,20 @@ class StateTracker:
         st.highway_enter_detected = bool(hits.highway_enter_hit)
         st.highway_exit_detected = bool(hits.highway_exit_hit)
 
-        stop_sign_candidate_hit = bool(hits.stop_sign_hit)
+        stop_x = hits.stop_sign_min_x
+        stop_in_full_range = bool(
+            hits.stop_sign_hit
+            and stop_x is not None
+            and stop_x <= cfg.stop_sign_slowdown_stop_x_m
+        )
+        stop_in_slowdown_range = bool(
+            hits.stop_sign_hit
+            and stop_x is not None
+            and stop_x > cfg.stop_sign_slowdown_stop_x_m
+        )
+        st.stop_sign_slowdown_active = stop_in_slowdown_range
+        st.stop_sign_slowdown_x = float(stop_x) if stop_in_slowdown_range else 0.0
+        stop_sign_candidate_hit = stop_in_full_range
         traffic_light_stop_hit = (
             cfg.lights_stop_enabled
             and hits.traffic_light_hit
@@ -621,6 +638,25 @@ class StateTracker:
                 reason=LONGITUDINAL_REASON_CAR_STOP,
                 highway_mode=st.highway_mode,
                 target_speed=0.0,
+            )
+
+        if st.stop_sign_slowdown_active:
+            x_stop = float(cfg.stop_sign_slowdown_stop_x_m)
+            x_start = float(cfg.sign_roi_x_m)
+            span = x_start - x_stop
+            if span > 0.0:
+                ratio = (st.stop_sign_slowdown_x - x_stop) / span
+                if ratio < 0.0:
+                    ratio = 0.0
+                elif ratio > 1.0:
+                    ratio = 1.0
+            else:
+                ratio = 0.0
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_CHANGE,
+                reason=LONGITUDINAL_REASON_STOP_SIGN,
+                highway_mode=st.highway_mode,
+                target_speed=float(cfg.cruise_target_speed) * ratio,
             )
 
         if st.crosswalk_zone_slowdown_active or st.crosswalk_sign_slowdown_active:

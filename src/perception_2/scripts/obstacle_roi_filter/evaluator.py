@@ -27,6 +27,7 @@ class EvaluationResult:
     car_s: Optional[float]
     lane_change_hit: bool
     stop_sign_hit: bool
+    stop_sign_min_x: Optional[float]
     traffic_light_hit: bool
     crosswalk_hit: bool
     crosswalk_release_s: Optional[float]
@@ -144,6 +145,7 @@ def evaluate_detections(
 
     lane_change_hit = False
     stop_sign_hit = False
+    stop_sign_min_x: Optional[float] = None
     traffic_light_hit = False
     crosswalk_hit = False
     park_hit = False
@@ -219,6 +221,8 @@ def evaluate_detections(
         if class_id in stop_ids and sign_rect_hit:
             stop_sign_hit = True
             event_hit = True
+            if stop_sign_min_x is None or x < stop_sign_min_x:
+                stop_sign_min_x = x
 
         if class_id in lights_ids and lights_rect_hit:
             traffic_light_hit = True
@@ -309,6 +313,7 @@ def evaluate_detections(
         car_s=float(s_car) if s_car is not None else None,
         lane_change_hit=lane_change_hit,
         stop_sign_hit=stop_sign_hit,
+        stop_sign_min_x=stop_sign_min_x,
         traffic_light_hit=traffic_light_hit,
         crosswalk_hit=crosswalk_hit,
         crosswalk_release_s=(
