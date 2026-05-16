@@ -22,7 +22,7 @@ bfmc_parking_orchestrator:
     park_out_path_mode: shifted_default_path
     use_path_based_park_in: true
     use_hardcoded_park_in: false
-    use_hardcoded_park_out: false
+    use_hardcoded_park_out: true
     parking_goal_stop_dist: 0.03
     path_park_out_timeout_sec: 8.0
 
@@ -156,7 +156,7 @@ bfmc_parking_orchestrator:
 
     # park-out 후 기존 주행 path 방향으로 yaw를 맞춘 뒤 parking mode를 종료한다.
     # path 기반 park-out은 생성한 출차 path의 마지막 yaw를 우선 사용한다.
-    use_park_out_final_align: true
+    use_park_out_final_align: false
     park_out_final_target_yaw: 0.0
     park_out_final_steer_deg: 25.0
     park_out_final_speed: 10.0
