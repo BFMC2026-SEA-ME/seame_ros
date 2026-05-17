@@ -173,6 +173,9 @@ class BfmcParkingOrchestrator(Node):
             "path_park_out_timeout_sec": 5.0,
             "use_path_based_park_in": True,
             "use_hardcoded_park_in": False,
+            # If true, exit parking mode after park-in/alignment without park-out.
+            "skip_park_out": False,
+            "skip_park_out_wait_sec": 0.0,
             "use_hardcoded_park_out": True,
             "sign_topic": "/parking/sign",
             "map_pose_topic": "/global_pose",
@@ -399,6 +402,10 @@ class BfmcParkingOrchestrator(Node):
         )
         self.use_path_based_park_in = bool(self.get_parameter("use_path_based_park_in").value)
         self.use_hardcoded_park_in = bool(self.get_parameter("use_hardcoded_park_in").value)
+        self.skip_park_out = bool(self.get_parameter("skip_park_out").value)
+        self.skip_park_out_wait_sec = float(
+            self.get_parameter("skip_park_out_wait_sec").value
+        )
         self.use_hardcoded_park_out = bool(self.get_parameter("use_hardcoded_park_out").value)
         self.sign_stop_sec = float(self.get_parameter("sign_stop_sec").value)
         self.forward_reach_dist = float(self.get_parameter("forward_reach_dist").value)
@@ -1399,9 +1406,13 @@ class BfmcParkingOrchestrator(Node):
         )
         if self._maybe_start_park_in_imu_yaw_align():
             return
-        self._begin_wait_park_out()
+        self._on_park_in_imu_yaw_align_complete()
 
     def _begin_wait_park_out(self):
+        if self.skip_park_out:
+            self._begin_skip_park_out_wait()
+            return
+
         self.state = State.WAIT_PARK_OUT
         self._set_parking_maneuver_active(False)
         self.control_pause_pub.publish(Bool(data=True))
@@ -1416,6 +1427,37 @@ class BfmcParkingOrchestrator(Node):
             self._start_park_out()
 
         self._schedule_once(self.park_in_to_park_out_wait_sec, _start_out)
+
+    def _begin_skip_park_out_wait(self):
+        wait_sec = max(0.0, float(self.skip_park_out_wait_sec))
+        if wait_sec <= 0.0:
+            self._skip_park_out_and_finish()
+            return
+
+        self.state = State.WAIT_PARK_OUT
+        self._set_parking_maneuver_active(False)
+        self.control_pause_pub.publish(Bool(data=True))
+        self._brake()
+        self.publish_stop_speed()
+        self.park_in_goal_abs = None
+        self.get_logger().info(
+            f"skip_park_out=true -> hold {wait_sec:.1f}s before default mode"
+        )
+        self._schedule_once(wait_sec, self._skip_park_out_and_finish)
+
+    def _skip_park_out_and_finish(self):
+        self.path_park_out_start_time = None
+        self.park_out_goal_abs = None
+        self.park_out_target_yaw = None
+        self._active_maneuver_path = None
+        self._active_maneuver_yaws = None
+        self._set_parking_maneuver_active(False)
+        self.publish_stop_speed()
+        self._brake()
+        self.get_logger().info(
+            "skip_park_out=true -> bypass park OUT and exit parking mode"
+        )
+        self.finish_mission(publish_stop=False)
 
     def _path_park_in_timed_out(self) -> bool:
         if not self.path_park_in_timeout_hardcoded_park_out:
@@ -1456,6 +1498,14 @@ class BfmcParkingOrchestrator(Node):
         self.control_pause_pub.publish(Bool(data=True))
         self._brake()
         dist_text = "unknown" if dist is None else f"{dist:.3f}"
+        if self.skip_park_out:
+            self.get_logger().warn(
+                f"Path-based park IN timeout after {elapsed:.1f}s "
+                f"(goal_dist={dist_text}, side={self.parking_side}) -> skip park OUT"
+            )
+            self._skip_park_out_and_finish()
+            return
+
         self.get_logger().warn(
             f"Path-based park IN timeout after {elapsed:.1f}s "
             f"(goal_dist={dist_text}, side={self.parking_side}) -> fallback hardcoded park OUT"
@@ -1510,7 +1560,7 @@ class BfmcParkingOrchestrator(Node):
         return True
 
     def _on_park_in_imu_yaw_align_complete(self):
-        self.get_logger().info("Park-in IMU yaw align complete")
+        self.get_logger().info("Park-in alignment stage complete")
         if self.park_in_imu_yaw_align_post_steps and self.park_in_goal_abs is not None:
             goal_x, goal_y = self.park_in_goal_abs
             dist = self._distance_to_point(goal_x, goal_y, use_euclidean=True)
@@ -1529,6 +1579,7 @@ class BfmcParkingOrchestrator(Node):
             self.get_logger().info(
                 f"Run post yaw-align move to parking target: "
                 f"target=({goal_x:.4f}, {goal_y:.4f}), "
+                f"dist={'unknown' if dist is None else f'{dist:.3f}'}, "
                 f"steer={steer_deg:.1f}, speed={speed_mps:.1f}"
             )
             self._run_until_point(
@@ -1544,6 +1595,9 @@ class BfmcParkingOrchestrator(Node):
         self._begin_wait_park_out()
 
     def _start_park_out(self):
+        if self.skip_park_out:
+            self._skip_park_out_and_finish()
+            return
         if not self.use_hardcoded_park_out:
             self._start_path_based_park_out()
             return

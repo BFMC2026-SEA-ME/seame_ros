@@ -22,7 +22,12 @@ bfmc_parking_orchestrator:
     park_out_path_mode: shifted_default_path
     use_path_based_park_in: true
     use_hardcoded_park_in: false
-    use_hardcoded_park_out: true
+    # true면 park-in/yaw-align 완료 후 hardcoded/path park-out을 모두 생략하고 default mode로 복귀.
+    skip_park_out: true
+    # skip_park_out=true일 때 default mode 복귀 전 정지 유지 시간.
+    skip_park_out_wait_sec: 2.0
+    # skip_park_out=false일 때만 의미 있음. false면 path 기반 park-out, true면 hardcoded park-out.
+    use_hardcoded_park_out: false
     parking_goal_stop_dist: 0.03
     path_park_out_timeout_sec: 8.0
 
@@ -132,7 +137,7 @@ bfmc_parking_orchestrator:
     # lab 설정과 동일: 보정 방향이 반대면 1.0으로 바꿔 튜닝한다.
     park_in_imu_yaw_align_reverse_steer_sign: -1.0
     park_in_imu_yaw_align_post_steps: [0.0, -10.0, 1.0]
-    park_in_imu_yaw_align_target_drive_max_sec: 2.0
+    park_in_imu_yaw_align_target_drive_max_sec: 4.0
 
     # ============================================================
     # 7. 하드코딩 park-out fallback 시퀀스
