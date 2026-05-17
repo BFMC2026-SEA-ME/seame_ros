@@ -431,7 +431,7 @@ private:
       create_publisher<seame_msgs::msg::LongitudinalCommand>("/longitudinal_cmd", low_latency_qos);
 
     if (publish_detection_event_topic_) {
-      detection_event_pub_ = create_publisher<std_msgs::msg::String>(detection_event_topic_, rclcpp::QoS(10));
+      detection_event_pub_ = create_publisher<std_msgs::msg::String>(detection_event_topic_, low_latency_qos);
     }
 
     locked_obstacle_state_pub_ =

@@ -205,7 +205,7 @@ class Dl3StatusMonitor(Node):
             self.create_subscription(OccupancyGrid, "/map", self._on_map, map_qos),
             self.create_subscription(String, "/traffic_color", self._on_traffic_raw, low_latency_qos),
             self.create_subscription(Int32, "/traffic_color_nearest", self._on_traffic_nearest, low_latency_qos),
-            self.create_subscription(String, "/obstacle_roi/event_xy", self._on_roi_event, reliable_qos),
+            self.create_subscription(String, "/obstacle_roi/event_xy", self._on_roi_event, low_latency_qos),
             self.create_subscription(Bool, "/parking/sign", self._on_parking_sign, latched_qos),
             self.create_subscription(Int8, "/parking/target_slot", self._on_parking_target_slot, latched_qos),
             self.create_subscription(

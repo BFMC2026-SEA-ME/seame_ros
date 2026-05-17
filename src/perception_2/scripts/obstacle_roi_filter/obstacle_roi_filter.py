@@ -332,7 +332,7 @@ class ObstacleRoiFilter(Node):
             else None
         )
         self.detection_event_pub = (
-            self.create_publisher(String, self.detection_event_topic, 10)
+            self.create_publisher(String, self.detection_event_topic, low_latency_qos)
             if self.publish_detection_event_topic
             else None
         )
