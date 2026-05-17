@@ -89,14 +89,19 @@ class SimpleParkingOrchestrator(Node):
         self._active_maneuver_path: Optional[List[Tuple[float, float]]] = None
         self._active_maneuver_yaws: Optional[List[float]] = None
 
+        low_latency_qos = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+        )
+
         self.create_subscription(Bool, self.sign_topic, self.on_sign, 10)
-        self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
-        self.create_subscription(Odometry, self.odom_topic, self.on_odom, 10)
+        self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, low_latency_qos)
+        self.create_subscription(Odometry, self.odom_topic, self.on_odom, low_latency_qos)
         self.create_subscription(String, self.detection_topic, self.on_detection, 10)
         self.create_subscription(String, self.detection_detail_topic, self.on_detection_detail, 10)
 
         self.longitudinal_cmd_pub = self.create_publisher(
-            LongitudinalCommand, self.longitudinal_cmd_topic, 10
+            LongitudinalCommand, self.longitudinal_cmd_topic, low_latency_qos
         )
         self.control_pause_pub = self.create_publisher(Bool, self.control_pause_topic, 10)
         self.mode_enter_pub = self.create_publisher(Bool, self.parking_mode_enter_topic, 10)

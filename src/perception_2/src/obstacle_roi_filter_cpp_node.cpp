@@ -386,6 +386,7 @@ private:
     using std::placeholders::_1;
 
     const auto sensor_qos = rclcpp::SensorDataQoS();
+    const auto low_latency_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
     detections_sub_ = create_subscription<vision_msgs::msg::Detection3DArray>(
       detections_topic_, sensor_qos, std::bind(&ObstacleRoiFilterCpp::onDetections, this, _1));
 
@@ -394,10 +395,10 @@ private:
       std::bind(&ObstacleRoiFilterCpp::onPath, this, _1));
 
     pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
-      pf_pose_topic_, rclcpp::QoS(50), std::bind(&ObstacleRoiFilterCpp::onPose, this, _1));
+      pf_pose_topic_, low_latency_qos, std::bind(&ObstacleRoiFilterCpp::onPose, this, _1));
 
     traffic_color_sub_ = create_subscription<std_msgs::msg::Int32>(
-      traffic_color_topic_, rclcpp::QoS(10), std::bind(&ObstacleRoiFilterCpp::onTrafficColor, this, _1));
+      traffic_color_topic_, low_latency_qos, std::bind(&ObstacleRoiFilterCpp::onTrafficColor, this, _1));
 
     zone_states_sub_ = create_subscription<seame_msgs::msg::ZoneStates>(
       zone_states_topic_, rclcpp::QoS(10), std::bind(&ObstacleRoiFilterCpp::onZoneStates, this, _1));
@@ -427,7 +428,7 @@ private:
       });
 
     longitudinal_cmd_pub_ =
-      create_publisher<seame_msgs::msg::LongitudinalCommand>("/longitudinal_cmd", rclcpp::QoS(10));
+      create_publisher<seame_msgs::msg::LongitudinalCommand>("/longitudinal_cmd", low_latency_qos);
 
     if (publish_detection_event_topic_) {
       detection_event_pub_ = create_publisher<std_msgs::msg::String>(detection_event_topic_, rclcpp::QoS(10));

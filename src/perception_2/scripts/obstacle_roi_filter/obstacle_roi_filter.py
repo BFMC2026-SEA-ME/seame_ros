@@ -234,6 +234,11 @@ class ObstacleRoiFilter(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
+        low_latency_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+        )
         reference_topic = str(self.blocking_reference_path_topic).strip()
         if reference_topic:
             self.create_subscription(
@@ -290,13 +295,13 @@ class ObstacleRoiFilter(Node):
                     throttle_duration_sec=2.0,
                 )
         self.create_subscription(
-            PoseStamped, self.pf_pose_topic, self._pf_pose_cb, 10
+            PoseStamped, self.pf_pose_topic, self._pf_pose_cb, low_latency_qos
         )
         self.create_subscription(
-            Int32, self.traffic_color_topic, self._traffic_color_cb, 10
+            Int32, self.traffic_color_topic, self._traffic_color_cb, low_latency_qos
         )
         self.create_subscription(
-            Detection3DArray, self.detections_topic, self._detections_cb, 10
+            Detection3DArray, self.detections_topic, self._detections_cb, low_latency_qos
         )
         # Phase 1 tracking feature flag: subscribe to tracked_objects when enabled.
         # tracking_node (perception_2/tracking_node)가 발행. flag OFF면 구독 생성도 skip.
@@ -313,7 +318,7 @@ class ObstacleRoiFilter(Node):
             )
 
         self.longitudinal_cmd_pub = self.create_publisher(
-            LongitudinalCommand, self.longitudinal_cmd_topic, 10
+            LongitudinalCommand, self.longitudinal_cmd_topic, low_latency_qos
         )
         self.debug_pub = (
             self.create_publisher(String, self.debug_topic, 10)

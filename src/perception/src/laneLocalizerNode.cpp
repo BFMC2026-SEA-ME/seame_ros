@@ -2052,7 +2052,7 @@ public:
     }
 
     global_pose_stamped_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
-      cfg_.global_pose_stamped_topic, 10);
+      cfg_.global_pose_stamped_topic, rclcpp::QoS(rclcpp::KeepLast(1)).best_effort());
     if (cfg_.publish_visual_debug_topics) {
       raw_pose_pub_ = this->create_publisher<geometry_msgs::msg::PoseStamped>(
         "/global_pose_pf_raw", 10);

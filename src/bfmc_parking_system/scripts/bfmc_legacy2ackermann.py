@@ -5,6 +5,7 @@ import math
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 
 from std_msgs.msg import String
 from ackermann_msgs.msg import AckermannDriveStamped
@@ -32,8 +33,14 @@ class BfmcLegacyToAckermann(Node):
         self._latest_steer_input = 0.0
         self._last_cmd_time = self.get_clock().now()
 
+        low_latency_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+        )
+
         self.sub = self.create_subscription(String, self.input_topic, self._on_legacy_command, 20)
-        self.pub = self.create_publisher(AckermannDriveStamped, self.output_topic, 20)
+        self.pub = self.create_publisher(AckermannDriveStamped, self.output_topic, low_latency_qos)
 
         period = 1.0 / max(1.0, self.publish_rate_hz)
         self.timer = self.create_timer(period, self._on_timer)

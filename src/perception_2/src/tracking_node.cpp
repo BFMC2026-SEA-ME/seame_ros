@@ -92,7 +92,7 @@ public:
     // ROS I/O.
     sub_ = create_subscription<vision_msgs::msg::Detection3DArray>(
       detections_topic_,
-      rclcpp::QoS(10),
+      rclcpp::QoS(rclcpp::KeepLast(1)).best_effort(),
       std::bind(&TrackingNode::on_detections, this, std::placeholders::_1));
 
     pub_ = create_publisher<seame_msgs::msg::TrackedObjectArray>(

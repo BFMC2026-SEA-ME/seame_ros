@@ -122,6 +122,7 @@ public:
       cfg_.max_base_z_m);
 
     auto qos_sensor = rclcpp::QoS(rclcpp::KeepLast(5)).best_effort();
+    auto low_latency_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
 
     sub_rgb_ = create_subscription<RgbMsg>(
       cfg_.rgb_topic,
@@ -141,7 +142,7 @@ public:
     }
     if (cfg_.publish_detections_msg) {
       det_msg_pub_ = create_publisher<vision_msgs::msg::Detection3DArray>(
-        cfg_.detections_msg_topic, 10);
+        cfg_.detections_msg_topic, low_latency_qos);
     }
     if (cfg_.publish_detections_map || cfg_.publish_detections_map_xy) {
       tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());

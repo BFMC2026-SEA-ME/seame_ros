@@ -71,8 +71,8 @@ GlobalControlNode::GlobalControlNode()
   }
 
   auto path_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
-  auto pose_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
-  auto cmd_qos  = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
+  auto low_latency_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
+  auto state_qos = rclcpp::QoS(rclcpp::KeepLast(10));      // reliable
   auto lane_qos = rclcpp::SensorDataQoS();
 
   path_sub_ = create_subscription<nav_msgs::msg::Path>(
@@ -80,7 +80,7 @@ GlobalControlNode::GlobalControlNode()
     std::bind(&GlobalControlNode::on_path, this, std::placeholders::_1));
 
   pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
-    pose_topic_, pose_qos,
+    pose_topic_, low_latency_qos,
     std::bind(&GlobalControlNode::on_pose, this, std::placeholders::_1));
 
   odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
@@ -95,26 +95,26 @@ GlobalControlNode::GlobalControlNode()
     std::bind(&GlobalControlNode::on_centerline, this, std::placeholders::_1));
 
   longitudinal_cmd_sub_ = create_subscription<seame_msgs::msg::LongitudinalCommand>(
-    longitudinal_cmd_topic_, cmd_qos,
+    longitudinal_cmd_topic_, low_latency_qos,
     std::bind(&GlobalControlNode::on_longitudinal_cmd, this, std::placeholders::_1));
   // [SEAME_PATCH parking_cmd_split] parking 전용 longitudinal 구독.
   parking_longitudinal_cmd_sub_ = create_subscription<seame_msgs::msg::LongitudinalCommand>(
-    parking_longitudinal_cmd_topic_, cmd_qos,
+    parking_longitudinal_cmd_topic_, low_latency_qos,
     std::bind(&GlobalControlNode::on_parking_longitudinal_cmd, this, std::placeholders::_1));
   pause_sub_ = create_subscription<std_msgs::msg::Bool>(
-    pause_topic_, cmd_qos,
+    pause_topic_, state_qos,
     std::bind(&GlobalControlNode::on_external_pause, this, std::placeholders::_1));
   parking_mode_enter_sub_ = create_subscription<std_msgs::msg::Bool>(
-    parking_mode_enter_topic_, cmd_qos,
+    parking_mode_enter_topic_, state_qos,
     std::bind(&GlobalControlNode::on_parking_mode_enter, this, std::placeholders::_1));
   parking_mode_exit_sub_ = create_subscription<std_msgs::msg::Bool>(
-    parking_mode_exit_topic_, cmd_qos,
+    parking_mode_exit_topic_, state_qos,
     std::bind(&GlobalControlNode::on_parking_mode_exit, this, std::placeholders::_1));
   parking_maneuver_active_sub_ = create_subscription<std_msgs::msg::Bool>(
-    parking_maneuver_active_topic_, cmd_qos,
+    parking_maneuver_active_topic_, state_qos,
     std::bind(&GlobalControlNode::on_parking_maneuver_active, this, std::placeholders::_1));
 
-  cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, cmd_qos);
+  cmd_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(cmd_topic_, low_latency_qos);
 
   if (publish_markers_) {
     target_marker_pub_ =

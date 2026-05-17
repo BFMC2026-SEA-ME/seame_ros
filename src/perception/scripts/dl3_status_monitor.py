@@ -154,6 +154,7 @@ class Dl3StatusMonitor(Node):
         self.parking_legacy_summary = ""
 
         sensor_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
+        low_latency_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         reliable_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
         map_qos = QoSProfile(
             depth=1,
@@ -197,13 +198,13 @@ class Dl3StatusMonitor(Node):
             self.create_subscription(Imu, "/Imu", self._on_imu, sensor_qos),
             self.create_subscription(TwistWithCovarianceStamped, "/wheel_twist", self._on_wheel_twist, sensor_qos),
             self.create_subscription(Odometry, "/odometry/filtered", self._on_odom, sensor_qos),
-            self.create_subscription(PoseStamped, "/global_pose", self._on_global_pose, reliable_qos),
+            self.create_subscription(PoseStamped, "/global_pose", self._on_global_pose, low_latency_qos),
             self.create_subscription(Path, "/control_path", self._on_control_path, reliable_qos),
             self.create_subscription(Path, "/global_path", self._on_global_path, reliable_qos),
-            self.create_subscription(AckermannDriveStamped, "/ackermann_cmd", self._on_cmd, reliable_qos),
+            self.create_subscription(AckermannDriveStamped, "/ackermann_cmd", self._on_cmd, low_latency_qos),
             self.create_subscription(OccupancyGrid, "/map", self._on_map, map_qos),
-            self.create_subscription(String, "/traffic_color", self._on_traffic_raw, reliable_qos),
-            self.create_subscription(Int32, "/traffic_color_nearest", self._on_traffic_nearest, reliable_qos),
+            self.create_subscription(String, "/traffic_color", self._on_traffic_raw, low_latency_qos),
+            self.create_subscription(Int32, "/traffic_color_nearest", self._on_traffic_nearest, low_latency_qos),
             self.create_subscription(String, "/obstacle_roi/event_xy", self._on_roi_event, reliable_qos),
             self.create_subscription(Bool, "/parking/sign", self._on_parking_sign, latched_qos),
             self.create_subscription(Int8, "/parking/target_slot", self._on_parking_target_slot, latched_qos),
@@ -231,7 +232,7 @@ class Dl3StatusMonitor(Node):
                     Detection3DArray,
                     "/yolo/detections",
                     self._on_yolo_detections,
-                    reliable_qos,
+                    low_latency_qos,
                 )
             )
         if LongitudinalCommand is not None:
@@ -240,13 +241,13 @@ class Dl3StatusMonitor(Node):
                     LongitudinalCommand,
                     "/longitudinal_cmd",
                     self._on_longitudinal_cmd,
-                    reliable_qos,
+                    low_latency_qos,
                 ),
                 self.create_subscription(
                     LongitudinalCommand,
                     "/longitudinal_cmd/parking",
                     self._on_parking_longitudinal_cmd,
-                    reliable_qos,
+                    low_latency_qos,
                 ),
             ])
         if ObstacleState is not None:

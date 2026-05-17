@@ -7,6 +7,7 @@ import json
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 
 from geometry_msgs.msg import PoseStamped
 from std_msgs.msg import Int32, String
@@ -38,15 +39,20 @@ class TrafficLightSelector(Node):
 
         self._pf_pose = None
         self._signal_cache = {}
+        low_latency_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+        )
 
         self.create_subscription(
-            String, self.raw_traffic_topic, self._raw_traffic_cb, 20
+            String, self.raw_traffic_topic, self._raw_traffic_cb, low_latency_qos
         )
         self.create_subscription(
-            PoseStamped, self.pf_pose_topic, self._pf_pose_cb, 20
+            PoseStamped, self.pf_pose_topic, self._pf_pose_cb, low_latency_qos
         )
         self.nearest_color_pub = self.create_publisher(
-            Int32, self.nearest_color_topic, 10
+            Int32, self.nearest_color_topic, low_latency_qos
         )
 
         self.timer = self.create_timer(

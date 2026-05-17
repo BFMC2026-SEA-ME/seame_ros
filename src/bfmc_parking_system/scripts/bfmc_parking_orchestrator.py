@@ -89,6 +89,11 @@ class BfmcParkingOrchestrator(Node):
             history=HistoryPolicy.KEEP_LAST,
             reliability=ReliabilityPolicy.BEST_EFFORT,
         )
+        low_latency_qos = QoSProfile(
+            depth=1,
+            history=HistoryPolicy.KEEP_LAST,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+        )
         path_qos = QoSProfile(
             depth=1,
             history=HistoryPolicy.KEEP_LAST,
@@ -96,7 +101,7 @@ class BfmcParkingOrchestrator(Node):
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
         self.create_subscription(Bool, self.sign_topic, self.on_sign, parking_sign_qos)
-        self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, 10)
+        self.create_subscription(PoseStamped, self.map_pose_topic, self.on_map_pose, low_latency_qos)
         self.create_subscription(Odometry, self.odom_topic, self.on_odom, odom_qos)
         # /parking/target_slot (Int8, 0..10) — 0은 현재 target 무효화.
         # latched (TRANSIENT_LOCAL) 로 받아 parking 진입 전 target 갱신을 허용한다.
@@ -105,7 +110,7 @@ class BfmcParkingOrchestrator(Node):
         )
 
         self.longitudinal_cmd_pub = self.create_publisher(
-            LongitudinalCommand, self.longitudinal_cmd_topic, 10
+            LongitudinalCommand, self.longitudinal_cmd_topic, low_latency_qos
         )
         self.control_pause_pub = self.create_publisher(Bool, self.control_pause_topic, 10)
         self.mode_enter_pub = self.create_publisher(
