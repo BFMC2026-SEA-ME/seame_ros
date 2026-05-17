@@ -10,14 +10,20 @@ global_planning_node:
     # Highway zone (path 기반 fallback). 비어 있으면 in_highway_zone은 항상 false →
     # highway_mode은 표지판 감지에만 의존 (현재 동작 유지). 실제 highway 구간 node ID
     # 쌍을 채우면 표지판 감지 실패 시에도 zone rising/falling edge로 자동 ON/OFF.
-    highway_node_ranges: "444 462 483 501 464 482 502 520"
+
+    # 체크완료 
+    highway_node_ranges: "445 462 483 501 464 481 502 520"
 
     # TUNNEL/FOG/RAMP zone (pose-based event). lane_change_node_ranges 와 동일 포맷
     # ("<id1_start> <id1_end> <id2_start> <id2_end> ..."). 빈 값이면 해당 zone Bool
     # 이 항상 false → obstacle_roi_filter 가 /obstacle_roi/event_xy 에 발행 안 함.
     # 실측 후 채울 것. 책임 경계: 판정=global_planning, 발행=obstacle_roi_filter.
     tunnel_node_ranges: "155 160 169 173"
-    fog_node_ranges:    "115 116 127 128"
+
+    # fog 체크완료 
+    fog_node_ranges:    "115 116 127 129"   
+
+    # ramp 체크완료 
     ramp_node_ranges:   "430 435 412 417"
     # crosswalk / parking 은 pose-based box 평가. 각 box = [x1, y1, x2, y2] (대각 두 꼭짓점, 순서 무관, map frame).
     # 브래킷/콤마/세미콜론/공백 모두 separator. 빈 값이면 in_crosswalk_zone 항상 false.
