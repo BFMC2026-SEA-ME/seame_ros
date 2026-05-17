@@ -109,10 +109,10 @@ obstacle_roi_filter:
     crosswalk_sign_detection_s_max_m: 0.8
     highway_enter_sign_detection_s_max_m: 1.0
     highway_exit_sign_detection_s_max_m: 1.0
-    generic_sign_detection_s_max_m: 1.0
+    generic_sign_detection_s_max_m: 1.2
     sign_detection_d_half_m: 0.8
     # Stop sign action gate (s 기준). detection 과 분리된 행동 거리.
-    stop_sign_slowdown_start_s_m: 0.85
+    stop_sign_slowdown_start_s_m: 1.0
     stop_sign_stop_s_m: 0.55
 
     parking_zone_target_speed: 20.0
