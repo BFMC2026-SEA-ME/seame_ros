@@ -139,6 +139,12 @@ class ObstacleRoiFilter(Node):
         self.detections_timeout_sec = self.cfg.detections_timeout_sec
         self.publish_rate_hz = self.cfg.publish_rate_hz
 
+        # Traffic color Unknown(-1) hold: keep the last valid color for up to
+        # _traffic_color_unknown_hold_ns nanoseconds (1.0s) to absorb short
+        # HSV classification flicker. After that, reset internal color to -1.
+        self._traffic_color_last_valid_ns: Optional[int] = None
+        self._traffic_color_unknown_hold_ns = int(1.0 * 1e9)
+
         # --- runtime state ---
         self._global_path = None
         self._last_global_ns = 0
@@ -1281,14 +1287,30 @@ class ObstacleRoiFilter(Node):
         return best_pose
 
     def _traffic_color_cb(self, msg: Int32):
+        now_ns = self.get_clock().now().nanoseconds
         color = int(msg.data)
-        if color not in (0, 1, 2):
-            self.get_logger().warn(
-                f"Ignoring invalid traffic color '{color}' from {self.traffic_color_topic}. Expected 0/1/2.",
-                throttle_duration_sec=2.0,
-            )
+
+        if color in (0, 1, 2):
+            self.state.set_traffic_light_color(color)
+            self._traffic_color_last_valid_ns = now_ns
             return
-        self.state.set_traffic_light_color(color)
+
+        if color == -1:
+            # Hold the previous valid color for up to 1s to ride out short HSV
+            # flicker. After the hold window, treat it as a real Unknown reset.
+            if (
+                self._traffic_color_last_valid_ns is not None
+                and (now_ns - self._traffic_color_last_valid_ns)
+                <= self._traffic_color_unknown_hold_ns
+            ):
+                return
+            self.state.set_traffic_light_color(-1)
+            return
+
+        self.get_logger().warn(
+            f"Ignoring invalid traffic color '{color}' from {self.traffic_color_topic}. Expected -1/0/1/2.",
+            throttle_duration_sec=2.0,
+        )
 
     def _global_path_cb(self, msg: Path):
         new_cache = build_path_cache(msg, self.cfg.resample_ds)

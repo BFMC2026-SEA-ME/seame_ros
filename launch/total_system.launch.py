@@ -3,8 +3,10 @@
 total_system: dl3_global_follow + perception_2/sim.launch.py 통합본.
 
 DL 차선 (C++ TensorRT BiSeNet 직접 투영 → PF) + planning + control + EKF 에 더해
-perception_2 의 obj_detect (TRT YOLO) / obstacle_roi_filter / traffic_light_selector
-까지 한 launch 로 띄운다. perception_2/sim.launch.py 는 별도 실행할 필요 없음.
+perception_2 의 obj_detect (TRT YOLO) / obstacle_roi_filter 까지 한 launch 로 띄운다.
+신호등 색은 obj_detect 가 HSV 분류 후 /traffic_color_perception 로 직접 publish 하고
+obstacle_roi_filter 가 이 토픽을 구독한다 (traffic_light_selector 사용 안 함).
+perception_2/sim.launch.py 는 별도 실행할 필요 없음.
 
 GPU 메모리 충돌 회피를 위해 obj_detect 는 BiSeNet TRT 로드 완료 이후(default 10s) 시작.
 
@@ -58,7 +60,13 @@ def _create_obj_detect_node(context, yolo_params):
 
     parameters = [
         yolo_params_file,
-        {'use_sim_time': LaunchConfiguration('use_sim_time')},
+        {
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+            # Phase 1: perception 노드가 HSV 로 분류한 신호등 색을 별도 토픽으로 publish.
+            # selector 와 토픽을 겹치지 않게 /traffic_color_perception 으로 둔다.
+            'publish_traffic_color': True,
+            'traffic_color_topic': '/traffic_color_perception',
+        },
     ]
 
     if engine_path:
@@ -182,7 +190,14 @@ def _build_runtime_nodes(
         "lane_change_params_file"
     ).perform(context)
     crosswalk_zone_boxes = _read_crosswalk_zone_boxes(lane_change_yaml_path)
-    roi_filter_overrides = {"use_sim_time": use_sim_time}
+    roi_filter_overrides = {
+        "use_sim_time": use_sim_time,
+        # Phase 2: obstacle filter 가 perception 노드의 HSV 분류 색을 직접 구독한다.
+        # selector 의 /traffic_color_nearest 가 아니라 obj_detect 의
+        # /traffic_color_perception 을 사용. selector 는 launch 에 남아 있지만
+        # 이 토픽으로 색을 받지 않는다.
+        "traffic_color_topic": "/traffic_color_perception",
+    }
     if crosswalk_zone_boxes:
         roi_filter_overrides["crosswalk_zone_boxes"] = crosswalk_zone_boxes
 
@@ -292,20 +307,6 @@ def _build_runtime_nodes(
         emulate_tty=True,
     )
 
-    traffic_light_selector = Node(
-        package="perception_2",
-        executable="traffic_light_selector.py",
-        name="traffic_light_selector",
-        parameters=[{
-            "raw_traffic_topic": "/traffic_color",
-            "nearest_color_topic": "/traffic_color_nearest",
-            "pf_pose_topic": "/global_pose",
-            "use_sim_time": use_sim_time,
-        }],
-        output="screen",
-        emulate_tty=True,
-    )
-
     # tracking_node 는 sim.launch.py 와 동일하게 미실행 (use_tracked_objects=false 운용).
     # 활성화 시: tracking_sim.yaml 정의 후 Node 생성 + on_start 리스트에 TimerAction 추가.
     # ──────────────────────────────────────────────────────────────────────────
@@ -330,9 +331,6 @@ def _build_runtime_nodes(
     )
     obstacle_roi_filter_start_delay = float(
         LaunchConfiguration("obstacle_roi_filter_start_delay").perform(context)
-    )
-    traffic_light_selector_start_delay = float(
-        LaunchConfiguration("traffic_light_selector_start_delay").perform(context)
     )
     obj_detect_start_delay = float(
         LaunchConfiguration("obj_detect_start_delay").perform(context)
@@ -371,10 +369,6 @@ def _build_runtime_nodes(
                 TimerAction(
                     period=obstacle_roi_filter_start_delay,
                     actions=[obstacle_roi_filter],
-                ),
-                TimerAction(
-                    period=traffic_light_selector_start_delay,
-                    actions=[traffic_light_selector],
                 ),
                 # obj_detect (TRT YOLO) 는 BiSeNet 로드 완료 후 시작 — GPU 메모리 충돌 회피.
                 TimerAction(
@@ -554,11 +548,6 @@ def generate_launch_description() -> LaunchDescription:
             "obstacle_roi_filter_start_delay",
             default_value="7.0",
             description="obstacle_roi_filter 시작 딜레이 [s] — PF·planning 직후",
-        ),
-        DeclareLaunchArgument(
-            "traffic_light_selector_start_delay",
-            default_value="7.0",
-            description="traffic_light_selector 시작 딜레이 [s] — /global_pose 의존",
         ),
         DeclareLaunchArgument(
             "obj_detect_start_delay",

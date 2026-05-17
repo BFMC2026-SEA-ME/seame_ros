@@ -70,6 +70,15 @@ struct YoloFusionConfig
   double rough_depth_roi_ratio{0.5};
   double rough_depth_lower_percentile{0.30};
   double mask_depth_margin_m{0.0};
+
+  // Traffic light color classification (HSV-based) published per processed frame.
+  // Default off so non-target launches do not collide with the legacy selector.
+  bool publish_traffic_color{false};
+  std::string traffic_color_topic{"/traffic_color_perception"};
+  int traffic_light_class_id{9};
+  int traffic_color_min_box_px{15};
+  double traffic_color_inner_crop_ratio{0.8};
+  double traffic_color_score_threshold{12.0};
 };
 
 YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node);

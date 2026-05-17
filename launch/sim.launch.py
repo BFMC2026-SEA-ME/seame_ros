@@ -45,7 +45,13 @@ def _create_obj_detect_node(context, yolo_params):
 
     parameters = [
         yolo_params_file,
-        {'use_sim_time': LaunchConfiguration('use_sim_time')},
+        {
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+            # Phase 1: perception 노드가 HSV 로 분류한 신호등 색을 별도 토픽으로 publish.
+            # selector 와 토픽을 겹치지 않게 /traffic_color_perception 으로 둔다.
+            'publish_traffic_color': True,
+            'traffic_color_topic': '/traffic_color_perception',
+        },
     ]
 
     if engine_path:
