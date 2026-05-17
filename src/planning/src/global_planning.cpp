@@ -22,6 +22,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <algorithm>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -507,6 +508,18 @@ public:
       declare_parameter(
         "planning_default_connector_trim_search_dist_m",
         default_connector_trim_search_dist_m_);
+    gps_start_stabilize_s_ =
+      declare_parameter("planning_gps_start_stabilize_s", gps_start_stabilize_s_);
+    gps_start_min_samples_ =
+      declare_parameter("planning_gps_start_min_samples", gps_start_min_samples_);
+    gps_start_stable_radius_m_ =
+      declare_parameter("planning_gps_start_stable_radius_m", gps_start_stable_radius_m_);
+    gps_start_node_max_dist_m_ =
+      declare_parameter("planning_gps_start_node_max_dist_m", gps_start_node_max_dist_m_);
+    gps_start_stabilize_s_ = std::clamp(gps_start_stabilize_s_, 0.2, 5.0);
+    gps_start_min_samples_ = std::max(1, gps_start_min_samples_);
+    gps_start_stable_radius_m_ = std::max(0.03, gps_start_stable_radius_m_);
+    gps_start_node_max_dist_m_ = std::max(0.0, gps_start_node_max_dist_m_);
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
@@ -859,6 +872,18 @@ private:
       load_double(
         default_connector_trim_search_dist_m_,
         {"planning_default_connector_trim_search_dist_m", "default_connector_trim_search_dist_m"});
+      load_double(
+        gps_start_stabilize_s_,
+        {"planning_gps_start_stabilize_s", "gps_start_stabilize_s"});
+      load_int(
+        gps_start_min_samples_,
+        {"planning_gps_start_min_samples", "gps_start_min_samples"});
+      load_double(
+        gps_start_stable_radius_m_,
+        {"planning_gps_start_stable_radius_m", "gps_start_stable_radius_m"});
+      load_double(
+        gps_start_node_max_dist_m_,
+        {"planning_gps_start_node_max_dist_m", "gps_start_node_max_dist_m"});
 
       graphml_path_ = resolve_repo_relative_path(config_file_, graphml_path_);
       default_path_file_ = resolve_repo_relative_path(config_file_, default_path_file_);
@@ -2025,13 +2050,137 @@ private:
     connector_offset_idx_ = 0;
   }
 
+  struct GpsStartSample
+  {
+    rclcpp::Time received_stamp;
+    double x{0.0};
+    double y{0.0};
+  };
+
+  bool find_nearest_node_id_with_distance(
+    double x,
+    double y,
+    std::string& out_id,
+    double& out_dist) const
+  {
+    out_id.clear();
+    out_dist = std::numeric_limits<double>::infinity();
+    for (const auto& kv : nodes_) {
+      const double d = dist2d(kv.second.x, kv.second.y, x, y);
+      if (d < out_dist) {
+        out_dist = d;
+        out_id = kv.first;
+      }
+    }
+    return !out_id.empty() && std::isfinite(out_dist);
+  }
+
+  void update_gps_start_node_resolution(const geometry_msgs::msg::PoseStamped& gps_pose)
+  {
+    if (!use_gps_ || gps_start_node_resolved_) {
+      return;
+    }
+
+    const rclcpp::Time received_stamp = now();
+    gps_start_samples_.push_back(GpsStartSample{
+      received_stamp,
+      gps_pose.pose.position.x,
+      gps_pose.pose.position.y});
+
+    while (!gps_start_samples_.empty()) {
+      const double age = (received_stamp - gps_start_samples_.front().received_stamp).seconds();
+      if (std::isfinite(age) && age > gps_start_stabilize_s_) {
+        gps_start_samples_.pop_front();
+      } else {
+        break;
+      }
+    }
+
+    if (gps_start_samples_.size() < static_cast<std::size_t>(gps_start_min_samples_)) {
+      return;
+    }
+
+    const double duration =
+      (gps_start_samples_.back().received_stamp -
+       gps_start_samples_.front().received_stamp).seconds();
+    if (!std::isfinite(duration) || duration < gps_start_stabilize_s_) {
+      return;
+    }
+
+    double mean_x = 0.0;
+    double mean_y = 0.0;
+    for (const auto& sample : gps_start_samples_) {
+      mean_x += sample.x;
+      mean_y += sample.y;
+    }
+    mean_x /= static_cast<double>(gps_start_samples_.size());
+    mean_y /= static_cast<double>(gps_start_samples_.size());
+
+    double max_radius = 0.0;
+    double rms_acc = 0.0;
+    for (const auto& sample : gps_start_samples_) {
+      const double d = dist2d(sample.x, sample.y, mean_x, mean_y);
+      max_radius = std::max(max_radius, d);
+      rms_acc += d * d;
+    }
+    const double rms =
+      std::sqrt(rms_acc / static_cast<double>(gps_start_samples_.size()));
+
+    if (max_radius > gps_start_stable_radius_m_) {
+      RCLCPP_INFO_THROTTLE(
+        get_logger(), *get_clock(), 1000,
+        "[플래닝] GPS 시작점 안정화 중: samples=%zu duration=%.2fs mean=(%.3f,%.3f) max_r=%.3f rms=%.3f limit=%.3f",
+        gps_start_samples_.size(), duration, mean_x, mean_y, max_radius, rms,
+        gps_start_stable_radius_m_);
+      return;
+    }
+
+    if (nodes_.empty() && !load_graph_index_only_safe(graphml_path_)) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "[플래닝] GPS 시작 노드 결정 대기: graph index unavailable");
+      return;
+    }
+
+    std::string nearest_id;
+    double nearest_dist = 0.0;
+    if (!find_nearest_node_id_with_distance(mean_x, mean_y, nearest_id, nearest_dist)) {
+      return;
+    }
+
+    if (gps_start_node_max_dist_m_ > 0.0 && nearest_dist > gps_start_node_max_dist_m_) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 1000,
+        "[플래닝] GPS 시작 노드 결정 보류: nearest=%s dist=%.3f > %.3f mean=(%.3f,%.3f)",
+        nearest_id.c_str(), nearest_dist, gps_start_node_max_dist_m_, mean_x, mean_y);
+      return;
+    }
+
+    const auto it = nodes_.find(nearest_id);
+    if (it == nodes_.end()) {
+      return;
+    }
+
+    const std::size_t sample_count = gps_start_samples_.size();
+    gps_start_node_id_ = nearest_id;
+    gps_resolved_start_pose_ = make_pose_xy(it->second.x, it->second.y);
+    gps_start_node_resolved_ = true;
+    gps_start_samples_.clear();
+
+    RCLCPP_INFO(
+      get_logger(),
+      "[플래닝] GPS 시작점 안정화 완료: node=%s node_xy=(%.3f,%.3f) mean=(%.3f,%.3f) dist=%.3f duration=%.2fs samples=%d",
+      gps_start_node_id_.c_str(), it->second.x, it->second.y,
+      mean_x, mean_y, nearest_dist, duration, static_cast<int>(sample_count));
+  }
+
   bool resolve_default_entry_start_pose(geometry_msgs::msg::PoseStamped& out_pose) const
   {
     if (use_gps_) {
-      if (!latest_gps_start_pose_.has_value()) {
+      if (!gps_start_node_resolved_ || !gps_resolved_start_pose_.has_value()) {
         return false;
       }
-      out_pose = latest_gps_start_pose_.value();
+      out_pose = gps_resolved_start_pose_.value();
       return true;
     }
 
@@ -2045,6 +2194,11 @@ private:
 
   bool resolve_default_entry_monitor_pose(geometry_msgs::msg::PoseStamped& out_pose) const
   {
+    if (has_external_start_pose_ && latest_start_pose_.has_value()) {
+      out_pose = latest_start_pose_.value();
+      return true;
+    }
+
     if (use_gps_) {
       if (!latest_gps_start_pose_.has_value()) {
         return false;
@@ -2421,7 +2575,7 @@ private:
           get_logger(),
           *get_clock(),
           3000 /*ms*/,
-          "[플래닝] GPS pose 대기 중 (%s) — 진입 커넥터 보류",
+          "[플래닝] GPS 시작 노드 안정화 대기 중 (%s) — 진입 커넥터 보류",
           gps_topic_.c_str());
       } else {
         RCLCPP_WARN(
@@ -3516,13 +3670,14 @@ private:
     gps_pose.pose.orientation.z = 0.0;
     gps_pose.pose.orientation.w = 1.0;
     latest_gps_start_pose_ = gps_pose;
+    update_gps_start_node_resolution(gps_pose);
 
     if (planning_mode_ == PlanningMode::Default) {
       // Keep re-evaluating startup entry from the latest GPS fix until the
       // localizer has published its first external start pose. This avoids
       // locking into a wrong "already near path start" decision from an early
       // stale GPS sample.
-      if (!has_external_start_pose_) {
+      if (!has_external_start_pose_ && !gps_start_node_resolved_) {
         default_connector_resolved_ = false;
       }
       if (!default_connector_resolved_) {
@@ -3941,6 +4096,10 @@ private:
   double default_start_direct_dist_m_{0.05};
   double default_connector_merge_dist_m_{0.35};
   double default_connector_trim_search_dist_m_{2.00};
+  double gps_start_stabilize_s_{2.00};
+  int gps_start_min_samples_{3};
+  double gps_start_stable_radius_m_{0.18};
+  double gps_start_node_max_dist_m_{0.60};
   bool default_connector_resolved_{false};
   bool default_connector_active_{false};
   rclcpp::Time default_connector_activation_stamp_{0, 0, RCL_ROS_TIME};
@@ -3977,6 +4136,10 @@ private:
   std::string last_planned_goal_;
   std::optional<geometry_msgs::msg::PoseStamped> latest_start_pose_;
   std::optional<geometry_msgs::msg::PoseStamped> latest_gps_start_pose_;
+  std::optional<geometry_msgs::msg::PoseStamped> gps_resolved_start_pose_;
+  std::deque<GpsStartSample> gps_start_samples_;
+  bool gps_start_node_resolved_{false};
+  std::string gps_start_node_id_;
   bool has_external_start_pose_{false};
 
   // ros

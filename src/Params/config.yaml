@@ -41,6 +41,13 @@ planning_default_start_match_dist_m: 0.30
 # 그보다 멀면 connector를 붙여 PF 초기 pose가 manual/GPS 시작점에 latch되게 한다.
 planning_default_start_direct_dist_m: 0.05
 
+# GPS 시작점은 raw XY를 바로 쓰지 않고, 짧게 안정화한 뒤 가장 가까운 GraphML 노드로 스냅한다.
+# 이렇게 해야 manual_start_node_id 입력과 같은 connector flow가 되고, GPS lateral 오차가 초기 yaw를 틀지 않는다.
+planning_gps_start_stabilize_s: 2.0
+planning_gps_start_min_samples: 3
+planning_gps_start_stable_radius_m: 0.18
+planning_gps_start_node_max_dist_m: 0.60
+
 
 
 # Parking Test

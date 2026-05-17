@@ -94,7 +94,7 @@ def _build_runtime_nodes(
         if not manual_start_node_id:
             print(
                 "\n[global_planning default mode] GPS is disabled. "
-                "Enter the start node ID (from track3.graphml)."
+                "Enter the start node ID (from track5.graphml)."
             )
             try:
                 manual_start_node_id = _prompt_node_id("  start node ID: ")
@@ -151,7 +151,7 @@ def _build_runtime_nodes(
         ],
         parameters=[{
             "use_sim_time": use_sim_time,
-            "use_gps": LaunchConfiguration("use_gps"),
+            "use_gps": LaunchConfiguration("pf_use_gps"),
             "publish_visual_debug_topics": use_rviz,
         }],
         remappings=[('/global_path', '/control_path')],
@@ -583,7 +583,12 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "use_gps",
             default_value="true",
-            description="Enable GPS-assisted localization in lane_pf_localizer",
+            description="Use GPS to resolve the initial planning start node",
+        ),
+        DeclareLaunchArgument(
+            "pf_use_gps",
+            default_value="false",
+            description="Enable continuous GPS priors in lane_pf_localizer",
         ),
         DeclareLaunchArgument(
             "planning_mode",
@@ -605,7 +610,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "planning_manual_start_node_id",
             default_value="",
-            description="track3.graphml 노드 번호로 초기 위치 지정 (use_gps=true, planning_mode=default 시 사용)",
+            description="track5.graphml 노드 번호로 초기 위치 지정 (use_gps=false, planning_mode=default 시 사용)",
         ),
         DeclareLaunchArgument(
             "lane_change_params_file",
