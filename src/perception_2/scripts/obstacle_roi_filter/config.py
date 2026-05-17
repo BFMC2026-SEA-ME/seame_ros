@@ -96,6 +96,7 @@ class ObstacleRoiFilterConfig:
     sign_roi_x_m: float = 1.2
     # x ≤ stop_sign_slowdown_stop_x_m 도달 시 STOP latch. sign_roi_x_m 와 사이에서는
     # COMMAND_CHANGE 로 선형 감속만 수행 (state_tracker.build_longitudinal_decision).
+    # Legacy 호환 변수. 새 코드는 stop_sign_stop_x_m 를 우선 사용.
     stop_sign_slowdown_stop_x_m: float = 0.5
     lights_roi_x_m: float = 0.7
     sign_roi_y_m: float = 1.6
@@ -106,6 +107,33 @@ class ObstacleRoiFilterConfig:
     # 보행자 분류 timing 확보가 어려워 분리. crosswalk_active 가 더 일찍 켜짐.
     crosswalk_sign_roi_x_m: float = 1.0
     crosswalk_sign_roi_y_m: float = 1.4
+    # ---- XY mode per-class sign ROI (split from sign_roi_x_m) ----
+    # stop / highway_enter / highway_exit / generic event sign 이 단일
+    # sign_roi_x_m 을 공유하던 구조를 분리. 기본값은 sign_roi_x_m default 와
+    # 동일 (1.2) 이지만 yaml 에서 class별로 명시해 기존 동작 호환.
+    stop_sign_roi_x_m: float = 1.2
+    highway_enter_roi_x_m: float = 1.2
+    highway_exit_roi_x_m: float = 1.2
+    generic_sign_roi_x_m: float = 1.2
+    # ---- XY mode stop action gate (separated from detection gate) ----
+    # stop_sign_roi_x_m 안쪽이면 "봤다", stop_sign_slowdown_start_x_m 안쪽이면
+    # 감속 시작, stop_sign_stop_x_m 안쪽이면 STOP latch 후보.
+    stop_sign_slowdown_start_x_m: float = 1.2
+    stop_sign_stop_x_m: float = 0.5
+    # ---- Path-based sign detection (Frenet s) ----
+    # use_path_sign_roi=True 일 때만 사용. False 면 기존 XY 경로.
+    use_path_sign_roi: bool = False
+    stop_sign_detection_s_max_m: float = 1.2
+    traffic_light_detection_s_max_m: float = 0.6
+    parking_sign_detection_s_max_m: float = 0.95
+    crosswalk_sign_detection_s_max_m: float = 0.7
+    highway_enter_sign_detection_s_max_m: float = 1.2
+    highway_exit_sign_detection_s_max_m: float = 1.2
+    generic_sign_detection_s_max_m: float = 1.2
+    sign_detection_d_half_m: float = 0.8
+    # Path mode stop action gate (separated from detection).
+    stop_sign_slowdown_start_s_m: float = 0.85
+    stop_sign_stop_s_m: float = 0.55
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
     parking_zone_target_speed: float = 20.0
@@ -387,6 +415,23 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         park_sign_roi_y_m=float(gp("park_sign_roi_y_m")),
         crosswalk_sign_roi_x_m=float(gp("crosswalk_sign_roi_x_m")),
         crosswalk_sign_roi_y_m=float(gp("crosswalk_sign_roi_y_m")),
+        stop_sign_roi_x_m=float(gp("stop_sign_roi_x_m")),
+        highway_enter_roi_x_m=float(gp("highway_enter_roi_x_m")),
+        highway_exit_roi_x_m=float(gp("highway_exit_roi_x_m")),
+        generic_sign_roi_x_m=float(gp("generic_sign_roi_x_m")),
+        stop_sign_slowdown_start_x_m=float(gp("stop_sign_slowdown_start_x_m")),
+        stop_sign_stop_x_m=float(gp("stop_sign_stop_x_m")),
+        use_path_sign_roi=bool(gp("use_path_sign_roi")),
+        stop_sign_detection_s_max_m=float(gp("stop_sign_detection_s_max_m")),
+        traffic_light_detection_s_max_m=float(gp("traffic_light_detection_s_max_m")),
+        parking_sign_detection_s_max_m=float(gp("parking_sign_detection_s_max_m")),
+        crosswalk_sign_detection_s_max_m=float(gp("crosswalk_sign_detection_s_max_m")),
+        highway_enter_sign_detection_s_max_m=float(gp("highway_enter_sign_detection_s_max_m")),
+        highway_exit_sign_detection_s_max_m=float(gp("highway_exit_sign_detection_s_max_m")),
+        generic_sign_detection_s_max_m=float(gp("generic_sign_detection_s_max_m")),
+        sign_detection_d_half_m=float(gp("sign_detection_d_half_m")),
+        stop_sign_slowdown_start_s_m=float(gp("stop_sign_slowdown_start_s_m")),
+        stop_sign_stop_s_m=float(gp("stop_sign_stop_s_m")),
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
         parking_zone_target_speed=float(gp("parking_zone_target_speed")),
@@ -540,6 +585,52 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("crosswalk_release_margin_m must be >= 0")
     if cfg.crosswalk_fallback_distance_m < 0.0:
         raise ValueError("crosswalk_fallback_distance_m must be >= 0")
+    # XY mode per-class sign ROI + stop action gate.
+    if cfg.stop_sign_roi_x_m < 0.0:
+        raise ValueError("stop_sign_roi_x_m must be >= 0")
+    if cfg.highway_enter_roi_x_m < 0.0:
+        raise ValueError("highway_enter_roi_x_m must be >= 0")
+    if cfg.highway_exit_roi_x_m < 0.0:
+        raise ValueError("highway_exit_roi_x_m must be >= 0")
+    if cfg.generic_sign_roi_x_m < 0.0:
+        raise ValueError("generic_sign_roi_x_m must be >= 0")
+    if cfg.stop_sign_stop_x_m < 0.0:
+        raise ValueError("stop_sign_stop_x_m must be >= 0")
+    if cfg.stop_sign_slowdown_start_x_m < cfg.stop_sign_stop_x_m:
+        raise ValueError(
+            "stop_sign_slowdown_start_x_m must be >= stop_sign_stop_x_m"
+        )
+    if cfg.stop_sign_roi_x_m < cfg.stop_sign_slowdown_start_x_m:
+        raise ValueError(
+            "stop_sign_roi_x_m must be >= stop_sign_slowdown_start_x_m"
+        )
+    # Path mode sign detection + stop action gate.
+    if cfg.stop_sign_detection_s_max_m < 0.0:
+        raise ValueError("stop_sign_detection_s_max_m must be >= 0")
+    if cfg.traffic_light_detection_s_max_m < 0.0:
+        raise ValueError("traffic_light_detection_s_max_m must be >= 0")
+    if cfg.parking_sign_detection_s_max_m < 0.0:
+        raise ValueError("parking_sign_detection_s_max_m must be >= 0")
+    if cfg.crosswalk_sign_detection_s_max_m < 0.0:
+        raise ValueError("crosswalk_sign_detection_s_max_m must be >= 0")
+    if cfg.highway_enter_sign_detection_s_max_m < 0.0:
+        raise ValueError("highway_enter_sign_detection_s_max_m must be >= 0")
+    if cfg.highway_exit_sign_detection_s_max_m < 0.0:
+        raise ValueError("highway_exit_sign_detection_s_max_m must be >= 0")
+    if cfg.generic_sign_detection_s_max_m < 0.0:
+        raise ValueError("generic_sign_detection_s_max_m must be >= 0")
+    if cfg.sign_detection_d_half_m < 0.0:
+        raise ValueError("sign_detection_d_half_m must be >= 0")
+    if cfg.stop_sign_stop_s_m < 0.0:
+        raise ValueError("stop_sign_stop_s_m must be >= 0")
+    if cfg.stop_sign_slowdown_start_s_m < cfg.stop_sign_stop_s_m:
+        raise ValueError(
+            "stop_sign_slowdown_start_s_m must be >= stop_sign_stop_s_m"
+        )
+    if cfg.stop_sign_detection_s_max_m < cfg.stop_sign_slowdown_start_s_m:
+        raise ValueError(
+            "stop_sign_detection_s_max_m must be >= stop_sign_slowdown_start_s_m"
+        )
     if cfg.projection_strict_path_order:
         if cfg.projection_max_index_advance_per_cycle < 1:
             raise ValueError("projection_max_index_advance_per_cycle must be >= 1")

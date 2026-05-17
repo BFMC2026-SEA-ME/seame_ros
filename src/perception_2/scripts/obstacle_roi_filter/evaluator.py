@@ -11,7 +11,8 @@ from .roi_checks import (
     in_crosswalk_sign_rect,
     in_lights_rect,
     in_park_sign_rect,
-    in_sign_rect,
+    in_sign_path_range,
+    in_sign_rect_xmax,
 )
 
 
@@ -28,6 +29,8 @@ class EvaluationResult:
     lane_change_hit: bool
     stop_sign_hit: bool
     stop_sign_min_x: Optional[float]
+    # Path-mode stop sign 의 ego 기준 ds (= s_p - s_car). path_sign_mode 비활성 시 None.
+    stop_sign_min_ds: Optional[float]
     traffic_light_hit: bool
     crosswalk_hit: bool
     crosswalk_release_s: Optional[float]
@@ -93,12 +96,16 @@ def evaluate_detections(
     collect_debug: bool = False,
     projection_bounds: Optional[Tuple[int, int]] = None,
 ) -> EvaluationResult:
-    # path 가용성을 런타임에 결정. cfg.use_path_roi 가 True 여도
-    # path_cache / pose / ego projection 중 하나라도 실패하면 False 로 fallback.
-    path_available = bool(cfg.use_path_roi) and bool(path_cache) and pf_pose is not None
+    # path projection 자체는 use_path_roi 또는 use_path_sign_roi 중 하나만 켜져도
+    # 필요하다. lane_path_mode 는 lane_change/path_stop 의 path 게이팅, path_sign_mode
+    # 는 표지판 path 게이팅. ego projection 실패 시 둘 다 false 로 fallback.
+    want_path = bool(cfg.use_path_roi) or bool(cfg.use_path_sign_roi)
+    path_projection_available = (
+        want_path and bool(path_cache) and pf_pose is not None
+    )
     s_car: Optional[float] = None
     car_seg = last_car_seg
-    if path_available:
+    if path_projection_available:
         if projection_bounds is not None:
             min_seg, max_seg = projection_bounds
             car_proj = project_vehicle_to_path(
@@ -109,13 +116,16 @@ def evaluate_detections(
             car_proj = project_vehicle_to_path(path_cache, pf_pose, cfg, last_car_seg)
         if car_proj is None:
             # ego projection 실패 → path-independent 모드로 fallback. sign 은 계속 처리.
-            path_available = False
+            path_projection_available = False
         else:
             s_car, car_seg = car_proj
 
+    lane_path_mode = bool(cfg.use_path_roi) and path_projection_available
+    path_sign_mode = bool(cfg.use_path_sign_roi) and path_projection_available
+
     half_w_base = max(0.0, 0.5 * cfg.lane_width_m + cfg.roi_margin_m)
     half_w_path_stop = max(0.0, 0.5 * cfg.lane_width_m + cfg.path_stop_roi_margin_m)
-    if path_available:
+    if lane_path_mode:
         s_start_base = float(s_car) + cfg.s_min
         s_end_base = float(s_car) + cfg.s_max
         s_end_path_stop = float(s_car) + cfg.path_stop_s_max
@@ -146,6 +156,7 @@ def evaluate_detections(
     lane_change_hit = False
     stop_sign_hit = False
     stop_sign_min_x: Optional[float] = None
+    stop_sign_min_ds: Optional[float] = None
     traffic_light_hit = False
     crosswalk_hit = False
     park_hit = False
@@ -158,6 +169,22 @@ def evaluate_detections(
     event_candidates: List[DetectionEventCandidate] = []
     debug_out: List[Dict[str, Any]] = []
 
+    sign_y_half = 0.5 * cfg.sign_roi_y_m
+    # 거리 클래스별 path-sign s_max 매핑. projection prefilter 의 broad-phase 한계로도 사용.
+    max_sign_s = max(
+        cfg.stop_sign_detection_s_max_m,
+        cfg.traffic_light_detection_s_max_m,
+        cfg.parking_sign_detection_s_max_m,
+        cfg.crosswalk_sign_detection_s_max_m,
+        cfg.highway_enter_sign_detection_s_max_m,
+        cfg.highway_exit_sign_detection_s_max_m,
+        cfg.generic_sign_detection_s_max_m,
+    )
+    sign_d_half = cfg.sign_detection_d_half_m
+    # detection (x,y) 가 base_link 기준으로 너무 멀면 projection 비용 절감 (broad-phase).
+    # max_sign_s + d_half 보다 멀리 있는 detection 은 어떤 class 도 path-gate 통과 불가.
+    sign_prefilter_radius = max_sign_s + sign_d_half + 0.5
+
     for det in detections:
         parsed = extract_class_id_and_score(det)
         if parsed is None:
@@ -168,7 +195,18 @@ def evaluate_detections(
         y = float(det.bbox.center.position.y)
         z = float(det.bbox.center.position.z)
 
-        sign_rect_hit = in_sign_rect(x, y, cfg)
+        # XY rect hit 을 class별로 분리. stop / highway_enter / highway_exit /
+        # generic event 가 단일 sign_roi_x_m 을 공유하던 구조 해체.
+        stop_sign_rect_hit = in_sign_rect_xmax(x, y, cfg.stop_sign_roi_x_m, sign_y_half)
+        highway_enter_rect_hit = in_sign_rect_xmax(
+            x, y, cfg.highway_enter_roi_x_m, sign_y_half
+        )
+        highway_exit_rect_hit = in_sign_rect_xmax(
+            x, y, cfg.highway_exit_roi_x_m, sign_y_half
+        )
+        generic_sign_rect_hit = in_sign_rect_xmax(
+            x, y, cfg.generic_sign_roi_x_m, sign_y_half
+        )
         crosswalk_sign_rect_hit = in_crosswalk_sign_rect(x, y, cfg)
         lights_rect_hit = in_lights_rect(x, y, cfg)
         park_sign_rect_hit = in_park_sign_rect(x, y, cfg)
@@ -177,22 +215,49 @@ def evaluate_detections(
         in_right = False
         in_bl_roi = False
         event_hit = False
+        sign_class_for_path = (
+            class_id in stop_ids
+            or class_id in lights_ids
+            or class_id in park_ids
+            or class_id in crosswalk_ids
+            or class_id in highway_enter_ids
+            or class_id in highway_exit_ids
+            or class_id not in configured_event_ids
+        )
 
         s_p = None
         d_p = None
+        ds_p: Optional[float] = None
         needs_lane_roi = class_id in lane_change_ids or class_id in path_stop_ids
+        # crosswalk release_s 계산은 path 가용성만 있으면 가능 (sign mode 와 무관).
         needs_crosswalk_projection = (
-            path_available and class_id in crosswalk_ids and crosswalk_sign_rect_hit
+            path_projection_available
+            and class_id in crosswalk_ids
+            and crosswalk_sign_rect_hit
         )
-        if path_available and (needs_lane_roi or needs_crosswalk_projection):
+        # path-sign mode 인 sign class 는 한 번만 projection (성능 가드).
+        # broad-phase prefilter 로 명백히 멀리 있는 detection 은 projection skip.
+        needs_path_sign_projection = (
+            path_sign_mode
+            and sign_class_for_path
+            and not needs_crosswalk_projection
+            and x >= -0.2
+            and (x * x + y * y) <= (sign_prefilter_radius * sign_prefilter_radius)
+        )
+
+        if path_projection_available and (
+            needs_lane_roi or needs_crosswalk_projection or needs_path_sign_projection
+        ):
             proj = project_detection_to_path(path_cache, pf_pose, cfg, car_seg, x, y)
             if proj is None and needs_lane_roi:
                 continue
             if proj is not None:
                 s_p, d_p, _ = proj
+                if s_car is not None:
+                    ds_p = s_p - s_car
 
         if needs_lane_roi:
-            if path_available:
+            if lane_path_mode:
                 (
                     in_cur,
                     in_left,
@@ -218,21 +283,102 @@ def evaluate_detections(
                 if path_stop_hit_now:
                     path_obstacle_hit = True
                     event_hit = True
-        if class_id in stop_ids and sign_rect_hit:
-            stop_sign_hit = True
-            event_hit = True
-            if stop_sign_min_x is None or x < stop_sign_min_x:
-                stop_sign_min_x = x
 
-        if class_id in lights_ids and lights_rect_hit:
-            traffic_light_hit = True
-            event_hit = True
+        if path_sign_mode and sign_class_for_path:
+            # Path 게이팅: detection (s_p, d_p) 가 class별 detection_s_max + d_half 안인지.
+            if class_id in stop_ids:
+                hit, ds = in_sign_path_range(
+                    s_p, d_p, s_car, cfg.s_min,
+                    cfg.stop_sign_detection_s_max_m, sign_d_half,
+                )
+                if hit:
+                    stop_sign_hit = True
+                    event_hit = True
+                    if stop_sign_min_ds is None or (ds is not None and ds < stop_sign_min_ds):
+                        stop_sign_min_ds = ds
+            if class_id in lights_ids:
+                hit, _ = in_sign_path_range(
+                    s_p, d_p, s_car, cfg.s_min,
+                    cfg.traffic_light_detection_s_max_m, sign_d_half,
+                )
+                if hit:
+                    traffic_light_hit = True
+                    event_hit = True
+            if class_id in crosswalk_ids:
+                # crosswalk 는 XY 게이팅 흐름을 1차에서 유지하고 release_s 만 path 사용.
+                # 아래 별도 XY 분기에서 처리.
+                pass
+            if class_id in park_ids:
+                hit, _ = in_sign_path_range(
+                    s_p, d_p, s_car, cfg.s_min,
+                    cfg.parking_sign_detection_s_max_m, sign_d_half,
+                )
+                if hit:
+                    park_hit = True
+                    event_hit = True
+                    park_points.append((x, y))
+            if class_id in highway_enter_ids:
+                hit, _ = in_sign_path_range(
+                    s_p, d_p, s_car, cfg.s_min,
+                    cfg.highway_enter_sign_detection_s_max_m, sign_d_half,
+                )
+                if hit:
+                    highway_enter_hit = True
+                    event_hit = True
+            if class_id in highway_exit_ids:
+                hit, _ = in_sign_path_range(
+                    s_p, d_p, s_car, cfg.s_min,
+                    cfg.highway_exit_sign_detection_s_max_m, sign_d_half,
+                )
+                if hit:
+                    highway_exit_hit = True
+                    event_hit = True
+            if (not event_hit) and class_id not in configured_event_ids:
+                hit, _ = in_sign_path_range(
+                    s_p, d_p, s_car, cfg.s_min,
+                    cfg.generic_sign_detection_s_max_m, sign_d_half,
+                )
+                if hit:
+                    event_hit = True
+        else:
+            # XY mode (기존 경로). class별 rect_hit 변수를 사용.
+            if class_id in stop_ids and stop_sign_rect_hit:
+                stop_sign_hit = True
+                event_hit = True
+                if stop_sign_min_x is None or x < stop_sign_min_x:
+                    stop_sign_min_x = x
 
+            if class_id in lights_ids and lights_rect_hit:
+                traffic_light_hit = True
+                event_hit = True
+
+            if class_id in park_ids and park_sign_rect_hit:
+                park_hit = True
+                event_hit = True
+                park_points.append((x, y))
+
+            if class_id in highway_enter_ids and highway_enter_rect_hit:
+                highway_enter_hit = True
+                event_hit = True
+
+            if class_id in highway_exit_ids and highway_exit_rect_hit:
+                highway_exit_hit = True
+                event_hit = True
+
+            # Generic event publish (configured behavior set 밖의 sign).
+            if (
+                (not event_hit)
+                and (class_id not in configured_event_ids)
+                and generic_sign_rect_hit
+            ):
+                event_hit = True
+
+        # Crosswalk 는 path/XY 무관하게 XY rect 로 detection 판정, release_s 만 path 사용.
         if class_id in crosswalk_ids and crosswalk_sign_rect_hit:
             crosswalk_hit = True
             event_hit = True
             crosswalk_points.append((x, y))
-            if path_available:
+            if path_projection_available:
                 if s_p is not None:
                     candidate = s_p + cfg.crosswalk_release_margin_m
                 elif s_car is not None:
@@ -243,24 +389,6 @@ def evaluate_detections(
                     crosswalk_release_s is None or candidate > crosswalk_release_s
                 ):
                     crosswalk_release_s = candidate
-
-        if class_id in park_ids and park_sign_rect_hit:
-            park_hit = True
-            event_hit = True
-            park_points.append((x, y))
-
-        if class_id in highway_enter_ids and sign_rect_hit:
-            highway_enter_hit = True
-            event_hit = True
-
-        if class_id in highway_exit_ids and sign_rect_hit:
-            highway_exit_hit = True
-            event_hit = True
-
-        # Publish event for classes outside the configured behavior sets
-        # when they are in the generic sign ROI.
-        if (not event_hit) and (class_id not in configured_event_ids) and sign_rect_hit:
-            event_hit = True
 
         if event_hit:
             event_candidates.append(
@@ -287,12 +415,17 @@ def evaluate_detections(
                     "score": float(score) if score is not None else None,
                     "s": float(s_p) if s_p is not None else None,
                     "d": float(d_p) if d_p is not None else None,
+                    "ds": float(ds_p) if ds_p is not None else None,
                     "in_cur": in_cur,
                     "in_left": in_left,
                     "in_right": in_right,
                     "in_bl_roi": in_bl_roi,
-                    "in_rect": sign_rect_hit,
+                    "in_stop_rect": stop_sign_rect_hit,
+                    "in_highway_enter_rect": highway_enter_rect_hit,
+                    "in_highway_exit_rect": highway_exit_rect_hit,
+                    "in_generic_sign_rect": generic_sign_rect_hit,
                     "in_lights_rect": lights_rect_hit,
+                    "path_sign_mode": path_sign_mode,
                     "path_stop": class_id in path_stop_ids and in_cur,
                     "crosswalk_release_s": (
                         float(crosswalk_release_s)
@@ -314,6 +447,9 @@ def evaluate_detections(
         lane_change_hit=lane_change_hit,
         stop_sign_hit=stop_sign_hit,
         stop_sign_min_x=stop_sign_min_x,
+        stop_sign_min_ds=(
+            float(stop_sign_min_ds) if stop_sign_min_ds is not None else None
+        ),
         traffic_light_hit=traffic_light_hit,
         crosswalk_hit=crosswalk_hit,
         crosswalk_release_s=(

@@ -56,6 +56,8 @@ class FilterState:
     crosswalk_sign_slowdown_active: bool = False
     stop_sign_slowdown_active: bool = False
     stop_sign_slowdown_x: float = 0.0
+    # Path mode: ego 기준 slowdown trigger 거리 (ds = s_p - s_car).
+    stop_sign_slowdown_ds: float = 0.0
     path_obstacle_active: bool = False
     front_blocking_vehicle_active: bool = False
     locked_obstacle_active: bool = False
@@ -149,6 +151,7 @@ class StateTracker:
         st.crosswalk_sign_slowdown_active = False
         st.stop_sign_slowdown_active = False
         st.stop_sign_slowdown_x = 0.0
+        st.stop_sign_slowdown_ds = 0.0
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
@@ -367,19 +370,41 @@ class StateTracker:
         st.highway_enter_detected = bool(hits.highway_enter_hit)
         st.highway_exit_detected = bool(hits.highway_exit_hit)
 
-        stop_x = hits.stop_sign_min_x
-        stop_in_full_range = bool(
-            hits.stop_sign_hit
-            and stop_x is not None
-            and stop_x <= cfg.stop_sign_slowdown_stop_x_m
+        # Stop sign action gate. path mode 가 켜져 있고 path 기반 ds 가 있으면 그 값으로,
+        # 그렇지 않으면 base_link x 로 판정. detection 자체는 evaluator 에서 이미 분리됨.
+        use_path_action = bool(
+            getattr(cfg, "use_path_sign_roi", False)
+            and getattr(hits, "stop_sign_min_ds", None) is not None
         )
-        stop_in_slowdown_range = bool(
-            hits.stop_sign_hit
-            and stop_x is not None
-            and stop_x > cfg.stop_sign_slowdown_stop_x_m
-        )
-        st.stop_sign_slowdown_active = stop_in_slowdown_range
-        st.stop_sign_slowdown_x = float(stop_x) if stop_in_slowdown_range else 0.0
+        stop_in_full_range = False
+        stop_in_slowdown_range = False
+        if use_path_action:
+            stop_ds = float(hits.stop_sign_min_ds)
+            stop_in_full_range = bool(
+                hits.stop_sign_hit and stop_ds <= cfg.stop_sign_stop_s_m
+            )
+            stop_in_slowdown_range = bool(
+                hits.stop_sign_hit
+                and cfg.stop_sign_stop_s_m < stop_ds <= cfg.stop_sign_slowdown_start_s_m
+            )
+            st.stop_sign_slowdown_active = stop_in_slowdown_range
+            st.stop_sign_slowdown_ds = stop_ds if stop_in_slowdown_range else 0.0
+            st.stop_sign_slowdown_x = 0.0
+        else:
+            stop_x = hits.stop_sign_min_x
+            stop_in_full_range = bool(
+                hits.stop_sign_hit
+                and stop_x is not None
+                and stop_x <= cfg.stop_sign_stop_x_m
+            )
+            stop_in_slowdown_range = bool(
+                hits.stop_sign_hit
+                and stop_x is not None
+                and cfg.stop_sign_stop_x_m < stop_x <= cfg.stop_sign_slowdown_start_x_m
+            )
+            st.stop_sign_slowdown_active = stop_in_slowdown_range
+            st.stop_sign_slowdown_x = float(stop_x) if stop_in_slowdown_range else 0.0
+            st.stop_sign_slowdown_ds = 0.0
         stop_sign_candidate_hit = stop_in_full_range
         traffic_light_stop_hit = (
             cfg.lights_stop_enabled
@@ -641,11 +666,18 @@ class StateTracker:
             )
 
         if st.stop_sign_slowdown_active:
-            x_stop = float(cfg.stop_sign_slowdown_stop_x_m)
-            x_start = float(cfg.sign_roi_x_m)
-            span = x_start - x_stop
+            # Mode 별 ratio 계산. path mode 면 s 기준, 아니면 x 기준.
+            if bool(getattr(cfg, "use_path_sign_roi", False)) and st.stop_sign_slowdown_ds > 0.0:
+                low = float(cfg.stop_sign_stop_s_m)
+                high = float(cfg.stop_sign_slowdown_start_s_m)
+                cur = float(st.stop_sign_slowdown_ds)
+            else:
+                low = float(cfg.stop_sign_stop_x_m)
+                high = float(cfg.stop_sign_slowdown_start_x_m)
+                cur = float(st.stop_sign_slowdown_x)
+            span = high - low
             if span > 0.0:
-                ratio = (st.stop_sign_slowdown_x - x_stop) / span
+                ratio = (cur - low) / span
                 if ratio < 0.0:
                     ratio = 0.0
                 elif ratio > 1.0:

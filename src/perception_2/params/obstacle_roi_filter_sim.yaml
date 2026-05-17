@@ -84,6 +84,8 @@ obstacle_roi_filter:
     projection_heading_tol_deg: 35.0
     # stop sign 감지 ROI 상한. 이 거리부터 감속 시작 → stop_sign_slowdown_stop_x_m
     # 도달 시 STOP latch (state_tracker 에서 선형 감속).
+    # Legacy 호환 변수 (sign_roi_x_m / stop_sign_slowdown_stop_x_m). 새 코드는 아래의
+    # class별 *_roi_x_m / stop_sign_stop_x_m 을 우선 사용한다.
     sign_roi_x_m: 1.2
     stop_sign_slowdown_stop_x_m: 0.5
     lights_roi_x_m: 0.6
@@ -96,6 +98,29 @@ obstacle_roi_filter:
     crosswalk_sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
     crosswalk_fallback_distance_m: 1.2
+
+    # ---- XY mode per-class sign ROI (split from sign_roi_x_m) ----
+    # 기존 호환을 위해 모두 sign_roi_x_m 와 동일 값으로 명시.
+    stop_sign_roi_x_m: 1.2
+    highway_enter_roi_x_m: 1.2
+    highway_exit_roi_x_m: 1.2
+    generic_sign_roi_x_m: 1.2
+    # ---- XY mode stop action gate ----
+    stop_sign_slowdown_start_x_m: 1.2
+    stop_sign_stop_x_m: 0.5
+
+    # ---- Path-based sign detection (use_path_sign_roi=true 시 활성) ----
+    use_path_sign_roi: false
+    stop_sign_detection_s_max_m: 1.2
+    traffic_light_detection_s_max_m: 0.6
+    parking_sign_detection_s_max_m: 1.1
+    crosswalk_sign_detection_s_max_m: 1.0
+    highway_enter_sign_detection_s_max_m: 1.2
+    highway_exit_sign_detection_s_max_m: 1.2
+    generic_sign_detection_s_max_m: 1.2
+    sign_detection_d_half_m: 0.7
+    stop_sign_slowdown_start_s_m: 1.2
+    stop_sign_stop_s_m: 0.5
     parking_zone_target_speed: 20.0
     parking_zone_exit_reset_sec: 2.0
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"

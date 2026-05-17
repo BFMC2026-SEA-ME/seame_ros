@@ -52,7 +52,7 @@
     max_base_z_m: 1.0
 
     cam_height: 0.27
-    cam_pitch: 0.31
+    cam_pitch: 0.361
     cam_x: -0.042
     cam_y: -0.02
     cam_z: 0.195
@@ -68,5 +68,5 @@
     traffic_color_topic: /traffic_color_perception
     traffic_light_class_id: 9
     traffic_color_min_box_px: 15
-    traffic_color_inner_crop_ratio: 0.8
+    traffic_color_inner_crop_ratio: 1.0
     traffic_color_score_threshold: 12.0
