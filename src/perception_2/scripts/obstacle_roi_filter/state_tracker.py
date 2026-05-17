@@ -406,10 +406,14 @@ class StateTracker:
             st.stop_sign_slowdown_x = float(stop_x) if stop_in_slowdown_range else 0.0
             st.stop_sign_slowdown_ds = 0.0
         stop_sign_candidate_hit = stop_in_full_range
+        # 신모델 (YOLO RED=11/YELLOW=12/GREEN=13) 기준: 가장 가까운 신호등의 class_id 가
+        # cfg.traffic_light_stop_class_ids 에 포함되면 stop. 외부 /traffic_color_nearest
+        # (state.traffic_light_color) 경로는 deprecated (코드 보존, stop 결정 미참여).
+        nearest_light_cid = getattr(hits, "nearest_light_class_id", None)
         traffic_light_stop_hit = (
             cfg.lights_stop_enabled
-            and hits.traffic_light_hit
-            and int(st.traffic_light_color) in cfg.traffic_light_stop_colors
+            and nearest_light_cid is not None
+            and int(nearest_light_cid) in cfg.traffic_light_stop_class_ids
         )
         stop_sign_required = False
 

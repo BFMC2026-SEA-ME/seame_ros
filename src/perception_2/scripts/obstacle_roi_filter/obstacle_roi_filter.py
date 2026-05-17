@@ -77,10 +77,11 @@ CUSTOM_CLASS_NAMES = [
     "NOENTRY",
     "HIGHWAYEXIT",
     "PRIORITY",
-    "LIGHTS",
-    "BLOCK",
     "PEDESTRIAN",
     "CAR",
+    "RED_LIGHT",
+    "YELLOW_LIGHT",
+    "GREEN_LIGHT",
 ]
 
 NS_PER_SEC = int(1e9)
@@ -2828,11 +2829,16 @@ class ObstacleRoiFilter(Node):
                 if 0 <= cand.class_id < len(CUSTOM_CLASS_NAMES)
                 else str(cand.class_id)
             )
-            if cand.class_id == 11:
+            # 신 YOLO 모델: PEDESTRIAN=9 (옛 11), RED/YELLOW/GREEN=11/12/13.
+            # 옛 코드는 class_id==11 을 PEDESTRIAN 으로 가정했으나 신모델에선 RED_LIGHT 이므로 버그.
+            if cand.class_id == 9:
                 if self.state.state.crosswalk_active:
                     class_name = "PEDESTRIAN_ON_CROSSWALK"
                 else:
                     class_name = "PEDESTRIAN_ON_ROAD"
+            elif cand.class_id in (11, 12, 13):
+                # RED/YELLOW/GREEN 모두 동일하게 "LIGHTS" 로 publish (사용자 요구).
+                class_name = "LIGHTS"
             x_out = round(float(map_x), 3)
             y_out = round(float(map_y), 3)
             out = String()

@@ -61,12 +61,3 @@
     rough_depth_roi_ratio: 0.5
     rough_depth_lower_percentile: 0.30
     mask_depth_margin_m: 0.0
-
-    # Traffic light color (HSV) — off by default. Operating launches
-    # (launch/total_system.launch.py, launch/sim.launch.py) override to true.
-    publish_traffic_color: false
-    traffic_color_topic: /traffic_color_perception
-    traffic_light_class_id: 9
-    traffic_color_min_box_px: 15
-    traffic_color_inner_crop_ratio: 1.0
-    traffic_color_score_threshold: 12.0

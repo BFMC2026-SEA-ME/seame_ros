@@ -57,8 +57,8 @@ public:
     cfg.max_jump_per_frame_m =
       static_cast<float>(declare_parameter<double>("max_jump_per_frame_m", 0.50));
 
-    // CAR-specific parameters (Phase 1 tracks CAR only).
-    car_class_id_ = declare_parameter<int>("car.class_id", 12);
+    // CAR-specific parameters (Phase 1 tracks CAR only). 신 YOLO 모델 CAR=10.
+    car_class_id_ = declare_parameter<int>("car.class_id", 10);
     ClassParams car;
     car.association_radius_m =
       static_cast<float>(declare_parameter<double>("car.association_radius_m", 0.30));
@@ -256,7 +256,7 @@ private:
   std::string tracked_topic_;
   std::string world_frame_{"map"};
   double tf_lookup_timeout_sec_{0.05};
-  int car_class_id_{12};
+  int car_class_id_{10};
   std::string car_class_name_{"car"};
   float conf_confirm_threshold_{1.5f};
 };

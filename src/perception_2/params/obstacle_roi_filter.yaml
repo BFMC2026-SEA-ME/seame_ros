@@ -135,18 +135,18 @@ obstacle_roi_filter:
     # 빈 값이면 필터 비활성 → parking_sign 이 ROI 기준으로만 동작 (기존 동작).
     # parking_sign_zone_boxes: "[8.64, 1.75, 13.2, 0.2]"
     parking_sign_zone_boxes: ""
-    # class ids
-    lane_change_class_ids: [12]
-    lights_class_ids: [9]
+    # class ids (신 YOLO 모델: PEDESTRIAN=9, CAR=10, RED=11, YELLOW=12, GREEN=13)
+    lane_change_class_ids: [10]
+    lights_class_ids: [11, 12, 13]
     stop_class_ids: [2]
     highway_enter_class_ids: [1]
     highway_exit_class_ids: [7]
     crosswalk_class_ids: [5]
-    path_stop_class_ids: [11]
+    path_stop_class_ids: [9]
     park_class_ids: [4]
 
     # vehicle-on-path reasoning
-    car_class_id: 12
+    car_class_id: 10
     car_min_score: 0.6
     car_max_projection_distance_m: 0.5
     car_max_range_m: 1.6
@@ -191,6 +191,8 @@ obstacle_roi_filter:
     original_lane_forward_check_s_max: 1.1
     lights_stop_enabled: true
     traffic_light_stop_colors: [0, 1]
+    # 신 YOLO 모델 class id 기반 stop 결정 (RED=11, YELLOW=12 정지, GREEN=13 통과).
+    traffic_light_stop_class_ids: [11, 12]
 
     # target speeds cm/s
     cruise_target_speed: 30.0
@@ -221,7 +223,7 @@ obstacle_roi_filter:
     # 검증 전 기본 false. Step B 전환 시 true 로 변경.
     use_tracked_objects: false
     tracked_objects_topic: /perception/tracked_objects
-    tracked_car_class_id: 12
+    tracked_car_class_id: 10
     tracked_obj_stale_timeout_sec: 1.0
 
     # --- parking slot occupancy (v6) ---

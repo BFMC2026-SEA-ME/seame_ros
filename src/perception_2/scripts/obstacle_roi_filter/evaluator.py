@@ -32,6 +32,9 @@ class EvaluationResult:
     # Path-mode stop sign 의 ego 기준 ds (= s_p - s_car). path_sign_mode 비활성 시 None.
     stop_sign_min_ds: Optional[float]
     traffic_light_hit: bool
+    # path s 기준 가장 가까운 신호등 detection 의 class_id (RED=11/YELLOW=12/GREEN=13).
+    # 신호등 detection 이 없으면 None. state_tracker 가 이 값으로 stop 판정.
+    nearest_light_class_id: Optional[int]
     crosswalk_hit: bool
     crosswalk_release_s: Optional[float]
     park_hit: bool
@@ -157,7 +160,10 @@ def evaluate_detections(
     stop_sign_hit = False
     stop_sign_min_x: Optional[float] = None
     stop_sign_min_ds: Optional[float] = None
-    traffic_light_hit = False
+    # 가장 가까운 신호등 detection 추적. path mode 면 path s 기준, XY mode 면 base_link x 기준.
+    nearest_light_class_id: Optional[int] = None
+    nearest_light_min_ds: Optional[float] = None
+    nearest_light_min_x: Optional[float] = None
     crosswalk_hit = False
     park_hit = False
     highway_enter_hit = False
@@ -297,13 +303,18 @@ def evaluate_detections(
                     if stop_sign_min_ds is None or (ds is not None and ds < stop_sign_min_ds):
                         stop_sign_min_ds = ds
             if class_id in lights_ids:
-                hit, _ = in_sign_path_range(
+                hit, ds_light = in_sign_path_range(
                     s_p, d_p, s_car, cfg.s_min,
                     cfg.traffic_light_detection_s_max_m, sign_d_half,
                 )
                 if hit:
-                    traffic_light_hit = True
                     event_hit = True
+                    # path s 기준 더 가까운 신호등이면 이 detection 의 class_id 채택.
+                    if ds_light is not None and (
+                        nearest_light_min_ds is None or ds_light < nearest_light_min_ds
+                    ):
+                        nearest_light_min_ds = ds_light
+                        nearest_light_class_id = int(class_id)
             if class_id in crosswalk_ids:
                 # crosswalk 는 XY 게이팅 흐름을 1차에서 유지하고 release_s 만 path 사용.
                 # 아래 별도 XY 분기에서 처리.
@@ -349,8 +360,11 @@ def evaluate_detections(
                     stop_sign_min_x = x
 
             if class_id in lights_ids and lights_rect_hit:
-                traffic_light_hit = True
                 event_hit = True
+                # XY 기준 더 가까운 신호등이면 이 detection 의 class_id 채택.
+                if nearest_light_min_x is None or x < nearest_light_min_x:
+                    nearest_light_min_x = x
+                    nearest_light_class_id = int(class_id)
 
             if class_id in park_ids and park_sign_rect_hit:
                 park_hit = True
@@ -442,6 +456,10 @@ def evaluate_detections(
         for item in debug_out:
             item["crosswalk_release_s"] = release_value
 
+    # traffic_light_hit 은 호환을 위해 보존하되, nearest_light_class_id 로부터 도출.
+    # 별도 추적 변수 불요 — nearest_light_class_id 가 set 됐다면 적어도 1개 hit.
+    traffic_light_hit = nearest_light_class_id is not None
+
     return EvaluationResult(
         car_s=float(s_car) if s_car is not None else None,
         lane_change_hit=lane_change_hit,
@@ -451,6 +469,7 @@ def evaluate_detections(
             float(stop_sign_min_ds) if stop_sign_min_ds is not None else None
         ),
         traffic_light_hit=traffic_light_hit,
+        nearest_light_class_id=nearest_light_class_id,
         crosswalk_hit=crosswalk_hit,
         crosswalk_release_s=(
             float(crosswalk_release_s) if crosswalk_release_s is not None else None

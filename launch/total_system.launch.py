@@ -4,8 +4,8 @@ total_system: dl3_global_follow + perception_2/sim.launch.py 통합본.
 
 DL 차선 (C++ TensorRT BiSeNet 직접 투영 → PF) + planning + control + EKF 에 더해
 perception_2 의 obj_detect (TRT YOLO) / obstacle_roi_filter 까지 한 launch 로 띄운다.
-신호등 색은 obj_detect 가 HSV 분류 후 /traffic_color_perception 로 직접 publish 하고
-obstacle_roi_filter 가 이 토픽을 구독한다 (traffic_light_selector 사용 안 함).
+신호등 색은 obstacle_roi_filter 가 YOLO RED_LIGHT(11)/YELLOW_LIGHT(12)/GREEN_LIGHT(13)
+class_id 로 직접 결정한다 (traffic_light_selector / HSV 후처리 사용 안 함).
 perception_2/sim.launch.py 는 별도 실행할 필요 없음.
 
 GPU 메모리 충돌 회피를 위해 obj_detect 는 BiSeNet TRT 로드 완료 이후(default 10s) 시작.
@@ -62,10 +62,6 @@ def _create_obj_detect_node(context, yolo_params):
         yolo_params_file,
         {
             'use_sim_time': LaunchConfiguration('use_sim_time'),
-            # Phase 1: perception 노드가 HSV 로 분류한 신호등 색을 별도 토픽으로 publish.
-            # selector 와 토픽을 겹치지 않게 /traffic_color_perception 으로 둔다.
-            'publish_traffic_color': True,
-            'traffic_color_topic': '/traffic_color_perception',
         },
     ]
 
@@ -192,11 +188,6 @@ def _build_runtime_nodes(
     crosswalk_zone_boxes = _read_crosswalk_zone_boxes(lane_change_yaml_path)
     roi_filter_overrides = {
         "use_sim_time": use_sim_time,
-        # Phase 2: obstacle filter 가 perception 노드의 HSV 분류 색을 직접 구독한다.
-        # selector 의 /traffic_color_nearest 가 아니라 obj_detect 의
-        # /traffic_color_perception 을 사용. selector 는 launch 에 남아 있지만
-        # 이 토픽으로 색을 받지 않는다.
-        "traffic_color_topic": "/traffic_color_perception",
     }
     if crosswalk_zone_boxes:
         roi_filter_overrides["crosswalk_zone_boxes"] = crosswalk_zone_boxes

@@ -17,8 +17,8 @@ tracking_node:
     # Outlier rejection
     max_jump_per_frame_m: 0.50           # 1프레임 이내 50cm 초과 이동은 association 거부
 
-    # CAR-specific (class_id = 12)
-    car.class_id: 12
+    # CAR-specific (class_id = 10, new YOLO model)
+    car.class_id: 10
     car.class_name: "car"
     car.association_radius_m: 0.19
     car.max_misses_before_drop: 10       # 약 5s at 15-20Hz YOLO

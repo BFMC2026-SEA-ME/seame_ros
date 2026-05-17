@@ -170,9 +170,11 @@ bool classIdFromString(const std::string & value, int * out)
 
 std::string className(int class_id)
 {
+  // 신 YOLO 모델 14 클래스. CUSTOM_CLASS_NAMES (Python) 와 동일 순서.
   static const std::vector<std::string> names = {
-    "delivery_a1", "delivery_a2", "delivery_a3", "delivery_b1", "delivery_b2", "delivery_b3",
-    "traffic_sign", "traffic_light", "stop", "speed_limit", "crosswalk", "pedestrian", "car"};
+    "ONEWAY", "HIGHWAYENTRANCE", "STOPSIGN", "ROUNDABOUT", "PARK", "CROSSWALK",
+    "NOENTRY", "HIGHWAYEXIT", "PRIORITY", "PEDESTRIAN", "CAR",
+    "RED_LIGHT", "YELLOW_LIGHT", "GREEN_LIGHT"};
   if (0 <= class_id && class_id < static_cast<int>(names.size())) {
     return names[static_cast<size_t>(class_id)];
   }
@@ -316,17 +318,22 @@ private:
     crosswalk_zone_boxes_ = boxesFromString(param<std::string>("crosswalk_zone_boxes", ""));
     parking_sign_zone_boxes_ = boxesFromString(param<std::string>("parking_sign_zone_boxes", ""));
 
-    lane_change_class_ids_ = intSetParam("lane_change_class_ids", {12});
-    lights_class_ids_ = intSetParam("lights_class_ids", {9});
+    // 신 YOLO 모델: PEDESTRIAN=9, CAR=10, RED=11, YELLOW=12, GREEN=13
+    lane_change_class_ids_ = intSetParam("lane_change_class_ids", {10});
+    lights_class_ids_ = intSetParam("lights_class_ids", {11, 12, 13});
     stop_class_ids_ = intSetParam("stop_class_ids", {2});
     highway_enter_class_ids_ = intSetParam("highway_enter_class_ids", {1});
     highway_exit_class_ids_ = intSetParam("highway_exit_class_ids", {7});
     crosswalk_class_ids_ = intSetParam("crosswalk_class_ids", {5});
-    path_stop_class_ids_ = intSetParam("path_stop_class_ids", {11});
+    path_stop_class_ids_ = intSetParam("path_stop_class_ids", {9});
     park_class_ids_ = intSetParam("park_class_ids", {4});
     traffic_light_stop_colors_ = intSetParam("traffic_light_stop_colors", {0, 1});
+    // 신 YOLO 모델 class id 기반 stop 결정 (RED=11, YELLOW=12 정지, GREEN=13 통과).
+    // traffic_light_stop_colors_ 는 deprecated (외부 /traffic_color_nearest 호환용).
+    traffic_light_stop_class_ids_ =
+      intSetParam("traffic_light_stop_class_ids", {11, 12});
 
-    car_class_id_ = static_cast<int>(param<int64_t>("car_class_id", 12));
+    car_class_id_ = static_cast<int>(param<int64_t>("car_class_id", 10));
     car_min_score_ = param<double>("car_min_score", 0.6);
     car_max_projection_distance_m_ = param<double>("car_max_projection_distance_m", 0.5);
     car_max_range_m_ = param<double>("car_max_range_m", 1.6);
@@ -607,6 +614,12 @@ private:
       }
       if (lights_class_ids_.count(det.class_id) && light_rect) {
         hits.light_hit = true;
+        // XY 기준 가장 가까운 (작은 x) 신호등의 class_id 채택. RED/YELLOW/GREEN 구분에 사용.
+        if (!hits.nearest_light_min_x.has_value() ||
+            det.x < *hits.nearest_light_min_x) {
+          hits.nearest_light_min_x = det.x;
+          hits.nearest_light_class_id = det.class_id;
+        }
         events.push_back(eventFromDetection("TRAFFIC_LIGHT", det, pose_for_det));
       }
       if (
@@ -671,6 +684,9 @@ private:
     bool light_hit = false;
     bool park_hit = false;
     std::optional<double> crosswalk_release_s;
+    // 가장 가까운 신호등 detection 의 class_id (XY 기준). stop 결정에 사용.
+    std::optional<int> nearest_light_class_id;
+    std::optional<double> nearest_light_min_x;
   };
 
   bool inForwardRect(double x, double y, double x_max, double y_full) const
@@ -901,7 +917,13 @@ private:
       highway_mode_ = false;
     }
 
-    if (hits.light_hit && lights_stop_enabled_ && traffic_light_stop_colors_.count(latest_traffic_color_)) {
+    // 신모델 (YOLO RED=11/YELLOW=12/GREEN=13): 가장 가까운 신호등의 class_id 가
+    // traffic_light_stop_class_ids_ 에 포함되면 stop. 외부 /traffic_color_nearest
+    // (latest_traffic_color_) 경로는 deprecated — stop 결정 미참여.
+    if (
+      lights_stop_enabled_ && hits.nearest_light_class_id.has_value() &&
+      traffic_light_stop_class_ids_.count(*hits.nearest_light_class_id))
+    {
       traffic_light_stop_until_ns_ = now_ns + static_cast<int64_t>(detections_timeout_sec_ * kNsPerSec);
     }
 
@@ -1763,7 +1785,7 @@ private:
   double parking_zone_target_speed_ = 20.0;
   double parking_zone_exit_reset_sec_ = 2.0;
 
-  int car_class_id_ = 12;
+  int car_class_id_ = 10;
   double car_min_score_ = 0.6;
   double car_max_projection_distance_m_ = 0.5;
   double car_max_range_m_ = 1.6;
@@ -1815,6 +1837,7 @@ private:
   std::unordered_set<int> path_stop_class_ids_;
   std::unordered_set<int> park_class_ids_;
   std::unordered_set<int> traffic_light_stop_colors_;
+  std::unordered_set<int> traffic_light_stop_class_ids_;
 
   std::vector<Box2d> crosswalk_zone_boxes_;
   std::vector<Box2d> parking_sign_zone_boxes_;

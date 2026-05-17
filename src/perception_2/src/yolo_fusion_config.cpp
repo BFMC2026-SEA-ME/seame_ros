@@ -170,19 +170,6 @@ YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node)
   cfg.mask_depth_margin_m = node.declare_parameter<double>(
     "mask_depth_margin_m", cfg.mask_depth_margin_m);
 
-  cfg.publish_traffic_color = node.declare_parameter<bool>(
-    "publish_traffic_color", cfg.publish_traffic_color);
-  cfg.traffic_color_topic = node.declare_parameter<std::string>(
-    "traffic_color_topic", cfg.traffic_color_topic);
-  cfg.traffic_light_class_id = node.declare_parameter<int>(
-    "traffic_light_class_id", cfg.traffic_light_class_id);
-  cfg.traffic_color_min_box_px = node.declare_parameter<int>(
-    "traffic_color_min_box_px", cfg.traffic_color_min_box_px);
-  cfg.traffic_color_inner_crop_ratio = node.declare_parameter<double>(
-    "traffic_color_inner_crop_ratio", cfg.traffic_color_inner_crop_ratio);
-  cfg.traffic_color_score_threshold = node.declare_parameter<double>(
-    "traffic_color_score_threshold", cfg.traffic_color_score_threshold);
-
   cfg.class_min_samples = parse_min_samples_by_class(min_samples_raw);
   cfg.depth_repr_mode = normalize_depth_repr_mode(cfg.depth_repr_mode);
   cfg.base_x_eps_m = std::max(0.0, cfg.base_x_eps_m);
@@ -198,10 +185,5 @@ YoloFusionConfig load_yolo_fusion_config(rclcpp::Node & node)
   cfg.rough_depth_roi_ratio = std::clamp(cfg.rough_depth_roi_ratio, 0.1, 1.0);
   cfg.rough_depth_lower_percentile = std::clamp(cfg.rough_depth_lower_percentile, 0.05, 0.95);
   cfg.mask_depth_margin_m = std::max(0.0, cfg.mask_depth_margin_m);
-
-  cfg.traffic_color_min_box_px = std::max(1, cfg.traffic_color_min_box_px);
-  cfg.traffic_color_inner_crop_ratio =
-    std::clamp(cfg.traffic_color_inner_crop_ratio, 0.1, 1.0);
-  cfg.traffic_color_score_threshold = std::max(0.0, cfg.traffic_color_score_threshold);
   return cfg;
 }

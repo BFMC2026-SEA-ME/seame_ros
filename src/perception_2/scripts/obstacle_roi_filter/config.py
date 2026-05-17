@@ -142,18 +142,18 @@ class ObstacleRoiFilterConfig:
     # parking_sign 전용 map-frame 게이팅 박스. 빈 값이면 필터 비활성(기존 동작 유지).
     # 형식: "[x1, y1, x2, y2], [x1, y1, x2, y2], ..." (crosswalk_zone_boxes 와 동일).
     parking_sign_zone_boxes: str = ""
-    # ---- class ids ----
-    lane_change_class_ids: List[int] = field(default_factory=lambda: [12])
-    lights_class_ids: List[int] = field(default_factory=lambda: [9])
+    # ---- class ids (신 YOLO 모델: PEDESTRIAN=9, CAR=10, RED=11, YELLOW=12, GREEN=13) ----
+    lane_change_class_ids: List[int] = field(default_factory=lambda: [10])
+    lights_class_ids: List[int] = field(default_factory=lambda: [11, 12, 13])
     stop_class_ids: List[int] = field(default_factory=lambda: [2])
     highway_enter_class_ids: List[int] = field(default_factory=lambda: [1])
     highway_exit_class_ids: List[int] = field(default_factory=lambda: [7])
     crosswalk_class_ids: List[int] = field(default_factory=lambda: [5])
-    path_stop_class_ids: List[int] = field(default_factory=lambda: [11])
+    path_stop_class_ids: List[int] = field(default_factory=lambda: [9])
     park_class_ids: List[int] = field(default_factory=lambda: [4])
 
     # ---- vehicle-on-path reasoning ----
-    car_class_id: int = 12
+    car_class_id: int = 10
     car_min_score: float = 0.70
     car_box_length_m: float = 0.40
     car_box_width_m: float = 0.20
@@ -203,7 +203,7 @@ class ObstacleRoiFilterConfig:
     # 사용, false면 기존 _extract_vehicle_obstacles 경로 유지.
     use_tracked_objects: bool = False
     tracked_objects_topic: str = "/perception/tracked_objects"
-    tracked_car_class_id: int = 12
+    tracked_car_class_id: int = 10
     # tracking_node 메시지가 이 시간 이상 미수신이면 legacy 경로로 fallback.
     tracked_obj_stale_timeout_sec: float = 1.0
 
@@ -243,7 +243,12 @@ class ObstacleRoiFilterConfig:
     original_lane_forward_check_s_min: float = 0.05
     original_lane_forward_check_s_max: float = 0.9
     lights_stop_enabled: bool = False
+    # Deprecated: 외부 /traffic_color_nearest enum (0=red, 1=yellow, 2=green) 기반 stop 결정 용도.
+    # 현 stop 결정은 traffic_light_stop_class_ids 를 사용. 호환을 위해 필드 유지.
     traffic_light_stop_colors: List[int] = field(default_factory=lambda: [0, 1])
+    # 신 YOLO 모델 (RED=11, YELLOW=12, GREEN=13) class_id 중 stop 을 트리거할 class.
+    # 기본값 [11, 12] = RED/YELLOW 에서 정지, GREEN 에서 통과.
+    traffic_light_stop_class_ids: List[int] = field(default_factory=lambda: [11, 12])
     cruise_target_speed: float = 25.0
     crosswalk_target_speed: float = 15.0
     highway_target_speed: float = 40.0
@@ -535,6 +540,9 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         ),
         lights_stop_enabled=bool(gp("lights_stop_enabled")),
         traffic_light_stop_colors=_normalize_int_list(gp("traffic_light_stop_colors")),
+        traffic_light_stop_class_ids=_normalize_int_list(
+            gp("traffic_light_stop_class_ids")
+        ),
         cruise_target_speed=float(gp("cruise_target_speed")),
         crosswalk_target_speed=float(gp("crosswalk_target_speed")),
         highway_target_speed=float(gp("highway_target_speed")),
@@ -755,6 +763,9 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
     for color in cfg.traffic_light_stop_colors:
         if color not in (0, 1, 2):
             raise ValueError("traffic_light_stop_colors values must be 0, 1, or 2")
+    for cid in cfg.traffic_light_stop_class_ids:
+        if int(cid) < 0:
+            raise ValueError("traffic_light_stop_class_ids values must be >= 0")
     if cfg.cruise_target_speed < 0.0:
         raise ValueError("cruise_target_speed must be >= 0")
     if cfg.crosswalk_target_speed < 0.0:

@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""main_camera_tl: main.launch.py 의 카메라 HSV traffic light 변종.
+"""main_camera_tl: main.launch.py 의 카메라 전용 traffic light 변종.
 
 main.launch.py 는 외부에서 발행되는 ``/traffic_color`` 를 ``traffic_light_selector``
-가 받아 ``/traffic_color_nearest`` 로 재발행하는 구조다. 이 launch 는 대신
-``new_obj_detect_lane_node`` 가 detection box 안의 픽셀을 HSV 로 직접 분류해
-``/traffic_color_perception`` 으로 발행하고, ``obstacle_roi_filter`` 가 이
-토픽을 구독한다 (= total_system.launch.py 와 동일한 흐름).
+가 받아 ``/traffic_color_nearest`` 로 재발행하는 구조다. 이 launch 는 selector
+없이 카메라 YOLO detection (RED_LIGHT=11, YELLOW_LIGHT=12, GREEN_LIGHT=13)
+만으로 신호등 색을 결정한다 — stop 판정은 obstacle_roi_filter 의
+``traffic_light_stop_class_ids`` 로 처리.
 
 차이점 (vs main.launch.py):
-- ``obj_detect`` 에 ``publish_traffic_color: True`` + ``traffic_color_topic:
-  /traffic_color_perception`` parameter 추가.
-- ``obstacle_roi_filter`` 의 ``traffic_color_topic`` 을 ``/traffic_color_perception``
-  로 override.
 - ``traffic_light_selector`` 노드를 실행하지 않는다.
 
 그 외 노드 / delay / EKF / parking include 는 main.launch.py 와 동일.
@@ -73,9 +69,6 @@ def _create_obj_detect_node(context, yolo_params):
         yolo_params_file,
         {
             'use_sim_time': LaunchConfiguration('use_sim_time'),
-            # camera HSV 분류 결과를 perception 노드가 직접 발행. selector 사용 안 함.
-            'publish_traffic_color': True,
-            'traffic_color_topic': '/traffic_color_perception',
         },
     ]
 
@@ -202,8 +195,6 @@ def _build_runtime_nodes(
     crosswalk_zone_boxes = _read_crosswalk_zone_boxes(lane_change_yaml_path)
     roi_filter_overrides = {
         "use_sim_time": use_sim_time,
-        # obstacle_roi_filter 가 perception 노드의 HSV 분류 색을 직접 구독.
-        "traffic_color_topic": "/traffic_color_perception",
     }
     if crosswalk_zone_boxes:
         roi_filter_overrides["crosswalk_zone_boxes"] = crosswalk_zone_boxes
@@ -315,8 +306,7 @@ def _build_runtime_nodes(
     )
 
     # main.launch.py 의 traffic_light_selector 는 이 변종에서 실행하지 않는다.
-    # obj_detect 가 직접 /traffic_color_perception 으로 HSV 분류 색을 발행하고
-    # obstacle_roi_filter 가 그것을 구독한다.
+    # 신호등 색은 obstacle_roi_filter 가 직접 YOLO RED/YELLOW/GREEN class_id 로 결정.
     # ──────────────────────────────────────────────────────────────────────────
 
     bisenet_start_delay = float(
