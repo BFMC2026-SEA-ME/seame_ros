@@ -1814,10 +1814,6 @@ class BfmcParkingOrchestrator(Node):
         self._set_steer(steer_deg)
         self._set_speed(speed_mps)
         start = self.get_clock().now()
-        start_pose = self.pose_for_checks()
-        start_xy: Optional[Tuple[float, float]] = None
-        if start_pose is not None:
-            start_xy = (float(start_pose.position.x), float(start_pose.position.y))
         reach_dist = max(0.0, stop_dist)
         max_duration = max(0.1, max_sec)
 
@@ -1825,36 +1821,35 @@ class BfmcParkingOrchestrator(Node):
             elapsed = (self.get_clock().now() - start).nanoseconds / 1e9
             dist = self._distance_to_point(target_x, target_y, use_euclidean=True)
             reached = dist is not None and dist <= reach_dist
-            passed_target = False
+            x_reached = False
             pose = self.pose_for_checks()
-            if start_xy is not None and pose is not None:
-                sx, sy = start_xy
-                gx = float(target_x) - sx
-                gy = float(target_y) - sy
-                goal_len = math.hypot(gx, gy)
-                if goal_len > 1e-6:
-                    px = float(pose.position.x) - float(target_x)
-                    py = float(pose.position.y) - float(target_y)
-                    along = (px * gx + py * gy) / goal_len
-                    lateral = abs(px * gy - py * gx) / goal_len
-                    lateral_tol = max(0.12, 2.0 * reach_dist)
-                    passed_target = along >= 0.0 and lateral <= lateral_tol
-            if reached or passed_target or elapsed >= max_duration:
+            cur_x = None
+            if pose is not None:
+                cur_x = float(pose.position.x)
+                x_tol = max(0.01, reach_dist)
+                if speed_mps < 0.0:
+                    x_reached = cur_x <= float(target_x) + x_tol
+                elif speed_mps > 0.0:
+                    x_reached = cur_x >= float(target_x) - x_tol
+            if reached or x_reached or elapsed >= max_duration:
                 self._cancel_hardcoded_timer()
                 self._brake()
                 if reached:
                     self.get_logger().info(
                         f"Post yaw-align parking target reached: dist={dist:.3f}"
                     )
-                elif passed_target:
+                elif x_reached:
                     self.get_logger().info(
-                        "Post yaw-align parking target passed -> stop "
-                        f"(dist={'unknown' if dist is None else f'{dist:.3f}'})"
+                        "Post yaw-align parking target x reached -> stop "
+                        f"(x={'unknown' if cur_x is None else f'{cur_x:.4f}'}, "
+                        f"target_x={target_x:.4f}, "
+                        f"dist={'unknown' if dist is None else f'{dist:.3f}'})"
                     )
                 else:
                     self.get_logger().warn(
                         f"Post yaw-align target drive timed out after {elapsed:.1f}s "
                         f"(target=({target_x:.4f}, {target_y:.4f}), "
+                        f"x={'unknown' if cur_x is None else f'{cur_x:.4f}'}, "
                         f"dist={'unknown' if dist is None else f'{dist:.3f}'})"
                     )
                 if on_complete:
