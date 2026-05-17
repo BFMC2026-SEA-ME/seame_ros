@@ -158,6 +158,8 @@ class BfmcParkingOrchestrator(Node):
             "forward_x_values": [-1.0],
             "park_in_path_mode": "shifted_default_path",
             "park_out_path_mode": "reverse_park_in",
+            "park_in_left_template_source_slot": 2,
+            "park_in_left_template_apply_slots": [-1],
             "park_shift_source_start_rows": [-1],
             "park_in_shift_ramp_done_rows": [-1],
             "park_out_shift_ramp_done_rows": [-1],
@@ -367,6 +369,12 @@ class BfmcParkingOrchestrator(Node):
         self.parking_speed_publish_hz = float(self.get_parameter("parking_speed_publish_hz").value)
         self.park_in_path_mode = str(self.get_parameter("park_in_path_mode").value).strip().lower()
         self.park_out_path_mode = str(self.get_parameter("park_out_path_mode").value).strip().lower()
+        self.park_in_left_template_source_slot = int(
+            self.get_parameter("park_in_left_template_source_slot").value
+        )
+        self.park_in_left_template_apply_slots = self._parse_nonnegative_int_list(
+            list(self.get_parameter("park_in_left_template_apply_slots").value)
+        )
         self.park_shift_source_start_rows = self._parse_nonnegative_int_list(
             list(self.get_parameter("park_shift_source_start_rows").value)
         )
@@ -1085,6 +1093,9 @@ class BfmcParkingOrchestrator(Node):
         return True
 
     def _build_path_based_park_in(self) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
+        template_path = self._build_left_template_park_in_path()
+        if template_path is not None:
+            return template_path
         return self._build_shifted_park_in_path()
 
     def _shift_segment_index(self) -> Optional[int]:
@@ -1123,13 +1134,19 @@ class BfmcParkingOrchestrator(Node):
             return float(self.park_in_right_shift_y_offset_finals[slot_idx])
         return float(self.park_shift_y_offset_final)
 
-    def _build_shifted_park_in_path(self) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
-        slot_idx = self._shift_segment_index()
+    def _build_shifted_park_in_core(
+        self, slot_idx: int, side: str
+    ) -> Optional[Tuple[List[Tuple[float, float]], List[float], int, int, int, float]]:
         if slot_idx is None:
-            self.get_logger().warn("No shifted park-in rows configured.")
+            return None
+        if not (0 <= slot_idx < len(self.park_shift_source_start_rows)):
+            self.get_logger().warn(f"No shifted park-in start row for slot_idx={slot_idx}.")
             return None
         if slot_idx >= len(self.park_in_shift_ramp_done_rows):
             self.get_logger().warn(f"No park-in ramp_done row for slot_idx={slot_idx}.")
+            return None
+        if slot_idx >= len(self.park_shift_source_end_rows):
+            self.get_logger().warn(f"No shifted park-in end row for slot_idx={slot_idx}.")
             return None
 
         start_row = self.park_shift_source_start_rows[slot_idx]
@@ -1148,7 +1165,6 @@ class BfmcParkingOrchestrator(Node):
             )
             return None
 
-        side = self._normal_side_for_parking()
         final_offset = self._park_in_shift_y_offset_final(slot_idx)
         ramp_len = max(1, end_row - ramp_done_row)
         points: List[Tuple[float, float]] = []
@@ -1166,6 +1182,76 @@ class BfmcParkingOrchestrator(Node):
             points.append((x + nx * offset, y + ny * offset))
 
         yaws = self._recompute_yaws_from_points(points, reverse=True)
+        return points, yaws, start_row, ramp_done_row, end_row, final_offset
+
+    def _build_left_template_park_in_path(self) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
+        if self.parking_side != "left":
+            return None
+        slot_idx = self._shift_segment_index()
+        if slot_idx is None:
+            return None
+        slot_number = slot_idx + 1
+        if slot_number not in self.park_in_left_template_apply_slots:
+            return None
+
+        template_slot_idx = int(self.park_in_left_template_source_slot) - 1
+        if template_slot_idx == slot_idx:
+            return None
+        if not (0 <= template_slot_idx < len(self.forward_targets_xy)):
+            self.get_logger().warn(
+                f"Invalid park_in_left_template_source_slot={self.park_in_left_template_source_slot}"
+            )
+            return None
+        if not (0 <= slot_idx < len(self.forward_targets_xy)):
+            self.get_logger().warn(
+                f"No forward target for template park-in slot={slot_number}"
+            )
+            return None
+
+        built = self._build_shifted_park_in_core(template_slot_idx, "left")
+        if built is None:
+            return None
+        template_points, template_yaws, start_row, ramp_done_row, end_row, final_offset = built
+        if not template_points:
+            return None
+
+        src_fx, src_fy = self.forward_targets_xy[template_slot_idx]
+        dst_fx, dst_fy = self.forward_targets_xy[slot_idx]
+        dx = float(dst_fx) - float(src_fx)
+        dy = float(dst_fy) - float(src_fy)
+        points = [(x + dx, y + dy) for x, y in template_points]
+        yaws = list(template_yaws)
+
+        pose = self.pose_for_checks()
+        if pose is not None:
+            points, yaws = self._prepend_pose_bridge(
+                pose, points, yaws, reverse=True, samples=self.park_in_bridge_samples
+            )
+
+        if 0 <= slot_idx < len(self.park_shift_source_start_rows):
+            self.current_shifted_park_start_row = self.park_shift_source_start_rows[slot_idx]
+        else:
+            self.current_shifted_park_start_row = start_row
+
+        self.get_logger().info(
+            f"Template left park-in path: source_slot={template_slot_idx + 1} -> "
+            f"slot={slot_number}, template_rows={end_row}->{start_row}, "
+            f"ramp_done={ramp_done_row}, offset={self.park_shift_y_offset_start:.3f}->{final_offset:.3f}, "
+            f"forward_shift=({dx:.4f}, {dy:.4f}), points={len(points)}, "
+            f"goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
+        )
+        return points, yaws
+
+    def _build_shifted_park_in_path(self) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
+        slot_idx = self._shift_segment_index()
+        if slot_idx is None:
+            self.get_logger().warn("No shifted park-in rows configured.")
+            return None
+        side = self._normal_side_for_parking()
+        built = self._build_shifted_park_in_core(slot_idx, side)
+        if built is None:
+            return None
+        points, yaws, start_row, ramp_done_row, end_row, final_offset = built
         pose = self.pose_for_checks()
         if pose is not None:
             points, yaws = self._prepend_pose_bridge(

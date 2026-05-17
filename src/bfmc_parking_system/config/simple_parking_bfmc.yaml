@@ -7,7 +7,10 @@ bfmc_parking_orchestrator:
     # 결정한 target_slot 의 row_idx 와 1:1 매핑되어 사용된다.
     # orchestrator가 bfmc_parking_path.csv에서 가장 가까운 path point로 매핑한다.
     parking_path_file: bfmc_parking_system/config/bfmc_parking_path.csv
-    forward_x_values: [10.180, 10.960, 11.700, 12.556, 13.345]
+    # 기존 main 값:
+    # forward_x_values: [10.180, 10.960, 11.700, 12.556, 13.345]
+    # 1번->2번 forward 간격(0.780m)을 3/4/5번에도 동일하게 적용.
+    forward_x_values: [10.180, 10.960, 11.740, 12.520, 13.300]
 
     # 시뮬레이터에서 테스트 시 forward_x_values를 아래와 같이 약간 조정한다. 실제 차량에서는 원래 값 사용.
     # forward_x_values: [10.180, 10.960, 11.810, 12.556, 13.345]
@@ -20,6 +23,9 @@ bfmc_parking_orchestrator:
     # hardcoded 시퀀스는 path 생성 실패나 실험 시 fallback으로 사용한다.
     park_in_path_mode: shifted_default_path
     park_out_path_mode: shifted_default_path
+    # left park-in에서 3/4/5번 슬롯은 2번 슬롯의 안정적인 경로 shape을 forward 기준으로 이동해 사용.
+    park_in_left_template_source_slot: 2
+    park_in_left_template_apply_slots: [3, 4, 5]
     use_path_based_park_in: true
     use_hardcoded_park_in: false
     # true면 park-in/yaw-align 완료 후 hardcoded/path park-out을 모두 생략하고 default mode로 복귀.
