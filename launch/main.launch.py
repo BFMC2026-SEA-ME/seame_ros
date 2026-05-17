@@ -256,6 +256,10 @@ def _build_runtime_nodes(
             "use_sim_time": use_sim_time,
             "status_period": ParameterValue(
                 LaunchConfiguration("status_period"), value_type=float),
+            "verbose": ParameterValue(
+                LaunchConfiguration("status_verbose"), value_type=bool),
+            "monitor_sensor_topics": ParameterValue(
+                LaunchConfiguration("status_monitor_sensor_topics"), value_type=bool),
         }],
     )
 
@@ -505,6 +509,16 @@ def generate_launch_description() -> LaunchDescription:
             "status_log_level",
             default_value="info",
             description="dl3_status_monitor 로그 레벨",
+        ),
+        DeclareLaunchArgument(
+            "status_verbose",
+            default_value="false",
+            description="dl3_status_monitor 상세 로그 활성화",
+        ),
+        DeclareLaunchArgument(
+            "status_monitor_sensor_topics",
+            default_value="false",
+            description="dl3_status_monitor 원본 camera/depth 토픽 구독 활성화",
         ),
         DeclareLaunchArgument(
             "bisenet_start_delay",
