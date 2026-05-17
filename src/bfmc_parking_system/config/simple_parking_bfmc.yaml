@@ -46,7 +46,7 @@ bfmc_parking_orchestrator:
     park_shift_source_start_rows: [73, 98, 124, 157, 179]
     park_in_shift_ramp_done_rows: [76, 101, 127, 160, 182]
     park_out_shift_ramp_done_rows: [96, 122, 149, 175, 201]
-    park_shift_source_end_rows: [101, 127, 152, 181, 207]
+    park_shift_source_end_rows: [101, 127, 153, 179, 205]
 
     # 시뮬레이터에서 테스트 시 source row를 아래와 같이 약간 조정한다. 실제 차량에서는 원래 값 사용.
     # park_shift_source_start_rows: [71, 95, 127, 152, 177]
