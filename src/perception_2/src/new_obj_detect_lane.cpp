@@ -2,6 +2,7 @@
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/int32.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <vision_msgs/msg/detection3_d_array.hpp>
@@ -84,6 +85,97 @@ void register_owner_z(
   cv::min(sub, cv::Scalar(rough_z), sub);
 }
 
+enum class TrafficLightColor : int
+{
+  Unknown = -1,
+  Red = 0,
+  Yellow = 1,
+  Green = 2,
+};
+
+// Classify the dominant lamp color inside `roi_bgr` using HSV thresholds + vertical
+// position weights (top=red, middle=yellow, bottom=green). Mirrors
+// `classify_light_color` in scripts/traffic_light_video_detect.py.
+TrafficLightColor classify_light_color(const cv::Mat & roi_bgr, double score_threshold)
+{
+  if (roi_bgr.empty()) {
+    return TrafficLightColor::Unknown;
+  }
+
+  cv::Mat blurred;
+  cv::GaussianBlur(roi_bgr, blurred, cv::Size(5, 5), 0.0);
+
+  cv::Mat hsv;
+  cv::cvtColor(blurred, hsv, cv::COLOR_BGR2HSV);
+
+  std::vector<cv::Mat> ch;
+  cv::split(hsv, ch);  // H, S, V (CV_8U each)
+
+  cv::Mat sat_bright = (ch[1] >= 70) & (ch[2] >= 110);
+  if (cv::countNonZero(sat_bright) == 0) {
+    return TrafficLightColor::Unknown;
+  }
+
+  cv::Mat red_mask = (((ch[0] <= 12) | (ch[0] >= 168)) & sat_bright);
+  cv::Mat yellow_mask = (((ch[0] >= 15) & (ch[0] <= 40)) & sat_bright);
+  cv::Mat green_mask = (((ch[0] >= 40) & (ch[0] <= 95)) & sat_bright);
+
+  // Vertical position weights — Python uses three step regions.
+  // top region (0~1/3): red 1.0, yellow 0.25, green 0.10
+  // mid region (1/3~2/3): red 0.35, yellow 1.0, green 0.35
+  // bot region (2/3~1): red 0.10, yellow 0.25, green 1.0
+  const int h = roi_bgr.rows;
+  const int w = roi_bgr.cols;
+  cv::Mat top_w = cv::Mat::zeros(h, w, CV_32FC1);
+  cv::Mat mid_w = cv::Mat::zeros(h, w, CV_32FC1);
+  cv::Mat bot_w = cv::Mat::zeros(h, w, CV_32FC1);
+  for (int y = 0; y < h; ++y) {
+    const float yf = static_cast<float>(y) / static_cast<float>(std::max(1, h));
+    float tw, mw, bw;
+    if (yf < 1.0f / 3.0f) {
+      tw = 1.0f; mw = 0.25f; bw = 0.10f;
+    } else if (yf < 2.0f / 3.0f) {
+      tw = 0.35f; mw = 1.0f; bw = 0.35f;
+    } else {
+      tw = 0.10f; mw = 0.25f; bw = 1.0f;
+    }
+    top_w.row(y).setTo(tw);
+    mid_w.row(y).setTo(mw);
+    bot_w.row(y).setTo(bw);
+  }
+
+  cv::Mat s_f, v_f;
+  ch[1].convertTo(s_f, CV_32FC1, 1.0 / 255.0);
+  ch[2].convertTo(v_f, CV_32FC1, 1.0 / 255.0);
+  cv::Mat pixel_weight = s_f.mul(v_f);
+
+  auto color_score = [&](const cv::Mat & mask, const cv::Mat & pos_w) -> double {
+    cv::Mat mask_f;
+    mask.convertTo(mask_f, CV_32FC1, 1.0 / 255.0);
+    cv::Mat contrib = mask_f.mul(pos_w).mul(pixel_weight);
+    return cv::sum(contrib)[0];
+  };
+
+  const double red_score = color_score(red_mask, top_w);
+  const double yellow_score = color_score(yellow_mask, mid_w);
+  const double green_score = color_score(green_mask, bot_w);
+
+  double best = red_score;
+  TrafficLightColor best_color = TrafficLightColor::Red;
+  if (yellow_score > best) {
+    best = yellow_score;
+    best_color = TrafficLightColor::Yellow;
+  }
+  if (green_score > best) {
+    best = green_score;
+    best_color = TrafficLightColor::Green;
+  }
+  if (best < score_threshold) {
+    return TrafficLightColor::Unknown;
+  }
+  return best_color;
+}
+
 }  // namespace
 
 class YoloPathFusionNode : public rclcpp::Node
@@ -164,6 +256,10 @@ public:
     if (cfg_.publish_debug_image) {
       debug_img_pub_ = create_publisher<sensor_msgs::msg::Image>(
         cfg_.debug_image_topic, 10);
+    }
+    if (cfg_.publish_traffic_color) {
+      traffic_color_pub_ = create_publisher<std_msgs::msg::Int32>(
+        cfg_.traffic_color_topic, low_latency_qos);
     }
 
     worker_thread_ = std::thread(&YoloPathFusionNode::worker_loop, this);
@@ -407,9 +503,13 @@ private:
       cfg_.publish_debug_image &&
       debug_img_pub_ &&
       debug_img_pub_->get_subscription_count() > 0U;
+    const bool wants_traffic_color =
+      cfg_.publish_traffic_color &&
+      traffic_color_pub_ &&
+      traffic_color_pub_->get_subscription_count() > 0U;
     const bool needs_processing =
       wants_det_json || wants_det_msg || wants_det_map || wants_det_map_xy ||
-      wants_markers || wants_debug_image;
+      wants_markers || wants_debug_image || wants_traffic_color;
     if (!needs_processing) {
       return;
     }
@@ -787,6 +887,78 @@ private:
       }
     }
 
+    // Traffic light color publish — pick representative LIGHTS by Xb (forward
+    // distance) and HSV-classify its bbox. Published BEFORE detection messages
+    // so downstream callbacks have the latest color when they consume the
+    // matching /yolo/detections frame.
+    if (wants_traffic_color) {
+      int representative_color = static_cast<int>(TrafficLightColor::Unknown);
+      bool have_representative = false;
+      float best_x = std::numeric_limits<float>::infinity();
+      float best_range = std::numeric_limits<float>::infinity();
+      int best_area = -1;
+      const int frame_w = frame.cols;
+      const int frame_h = frame.rows;
+      const double crop_ratio = cfg_.traffic_color_inner_crop_ratio;
+      const int min_px = cfg_.traffic_color_min_box_px;
+
+      for (size_t i = 0; i < dets.size(); ++i) {
+        const auto & det = dets[i];
+        if (det.class_id != cfg_.traffic_light_class_id) {
+          continue;
+        }
+        if (!per_det[i].valid) {
+          continue;
+        }
+
+        // Inner crop to suppress housing/background pixels.
+        const int crop_w = std::max(1, static_cast<int>(std::round(det.box.width * crop_ratio)));
+        const int crop_h = std::max(1, static_cast<int>(std::round(det.box.height * crop_ratio)));
+        const int crop_x = det.box.x + (det.box.width - crop_w) / 2;
+        const int crop_y = det.box.y + (det.box.height - crop_h) / 2;
+        cv::Rect roi = cv::Rect(crop_x, crop_y, crop_w, crop_h) &
+          cv::Rect(0, 0, frame_w, frame_h);
+        if (roi.width < min_px || roi.height < min_px) {
+          continue;
+        }
+
+        const TrafficLightColor color = classify_light_color(
+          frame(roi), cfg_.traffic_color_score_threshold);
+        if (color == TrafficLightColor::Unknown) {
+          continue;
+        }
+
+        const float x = per_det[i].Xb;
+        const float range =
+          std::hypot(per_det[i].Xb, per_det[i].Yb);
+        const int area = det.box.area();
+
+        bool pick = false;
+        if (!have_representative) {
+          pick = true;
+        } else if (x < best_x) {
+          pick = true;
+        } else if (x == best_x) {
+          if (range < best_range) {
+            pick = true;
+          } else if (range == best_range && area > best_area) {
+            pick = true;
+          }
+        }
+        if (pick) {
+          representative_color = static_cast<int>(color);
+          have_representative = true;
+          best_x = x;
+          best_range = range;
+          best_area = area;
+        }
+      }
+
+      std_msgs::msg::Int32 color_msg;
+      color_msg.data = representative_color;  // -1 / 0 / 1 / 2
+      traffic_color_pub_->publish(color_msg);
+    }
+
     if (wants_det_json) {
       ss << "]";
       std_msgs::msg::String info_msg;
@@ -839,6 +1011,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr det_map_xy_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr debug_img_pub_;
+  rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr traffic_color_pub_;
   cv::Mat bgr_scratch_;
 
   std::mutex data_mutex_;
