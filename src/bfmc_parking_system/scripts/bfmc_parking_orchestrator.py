@@ -27,13 +27,14 @@ class State(Enum):
     DRIVE_PARKING_AREA = 2
     DRIVE_FORWARD = 3
     WAIT_FORWARD_STOP = 4
-    PARK_IN = 5
-    PARK_IN_ALIGN = 6
-    PARK_IN_POST_MOVE = 7
-    WAIT_PARK_OUT = 8
-    PARK_OUT = 9
-    PARK_OUT_ALIGN = 10
-    DONE = 11
+    PARK_IN_ARMING = 5
+    PARK_IN = 6
+    PARK_IN_ALIGN = 7
+    PARK_IN_POST_MOVE = 8
+    WAIT_PARK_OUT = 9
+    PARK_OUT = 10
+    PARK_OUT_ALIGN = 11
+    DONE = 12
 
 
 class BfmcParkingOrchestrator(Node):
@@ -49,6 +50,8 @@ class BfmcParkingOrchestrator(Node):
         self.state = State.IDLE
         self.current_map_pose: Optional[Pose] = None
         self.current_odom_pose: Optional[Pose] = None
+        self.current_odom_speed_abs: Optional[float] = None
+        self.current_odom_speed_stamp = None
         # current_idx 는 target_slot 수신 시 row_idx (= (slot_id-1)//2) 로 set.
         self.current_idx = -1
         self.target_slot_id: Optional[int] = None
@@ -57,7 +60,9 @@ class BfmcParkingOrchestrator(Node):
         self.current_forward_path_idx = -1
         self.current_forward_xy: Optional[Tuple[float, float]] = None
         self.forward_stop_start_time = None
+        self.forward_stop_stable_count = 0
         self.sign_stop_start_time = None
+        self.park_in_arming_start_time = None
         self.path_park_in_start_time = None
         self.path_park_out_start_time = None
         self.parking_side = "right"
@@ -207,8 +212,15 @@ class BfmcParkingOrchestrator(Node):
             "sign_stop_sec": 2.0,
             # Forward target 도달 판정 거리.
             "forward_reach_dist": 0.10,
-            # Stop duration after reaching forward target before hardcoded parking starts.
+            # Minimum stop duration after reaching forward target before parking starts.
             "forward_stop_sec": 0.5,
+            # Also require odometry speed to be near zero for several timer cycles.
+            "forward_stop_speed_threshold": 0.02,
+            "forward_stop_stable_cycles": 3,
+            "forward_stop_odom_timeout_sec": 0.5,
+            "forward_stop_max_sec": 2.5,
+            # Pause global control, publish the park-in path and negative speed, then unpause.
+            "park_in_arming_sec": 0.20,
             "distance_mode": "x_only",  # x_only | euclidean
             "autostart": False,
             "allow_restart": False,
@@ -418,6 +430,17 @@ class BfmcParkingOrchestrator(Node):
         self.sign_stop_sec = float(self.get_parameter("sign_stop_sec").value)
         self.forward_reach_dist = float(self.get_parameter("forward_reach_dist").value)
         self.forward_stop_sec = float(self.get_parameter("forward_stop_sec").value)
+        self.forward_stop_speed_threshold = float(
+            self.get_parameter("forward_stop_speed_threshold").value
+        )
+        self.forward_stop_stable_cycles = int(
+            self.get_parameter("forward_stop_stable_cycles").value
+        )
+        self.forward_stop_odom_timeout_sec = float(
+            self.get_parameter("forward_stop_odom_timeout_sec").value
+        )
+        self.forward_stop_max_sec = float(self.get_parameter("forward_stop_max_sec").value)
+        self.park_in_arming_sec = float(self.get_parameter("park_in_arming_sec").value)
         self.distance_mode = str(self.get_parameter("distance_mode").value).strip().lower()
         self.autostart = bool(self.get_parameter("autostart").value)
         self.allow_restart = bool(self.get_parameter("allow_restart").value)
@@ -710,6 +733,10 @@ class BfmcParkingOrchestrator(Node):
 
     def on_odom(self, msg: Odometry):
         self.current_odom_pose = msg.pose.pose
+        vx = float(msg.twist.twist.linear.x)
+        vy = float(msg.twist.twist.linear.y)
+        self.current_odom_speed_abs = math.hypot(vx, vy)
+        self.current_odom_speed_stamp = self.get_clock().now()
 
     def on_target_slot(self, msg: Int8):
         # obstacle_roi_filter v6 가 결정한 슬롯. 1..10, 0은 target invalidation.
@@ -772,6 +799,8 @@ class BfmcParkingOrchestrator(Node):
         if self.state in (State.DRIVE_FORWARD, State.WAIT_FORWARD_STOP):
             self._clear_forward_target()
             self.forward_stop_start_time = None
+            self.forward_stop_stable_count = 0
+            self.park_in_arming_start_time = None
             self.state = State.DRIVE_PARKING_AREA
             self.control_pause_pub.publish(Bool(data=False))
             self.publish_cruise_speed()
@@ -819,7 +848,9 @@ class BfmcParkingOrchestrator(Node):
         self.current_idx = -1
         self._clear_forward_target()
         self.forward_stop_start_time = None
+        self.forward_stop_stable_count = 0
         self.sign_stop_start_time = None
+        self.park_in_arming_start_time = None
         self.path_park_in_start_time = None
         self.path_park_out_start_time = None
         self.parking_side = "right"
@@ -859,7 +890,10 @@ class BfmcParkingOrchestrator(Node):
         self.state = State.DONE
         self._clear_forward_target()
         self.forward_stop_start_time = None
+        self.forward_stop_stable_count = 0
         self.sign_stop_start_time = None
+        self.park_in_arming_start_time = None
+        self.path_park_in_start_time = None
         self.path_park_out_start_time = None
         self.parking_side = "right"
         self.park_in_goal_abs = None
@@ -890,6 +924,13 @@ class BfmcParkingOrchestrator(Node):
                 self.control_pause_pub.publish(Bool(data=True))
                 self._brake()
             self.publish_stop_speed()
+            return
+        if self.state == State.PARK_IN_ARMING and self._active_maneuver_path:
+            self.control_pause_pub.publish(Bool(data=True))
+            self._set_parking_maneuver_active(False)
+            path_msg = self._build_path_msg(self._active_maneuver_path, self._active_maneuver_yaws)
+            self._publish_maneuver_path(path_msg)
+            self._publish_longitudinal(float(-abs(self.parking_target_speed)))
             return
         if self.state == State.PARK_IN and self._active_maneuver_path:
             self._set_parking_maneuver_active(True)
@@ -963,6 +1004,7 @@ class BfmcParkingOrchestrator(Node):
             if reached_by_distance or overshot_by_x:
                 self.state = State.WAIT_FORWARD_STOP
                 self.forward_stop_start_time = self.get_clock().now()
+                self.forward_stop_stable_count = 0
                 self.control_pause_pub.publish(Bool(data=False))
                 self.publish_stop_speed()
                 reach_reason = "distance" if reached_by_distance else "x_overshoot"
@@ -980,12 +1022,58 @@ class BfmcParkingOrchestrator(Node):
             self.publish_stop_speed()
             if self.forward_stop_start_time is None:
                 self.forward_stop_start_time = self.get_clock().now()
+                self.forward_stop_stable_count = 0
                 return
             elapsed = (self.get_clock().now() - self.forward_stop_start_time).nanoseconds / 1e9
-            if elapsed < self.forward_stop_sec:
-                return
-            self.get_logger().info("Forward stop complete -> start parking")
+            speed_abs = self._fresh_odom_speed_abs()
+            stable_cycles = max(0, int(self.forward_stop_stable_cycles))
+            if stable_cycles <= 0:
+                speed_stable = True
+            elif speed_abs is not None and speed_abs <= max(0.0, self.forward_stop_speed_threshold):
+                self.forward_stop_stable_count += 1
+                speed_stable = self.forward_stop_stable_count >= stable_cycles
+            else:
+                self.forward_stop_stable_count = 0
+                speed_stable = False
+
+            min_elapsed = elapsed >= max(0.0, self.forward_stop_sec)
+            max_elapsed = (
+                self.forward_stop_max_sec > 0.0
+                and elapsed >= max(self.forward_stop_sec, self.forward_stop_max_sec)
+            )
+            if not (min_elapsed and speed_stable):
+                if max_elapsed:
+                    self.get_logger().warn(
+                        f"Forward stop speed wait timed out after {elapsed:.2f}s "
+                        f"(speed={'unknown' if speed_abs is None else f'{speed_abs:.3f}'}, "
+                        f"stable={self.forward_stop_stable_count}/{stable_cycles})"
+                    )
+                else:
+                    return
+            speed_text = "unknown" if speed_abs is None else f"{speed_abs:.3f}"
+            self.get_logger().info(
+                f"Forward stop complete -> arm parking "
+                f"(elapsed={elapsed:.2f}s, speed={speed_text}, "
+                f"stable={self.forward_stop_stable_count}/{stable_cycles})"
+            )
             self._start_parking()
+            return
+
+        if self.state == State.PARK_IN_ARMING:
+            self.control_pause_pub.publish(Bool(data=True))
+            if self._active_maneuver_path:
+                path_msg = self._build_path_msg(
+                    self._active_maneuver_path, self._active_maneuver_yaws
+                )
+                self._publish_maneuver_path(path_msg)
+                self._publish_longitudinal(float(-abs(self.parking_target_speed)))
+            if self.park_in_arming_start_time is None:
+                self.park_in_arming_start_time = self.get_clock().now()
+                return
+            elapsed = (self.get_clock().now() - self.park_in_arming_start_time).nanoseconds / 1e9
+            if elapsed < max(0.0, self.park_in_arming_sec):
+                return
+            self._release_path_based_park_in()
             return
 
         if self.state == State.PARK_IN and self.park_in_goal_abs is not None:
@@ -1039,6 +1127,8 @@ class BfmcParkingOrchestrator(Node):
 
         self._clear_forward_target()
         self.forward_stop_start_time = None
+        self.forward_stop_stable_count = 0
+        self.park_in_arming_start_time = None
         self.state = State.PARK_IN
         self.park_in_goal_abs = None
         self.park_out_goal_abs = None
@@ -1066,11 +1156,13 @@ class BfmcParkingOrchestrator(Node):
 
         self._clear_forward_target()
         self.forward_stop_start_time = None
-        self.state = State.PARK_IN
-        self._set_parking_maneuver_active(True)
+        self.forward_stop_stable_count = 0
+        self.park_in_arming_start_time = self.get_clock().now()
+        self.state = State.PARK_IN_ARMING
+        self._set_parking_maneuver_active(False)
         self.park_in_goal_abs = abs_points[-1]
         self.park_out_goal_abs = abs_points[0]
-        self.path_park_in_start_time = self.get_clock().now()
+        self.path_park_in_start_time = None
         self.park_in_entry_yaw = (
             self._quat_to_yaw(self.current_map_pose.orientation)
             if self.current_map_pose is not None
@@ -1083,14 +1175,35 @@ class BfmcParkingOrchestrator(Node):
 
         path_msg = self._build_path_msg(abs_points, abs_yaws)
         self._publish_maneuver_path(path_msg)
-        self.control_pause_pub.publish(Bool(data=False))
+        self.control_pause_pub.publish(Bool(data=True))
         self._publish_longitudinal(float(-abs(self.parking_target_speed)))
         gx, gy = self.park_in_goal_abs
         self.get_logger().info(
-            f"Start path-based park IN: side={self.parking_side}, "
-            f"goal=({gx:.4f}, {gy:.4f}), points={len(abs_points)}"
+            f"Arm path-based park IN: side={self.parking_side}, "
+            f"goal=({gx:.4f}, {gy:.4f}), points={len(abs_points)}, "
+            f"arming={max(0.0, self.park_in_arming_sec):.2f}s"
         )
         return True
+
+    def _release_path_based_park_in(self):
+        if self.state != State.PARK_IN_ARMING:
+            return
+        if not self._active_maneuver_path:
+            self.get_logger().warn("Park-in arming had no active path. Falling back to hardcoded parking.")
+            self._start_hardcoded_parking()
+            return
+        self.state = State.PARK_IN
+        self._set_parking_maneuver_active(True)
+        self.path_park_in_start_time = self.get_clock().now()
+        path_msg = self._build_path_msg(self._active_maneuver_path, self._active_maneuver_yaws)
+        self._publish_maneuver_path(path_msg)
+        self._publish_longitudinal(float(-abs(self.parking_target_speed)))
+        self.control_pause_pub.publish(Bool(data=False))
+        gx, gy = self.park_in_goal_abs if self.park_in_goal_abs is not None else (0.0, 0.0)
+        self.get_logger().info(
+            f"Start path-based park IN after arming: side={self.parking_side}, "
+            f"goal=({gx:.4f}, {gy:.4f}), points={len(self._active_maneuver_path)}"
+        )
 
     def _build_path_based_park_in(self) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
         template_path = self._build_left_template_park_in_path()
@@ -2077,6 +2190,14 @@ class BfmcParkingOrchestrator(Node):
     def _cancel_timers(self):
         self._cancel_hardcoded_timer()
         self._cancel_once_timer()
+
+    def _fresh_odom_speed_abs(self) -> Optional[float]:
+        if self.current_odom_speed_abs is None or self.current_odom_speed_stamp is None:
+            return None
+        age = (self.get_clock().now() - self.current_odom_speed_stamp).nanoseconds / 1e9
+        if age < 0.0 or age > max(0.0, self.forward_stop_odom_timeout_sec):
+            return None
+        return float(self.current_odom_speed_abs)
 
     def _forward_target_overshot_by_x(self, target_x: float) -> bool:
         # parking path 는 +x 방향. ego_x >= target_x 면 overshoot.
