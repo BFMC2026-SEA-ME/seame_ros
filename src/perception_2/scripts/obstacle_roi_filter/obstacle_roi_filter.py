@@ -2736,11 +2736,16 @@ class ObstacleRoiFilter(Node):
         cooldown_ns = int(max(0.0, self.cfg.detection_event_cooldown_sec) * 1e9)
         neighbor_cells = max(0, int(self.cfg.detection_event_neighbor_cells))
         park_ids = set(self.cfg.park_class_ids)
+        highway_enter_ids = set(self.cfg.highway_enter_class_ids)
+        in_hw_enter_gate, hw_enter_gate_valid = self._path_highway_enter_gate_status(now_ns)
+        highway_enter_event_allowed = bool(hw_enter_gate_valid and in_hw_enter_gate)
         touched_confirm_keys = set()
         published = 0
         for cand in result.event_candidates:
             map_x, map_y = apply_bl_to_map_transform(cand.x, cand.y, map_tf)
             class_id = int(cand.class_id)
+            if class_id in highway_enter_ids and not highway_enter_event_allowed:
+                continue
             if (
                 class_id in park_ids
                 and self._parking_sign_zone_boxes
