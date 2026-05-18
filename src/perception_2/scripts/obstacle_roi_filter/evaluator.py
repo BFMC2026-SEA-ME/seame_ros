@@ -35,6 +35,10 @@ class EvaluationResult:
     # path s 기준 가장 가까운 신호등 detection 의 class_id (RED=11/YELLOW=12/GREEN=13).
     # 신호등 detection 이 없으면 None. state_tracker 가 이 값으로 stop 판정.
     nearest_light_class_id: Optional[int]
+    # 가장 가까운 신호등의 ds (path mode, s_p - s_car) 와 x (XY fallback).
+    # state_tracker 가 stop/slowdown 거리 분기에 사용.
+    nearest_light_min_ds: Optional[float]
+    nearest_light_min_x: Optional[float]
     crosswalk_hit: bool
     crosswalk_release_s: Optional[float]
     park_hit: bool
@@ -509,6 +513,16 @@ def evaluate_detections(
         ),
         traffic_light_hit=traffic_light_hit,
         nearest_light_class_id=nearest_light_class_id,
+        nearest_light_min_ds=(
+            float(nearest_light_min_ds)
+            if nearest_light_min_ds is not None
+            else None
+        ),
+        nearest_light_min_x=(
+            float(nearest_light_min_x)
+            if nearest_light_min_x is not None
+            else None
+        ),
         crosswalk_hit=crosswalk_hit,
         crosswalk_release_s=(
             float(crosswalk_release_s) if crosswalk_release_s is not None else None

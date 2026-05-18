@@ -124,7 +124,7 @@ class ObstacleRoiFilterConfig:
     # use_path_sign_roi=True 일 때만 사용. False 면 기존 XY 경로.
     use_path_sign_roi: bool = False
     stop_sign_detection_s_max_m: float = 1.2
-    traffic_light_detection_s_max_m: float = 0.6
+    traffic_light_detection_s_max_m: float = 1.0
     parking_sign_detection_s_max_m: float = 0.95
     crosswalk_sign_detection_s_max_m: float = 0.7
     highway_enter_sign_detection_s_max_m: float = 1.2
@@ -135,6 +135,16 @@ class ObstacleRoiFilterConfig:
     # Path mode stop action gate (separated from detection).
     stop_sign_slowdown_start_s_m: float = 0.85
     stop_sign_stop_s_m: float = 0.55
+    # ---- Traffic light path action gate (v3) ----
+    # detection 자체는 traffic_light_detection_s_max_m 까지. stop/slowdown 구간 분리:
+    #   - ds ≤ traffic_light_stop_s_m: stop_class_ids 면 STOP (target=0)
+    #   - traffic_light_stop_s_m < ds ≤ traffic_light_slowdown_start_s_m:
+    #       slowdown_class_ids 면 flat slowdown (target=traffic_light_slowdown_target_speed)
+    # YELLOW 는 slowdown_class_ids 에만 포함 → 전 거리 slowdown, 정지 없음.
+    traffic_light_stop_s_m: float = 0.65
+    traffic_light_slowdown_start_s_m: float = 1.0
+    # Mini-latch (RED detection 깜빡임 흡수). 0.0 이면 binary.
+    traffic_light_stop_hold_sec: float = 0.3
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
     parking_zone_target_speed: float = 20.0
@@ -248,8 +258,16 @@ class ObstacleRoiFilterConfig:
     # 현 stop 결정은 traffic_light_stop_class_ids 를 사용. 호환을 위해 필드 유지.
     traffic_light_stop_colors: List[int] = field(default_factory=lambda: [0, 1])
     # 신 YOLO 모델 (RED=11, YELLOW=12, GREEN=13) class_id 중 stop 을 트리거할 class.
-    # 기본값 [11, 12] = RED/YELLOW 에서 정지, GREEN 에서 통과.
-    traffic_light_stop_class_ids: List[int] = field(default_factory=lambda: [11, 12])
+    # v3: RED 만 STOP. YELLOW 는 slowdown_class_ids 로 분리.
+    traffic_light_stop_class_ids: List[int] = field(default_factory=lambda: [11])
+    # v3 신규: slowdown 을 트리거할 class. RED + YELLOW 가 traffic_light_slowdown_target_speed 로 감속.
+    traffic_light_slowdown_class_ids: List[int] = field(default_factory=lambda: [11, 12])
+    # v3 신규: GREEN detection 시 stop mini-latch 즉시 release. RED→GREEN 출발 지연 방지.
+    traffic_light_green_class_ids: List[int] = field(default_factory=lambda: [13])
+    # v3 신규: 신호등 flat slowdown 속도 (RED 진입 구간 + YELLOW 전 구간 공용).
+    traffic_light_slowdown_target_speed: float = 20.0
+    # v3 신규: stop_sign slowdown 도 flat. 기존 cruise→0 ramp 대체.
+    stop_sign_slowdown_target_speed: float = 20.0
     cruise_target_speed: float = 25.0
     crosswalk_target_speed: float = 15.0
     highway_target_speed: float = 40.0
@@ -545,6 +563,19 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         traffic_light_stop_class_ids=_normalize_int_list(
             gp("traffic_light_stop_class_ids")
         ),
+        traffic_light_slowdown_class_ids=_normalize_int_list(
+            gp("traffic_light_slowdown_class_ids")
+        ),
+        traffic_light_green_class_ids=_normalize_int_list(
+            gp("traffic_light_green_class_ids")
+        ),
+        traffic_light_slowdown_target_speed=float(
+            gp("traffic_light_slowdown_target_speed")
+        ),
+        stop_sign_slowdown_target_speed=float(gp("stop_sign_slowdown_target_speed")),
+        traffic_light_stop_s_m=float(gp("traffic_light_stop_s_m")),
+        traffic_light_slowdown_start_s_m=float(gp("traffic_light_slowdown_start_s_m")),
+        traffic_light_stop_hold_sec=float(gp("traffic_light_stop_hold_sec")),
         cruise_target_speed=float(gp("cruise_target_speed")),
         crosswalk_target_speed=float(gp("crosswalk_target_speed")),
         highway_target_speed=float(gp("highway_target_speed")),
@@ -642,6 +673,50 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
     if cfg.stop_sign_detection_s_max_m < cfg.stop_sign_slowdown_start_s_m:
         raise ValueError(
             "stop_sign_detection_s_max_m must be >= stop_sign_slowdown_start_s_m"
+        )
+    # Traffic light path action gate (v3).
+    if cfg.traffic_light_stop_s_m < 0.0:
+        raise ValueError("traffic_light_stop_s_m must be >= 0")
+    if cfg.traffic_light_slowdown_start_s_m < cfg.traffic_light_stop_s_m:
+        raise ValueError(
+            "traffic_light_slowdown_start_s_m must be >= traffic_light_stop_s_m"
+        )
+    if cfg.traffic_light_detection_s_max_m < cfg.traffic_light_slowdown_start_s_m:
+        raise ValueError(
+            "traffic_light_detection_s_max_m must be >= traffic_light_slowdown_start_s_m"
+        )
+    if cfg.traffic_light_stop_hold_sec < 0.0:
+        raise ValueError("traffic_light_stop_hold_sec must be >= 0")
+    if cfg.traffic_light_slowdown_target_speed < 0.0:
+        raise ValueError("traffic_light_slowdown_target_speed must be >= 0")
+    if cfg.stop_sign_slowdown_target_speed < 0.0:
+        raise ValueError("stop_sign_slowdown_target_speed must be >= 0")
+    lights_set = set(int(c) for c in cfg.lights_class_ids)
+    for cid in cfg.traffic_light_slowdown_class_ids:
+        if int(cid) < 0:
+            raise ValueError("traffic_light_slowdown_class_ids values must be >= 0")
+        if lights_set and int(cid) not in lights_set:
+            raise ValueError(
+                "traffic_light_slowdown_class_ids must be subset of lights_class_ids"
+            )
+    for cid in cfg.traffic_light_stop_class_ids:
+        if lights_set and int(cid) not in lights_set:
+            raise ValueError(
+                "traffic_light_stop_class_ids must be subset of lights_class_ids"
+            )
+    for cid in cfg.traffic_light_green_class_ids:
+        if int(cid) < 0:
+            raise ValueError("traffic_light_green_class_ids values must be >= 0")
+        if lights_set and int(cid) not in lights_set:
+            raise ValueError(
+                "traffic_light_green_class_ids must be subset of lights_class_ids"
+            )
+    if set(int(c) for c in cfg.traffic_light_green_class_ids) & set(
+        int(c) for c in cfg.traffic_light_stop_class_ids
+    ):
+        raise ValueError(
+            "traffic_light_green_class_ids must not intersect "
+            "traffic_light_stop_class_ids"
         )
     if cfg.projection_strict_path_order:
         if cfg.projection_max_index_advance_per_cycle < 1:

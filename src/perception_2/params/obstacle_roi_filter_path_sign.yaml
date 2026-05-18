@@ -104,7 +104,7 @@ obstacle_roi_filter:
     # class별 detection s_max (호 거리). XY 의 *_roi_x_m 등가지만 path 기반이라
     # 곡선 구간에서도 일관된 호 거리에서 trigger 된다.
     stop_sign_detection_s_max_m: 1.2
-    traffic_light_detection_s_max_m: 0.65
+    traffic_light_detection_s_max_m: 1.0
     parking_sign_detection_s_max_m: 1.1
     crosswalk_sign_detection_s_max_m: 1.0
     highway_enter_sign_detection_s_max_m: 1.0
@@ -112,8 +112,16 @@ obstacle_roi_filter:
     generic_sign_detection_s_max_m: 1.2
     sign_detection_d_half_m: 0.8
     # Stop sign action gate (s 기준). detection 과 분리된 행동 거리.
-    stop_sign_slowdown_start_s_m: 1.0
-    stop_sign_stop_s_m: 0.55
+    stop_sign_slowdown_start_s_m: 1.2
+    stop_sign_stop_s_m: 0.65
+    # v3: Traffic light action gate. RED stop / RED+YELLOW slowdown 분리.
+    traffic_light_stop_s_m: 0.65
+    traffic_light_slowdown_start_s_m: 1.0
+    # mini-latch — RED detection 깜빡임 흡수 (0=binary).
+    traffic_light_stop_hold_sec: 0.3
+    # v3: Flat slowdown (ramp 폐기). 진입 시 즉시 이 속도로 강하.
+    traffic_light_slowdown_target_speed: 20.0
+    stop_sign_slowdown_target_speed: 20.0
 
     parking_zone_target_speed: 20.0
     parking_zone_exit_reset_sec: 2.0
@@ -167,8 +175,12 @@ obstacle_roi_filter:
     original_lane_forward_check_s_max: 1.1
     lights_stop_enabled: true
     traffic_light_stop_colors: [0, 1]
-    # 신 YOLO 모델 class id 기반 stop 결정 (RED=11, YELLOW=12 정지, GREEN=13 통과).
-    traffic_light_stop_class_ids: [11, 12]
+    # v3: RED 만 STOP. YELLOW 는 slowdown_class_ids 로 분리.
+    traffic_light_stop_class_ids: [11]
+    # v3 신규: RED + YELLOW 가 traffic_light_slowdown_target_speed 로 flat slowdown.
+    traffic_light_slowdown_class_ids: [11, 12]
+    # v3 신규: GREEN detection 시 stop mini-latch 즉시 release.
+    traffic_light_green_class_ids: [13]
 
     # target speeds cm/s
     cruise_target_speed: 30.0

@@ -92,6 +92,10 @@ class FilterState:
     traffic_light_detected: bool = False
     traffic_light_color: int = -1
     traffic_light_stop_active: bool = False
+    # v3: 거리 기반 신호등 분기 state
+    traffic_light_slowdown_active: bool = False
+    traffic_light_slowdown_color: int = -1   # 11=RED, 12=YELLOW (디버깅용)
+    _traffic_light_stop_until_ns: int = 0    # mini-latch 종료 timestamp
     crosswalk_detected: bool = False
     parking_detected: bool = False
     highway_enter_detected: bool = False
@@ -131,6 +135,8 @@ class StateTracker:
         st.pedestrian_on_path = False
         st.stop_sign_detected = False
         st.traffic_light_detected = False
+        st.traffic_light_slowdown_active = False
+        st.traffic_light_slowdown_color = -1
         st.crosswalk_detected = False
         st.parking_detected = False
         st.highway_enter_detected = False
@@ -155,6 +161,9 @@ class StateTracker:
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
+        st.traffic_light_slowdown_active = False
+        st.traffic_light_slowdown_color = -1
+        st._traffic_light_stop_until_ns = 0
         st.path_in_lane_change_zone = False
         st.path_state_zone_valid = False
         st.path_in_highway_zone = False
@@ -406,14 +415,59 @@ class StateTracker:
             st.stop_sign_slowdown_x = float(stop_x) if stop_in_slowdown_range else 0.0
             st.stop_sign_slowdown_ds = 0.0
         stop_sign_candidate_hit = stop_in_full_range
-        # 신모델 (YOLO RED=11/YELLOW=12/GREEN=13) 기준: 가장 가까운 신호등의 class_id 가
-        # cfg.traffic_light_stop_class_ids 에 포함되면 stop. 외부 /traffic_color_nearest
-        # (state.traffic_light_color) 경로는 deprecated (코드 보존, stop 결정 미참여).
+        # v3 신호등 결정: 거리 기반 stop / slowdown 분기.
+        #   - in_stop_range: RED (stop_class_ids) + ds ≤ traffic_light_stop_s_m → STOP
+        #   - in_slowdown_range: RED 또는 YELLOW (slowdown_class_ids) + stop_thr < ds ≤ slow_thr → flat slowdown
+        # RED 깜빡임 대비 mini-latch (traffic_light_stop_hold_sec). GREEN detection 은 latch 즉시 release.
         nearest_light_cid = getattr(hits, "nearest_light_class_id", None)
-        traffic_light_stop_hit = (
+        nearest_light_ds = getattr(hits, "nearest_light_min_ds", None)
+        nearest_light_x = getattr(hits, "nearest_light_min_x", None)
+        use_path_light = bool(getattr(cfg, "use_path_sign_roi", False)) and (
+            nearest_light_ds is not None
+        )
+        light_cur = nearest_light_ds if use_path_light else nearest_light_x
+        light_stop_thr = float(cfg.traffic_light_stop_s_m)
+        light_slow_thr = float(cfg.traffic_light_slowdown_start_s_m)
+        light_stop_set = set(int(c) for c in cfg.traffic_light_stop_class_ids)
+        light_slowdown_set = set(int(c) for c in cfg.traffic_light_slowdown_class_ids)
+        light_green_set = set(int(c) for c in cfg.traffic_light_green_class_ids)
+
+        in_light_stop_range = bool(
             cfg.lights_stop_enabled
             and nearest_light_cid is not None
-            and int(nearest_light_cid) in cfg.traffic_light_stop_class_ids
+            and int(nearest_light_cid) in light_stop_set
+            and light_cur is not None
+            and 0.0 <= float(light_cur) <= light_stop_thr
+        )
+        in_light_slowdown_range = bool(
+            cfg.lights_stop_enabled
+            and nearest_light_cid is not None
+            and int(nearest_light_cid) in light_slowdown_set
+            and light_cur is not None
+            and not in_light_stop_range
+            and 0.0 <= float(light_cur) <= light_slow_thr
+        )
+
+        # Stop mini-latch — RED detection 깜빡임 흡수.
+        if in_light_stop_range:
+            light_hold_ns = int(max(0.0, cfg.traffic_light_stop_hold_sec) * 1e9)
+            if light_hold_ns > 0:
+                st._traffic_light_stop_until_ns = max(
+                    st._traffic_light_stop_until_ns, now_ns + light_hold_ns
+                )
+
+        # GREEN detection → 즉시 latch release (RED→GREEN 출발 지연 방지).
+        if (
+            nearest_light_cid is not None
+            and int(nearest_light_cid) in light_green_set
+        ):
+            st._traffic_light_stop_until_ns = 0
+
+        light_stop_latched = now_ns < st._traffic_light_stop_until_ns
+        traffic_light_stop_hit = bool(in_light_stop_range or light_stop_latched)
+        st.traffic_light_slowdown_active = in_light_slowdown_range
+        st.traffic_light_slowdown_color = (
+            int(nearest_light_cid) if in_light_slowdown_range else -1
         )
         stop_sign_required = False
 
@@ -533,6 +587,9 @@ class StateTracker:
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
+        st.traffic_light_slowdown_active = False
+        st.traffic_light_slowdown_color = -1
+        st._traffic_light_stop_until_ns = 0
         st._lane_change_true_start_ns = 0
         self._clear_detection_flags()
 
@@ -670,29 +727,21 @@ class StateTracker:
             )
 
         if st.stop_sign_slowdown_active:
-            # Mode 별 ratio 계산. path mode 면 s 기준, 아니면 x 기준.
-            if bool(getattr(cfg, "use_path_sign_roi", False)) and st.stop_sign_slowdown_ds > 0.0:
-                low = float(cfg.stop_sign_stop_s_m)
-                high = float(cfg.stop_sign_slowdown_start_s_m)
-                cur = float(st.stop_sign_slowdown_ds)
-            else:
-                low = float(cfg.stop_sign_stop_x_m)
-                high = float(cfg.stop_sign_slowdown_start_x_m)
-                cur = float(st.stop_sign_slowdown_x)
-            span = high - low
-            if span > 0.0:
-                ratio = (cur - low) / span
-                if ratio < 0.0:
-                    ratio = 0.0
-                elif ratio > 1.0:
-                    ratio = 1.0
-            else:
-                ratio = 0.0
+            # v3: 거리 비례 ramp 폐기. slowdown 구간 진입 즉시 flat target_speed.
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_CHANGE,
                 reason=LONGITUDINAL_REASON_STOP_SIGN,
                 highway_mode=st.highway_mode,
-                target_speed=float(cfg.cruise_target_speed) * ratio,
+                target_speed=float(cfg.stop_sign_slowdown_target_speed),
+            )
+
+        if st.traffic_light_slowdown_active:
+            # v3: RED (0.65 < ds ≤ 1.0) 또는 YELLOW (0 < ds ≤ 1.0) → flat slowdown.
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_CHANGE,
+                reason=LONGITUDINAL_REASON_TRAFFIC_LIGHT,
+                highway_mode=st.highway_mode,
+                target_speed=float(cfg.traffic_light_slowdown_target_speed),
             )
 
         if st.crosswalk_zone_slowdown_active:
