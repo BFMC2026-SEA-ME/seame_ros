@@ -131,6 +131,7 @@ class ObstacleRoiFilterConfig:
     highway_exit_sign_detection_s_max_m: float = 1.2
     generic_sign_detection_s_max_m: float = 1.2
     sign_detection_d_half_m: float = 0.8
+    sign_event_s_max_m: float = 0.0
     # Path mode stop action gate (separated from detection).
     stop_sign_slowdown_start_s_m: float = 0.85
     stop_sign_stop_s_m: float = 0.55
@@ -435,6 +436,7 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         highway_exit_sign_detection_s_max_m=float(gp("highway_exit_sign_detection_s_max_m")),
         generic_sign_detection_s_max_m=float(gp("generic_sign_detection_s_max_m")),
         sign_detection_d_half_m=float(gp("sign_detection_d_half_m")),
+        sign_event_s_max_m=float(gp("sign_event_s_max_m")),
         stop_sign_slowdown_start_s_m=float(gp("stop_sign_slowdown_start_s_m")),
         stop_sign_stop_s_m=float(gp("stop_sign_stop_s_m")),
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
@@ -629,6 +631,8 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError("generic_sign_detection_s_max_m must be >= 0")
     if cfg.sign_detection_d_half_m < 0.0:
         raise ValueError("sign_detection_d_half_m must be >= 0")
+    if cfg.sign_event_s_max_m < 0.0:
+        raise ValueError("sign_event_s_max_m must be >= 0")
     if cfg.stop_sign_stop_s_m < 0.0:
         raise ValueError("stop_sign_stop_s_m must be >= 0")
     if cfg.stop_sign_slowdown_start_s_m < cfg.stop_sign_stop_s_m:

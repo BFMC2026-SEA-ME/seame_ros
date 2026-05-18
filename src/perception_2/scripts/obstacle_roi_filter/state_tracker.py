@@ -695,7 +695,7 @@ class StateTracker:
                 target_speed=float(cfg.cruise_target_speed) * ratio,
             )
 
-        if st.crosswalk_zone_slowdown_active or st.crosswalk_sign_slowdown_active:
+        if st.crosswalk_zone_slowdown_active:
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_CHANGE,
                 reason=LONGITUDINAL_REASON_CROSSWALK,

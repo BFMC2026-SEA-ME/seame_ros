@@ -22,5 +22,8 @@ global_planning_node:
     tunnel_node_ranges: "130 134 135 139"
     fog_node_ranges:    "140 142 143 145"
     ramp_node_ranges:   "146 149 151 154"
+    # Crosswalk action zone: explicit node ids only. global_planning publishes
+    # /zone_states.in_crosswalk_zone=true when nearest node is one of these ids.
+    crosswalk_node_ids: "537 7 151 152 175 176 177 8 547 540 81 165 166 162 163 164 82 541 282 283 284 285 286 224 225 226 227 51 258 259 251 252 253 254"
     # 실차 parking zone map-frame box. 비워두면 in_parking_zone 은 항상 false.
     parking_zone_boxes: ""

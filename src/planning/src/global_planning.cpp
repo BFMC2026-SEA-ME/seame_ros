@@ -25,6 +25,7 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <queue>
 #include <limits>
@@ -330,8 +331,8 @@ public:
     std::vector<std::pair<int, int>> tunnel_node_ranges;
     std::vector<std::pair<int, int>> fog_node_ranges;
     std::vector<std::pair<int, int>> ramp_node_ranges;
+    std::unordered_set<int> crosswalk_node_ids;
     // pose-based box 평가. 각 box = [x1, y1, x2, y2] (대각 두 꼭짓점, 순서 무관).
-    std::vector<std::array<double, 4>> crosswalk_zone_boxes;
     std::vector<std::array<double, 4>> parking_zone_boxes;
   };
 
@@ -401,8 +402,8 @@ public:
       && node_in_any_range(node_id, cfg_.fog_node_ranges);
     const bool in_ramp = (node_id >= 0)
       && node_in_any_range(node_id, cfg_.ramp_node_ranges);
-    // crosswalk / parking 은 path 무관 pose-based box 평가.
-    const bool in_cw = point_in_any_box(x, y, cfg_.crosswalk_zone_boxes);
+    const bool in_cw = (node_id >= 0) && cfg_.crosswalk_node_ids.count(node_id) > 0;
+    // parking 은 path 무관 pose-based box 평가.
     const bool in_parking = point_in_any_box(x, y, cfg_.parking_zone_boxes);
     return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, in_cw, in_parking, true};
   }
@@ -638,20 +639,29 @@ public:
       load_zone_ranges("tunnel_node_ranges", tcfg.tunnel_node_ranges, "tunnel");
       load_zone_ranges("fog_node_ranges",    tcfg.fog_node_ranges,    "fog");
       load_zone_ranges("ramp_node_ranges",   tcfg.ramp_node_ranges,   "ramp");
-      // crosswalk / parking 은 pose-based box. parse_zone_boxes 로 별도 파싱.
-      const std::string cw_boxes_str =
-        declare_parameter<std::string>("crosswalk_zone_boxes", "");
-      tcfg.crosswalk_zone_boxes = parse_zone_boxes(cw_boxes_str);
-      if (tcfg.crosswalk_zone_boxes.empty()) {
+
+      const std::string cw_node_ids_str =
+        declare_parameter<std::string>("crosswalk_node_ids", "");
+      tcfg.crosswalk_node_ids = parse_node_ids(cw_node_ids_str);
+      if (tcfg.crosswalk_node_ids.empty()) {
         RCLCPP_INFO(get_logger(),
-          "crosswalk_zone_boxes is empty — in_crosswalk_zone will always be false.");
+          "crosswalk_node_ids is empty — in_crosswalk_zone will always be false.");
       } else {
         std::ostringstream oss;
-        for (const auto& b : tcfg.crosswalk_zone_boxes) {
-          oss << "[" << b[0] << "," << b[1] << "," << b[2] << "," << b[3] << "] ";
+        for (const int node_id : tcfg.crosswalk_node_ids) {
+          oss << node_id << " ";
         }
-        RCLCPP_INFO(get_logger(), "crosswalk_zone_boxes: %s", oss.str().c_str());
+        RCLCPP_INFO(get_logger(), "crosswalk_node_ids: %s", oss.str().c_str());
       }
+      const std::string cw_boxes_str =
+        declare_parameter<std::string>("crosswalk_zone_boxes", "");
+      if (!cw_boxes_str.empty()) {
+        RCLCPP_INFO(get_logger(),
+          "crosswalk_zone_boxes is configured but ignored for crosswalk action; "
+          "use crosswalk_node_ids instead.");
+      }
+
+      // parking 은 pose-based box. parse_zone_boxes 로 별도 파싱.
       const std::string parking_boxes_str =
         declare_parameter<std::string>("parking_zone_boxes", "");
       tcfg.parking_zone_boxes = parse_zone_boxes(parking_boxes_str);
@@ -3584,7 +3594,23 @@ private:
     return ranges;
   }
 
-  // crosswalk_zone_boxes 파서. 4 의 배수로 묶인 double 그룹 = box 1 개.
+  // "40 41 42 ..." (whitespace/comma 구분) → unordered_set<int>
+  static std::unordered_set<int> parse_node_ids(const std::string& s)
+  {
+    std::unordered_set<int> ids;
+    std::string buf;
+    buf.reserve(s.size());
+    for (char c : s) {
+      if (c == ',' || c == '\n' || c == '\t' || c == '\r') buf.push_back(' ');
+      else buf.push_back(c);
+    }
+    std::istringstream iss(buf);
+    int v;
+    while (iss >> v) ids.insert(v);
+    return ids;
+  }
+
+  // zone box 파서. 4 의 배수로 묶인 double 그룹 = box 1 개.
   // 브래킷 / 콤마 / 세미콜론 / 공백 모두 separator. 4 의 배수 미만 trailing 값은 무시.
   static std::vector<std::array<double, 4>> parse_zone_boxes(const std::string& s)
   {

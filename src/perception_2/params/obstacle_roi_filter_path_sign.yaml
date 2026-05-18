@@ -61,8 +61,8 @@ obstacle_roi_filter:
     lane_width_m: 0.35
     roi_margin_m: -0.03
     path_stop_roi_margin_m: 0.08
-    s_min: 0.15
-    s_max: 1.4
+    s_min: 0.00
+    s_max: 2.0
     path_stop_s_max: 0.8
     search_window: 200
     resample_ds: 0.05

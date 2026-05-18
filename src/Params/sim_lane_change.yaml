@@ -25,8 +25,11 @@ global_planning_node:
 
     # ramp 체크완료 
     ramp_node_ranges:   "430 435 412 417"
-    # crosswalk / parking 은 pose-based box 평가. 각 box = [x1, y1, x2, y2] (대각 두 꼭짓점, 순서 무관, map frame).
-    # 브래킷/콤마/세미콜론/공백 모두 separator. 빈 값이면 in_crosswalk_zone 항상 false.
+    # Crosswalk action zone: explicit node ids only. global_planning publishes
+    # /zone_states.in_crosswalk_zone=true when nearest node is one of these ids.
+    crosswalk_node_ids: "537 7 151 152 175 176 177 8 547 540 81 165 166 162 163 164 82 541 282 283 284 285 286 224 225 226 227 51 258 259 251 252 253 254"
+    # Legacy crosswalk boxes. Kept only as reference; global_planning ignores this
+    # for crosswalk action and obstacle_roi_filter does not use it as a detection filter.
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
     # parking zone 은 ego pose 기반 map-frame box. 이 영역 안에서만 parking sign/slot/static car를 처리.
     parking_zone_boxes: "[8.64, 1.75, 13.2, 0.2]"
