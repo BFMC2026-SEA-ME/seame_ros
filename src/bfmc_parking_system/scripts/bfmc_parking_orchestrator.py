@@ -212,6 +212,8 @@ class BfmcParkingOrchestrator(Node):
             "sign_stop_sec": 2.0,
             # Forward target 도달 판정 거리.
             "forward_reach_dist": 0.10,
+            # Right-side parking can stop earlier than left-side parking.
+            "right_forward_x_offset": 0.0,
             # Minimum stop duration after reaching forward target before parking starts.
             "forward_stop_sec": 0.5,
             # Also require odometry speed to be near zero for several timer cycles.
@@ -429,6 +431,9 @@ class BfmcParkingOrchestrator(Node):
         self.use_hardcoded_park_out = bool(self.get_parameter("use_hardcoded_park_out").value)
         self.sign_stop_sec = float(self.get_parameter("sign_stop_sec").value)
         self.forward_reach_dist = float(self.get_parameter("forward_reach_dist").value)
+        self.right_forward_x_offset = float(
+            self.get_parameter("right_forward_x_offset").value
+        )
         self.forward_stop_sec = float(self.get_parameter("forward_stop_sec").value)
         self.forward_stop_speed_threshold = float(
             self.get_parameter("forward_stop_speed_threshold").value
@@ -703,6 +708,18 @@ class BfmcParkingOrchestrator(Node):
             )
             start_idx = best_idx + 1
         return out
+
+    def _nearest_path_index_by_x(self, x_target: float) -> int:
+        if not self.parking_path_points:
+            return -1
+        best_idx = 0
+        best_err = abs(float(self.parking_path_points[0][0]) - float(x_target))
+        for i in range(1, len(self.parking_path_points)):
+            err = abs(float(self.parking_path_points[i][0]) - float(x_target))
+            if err < best_err:
+                best_err = err
+                best_idx = i
+        return best_idx
 
     def _build_forward_targets(self) -> Tuple[List[Tuple[float, float]], List[int]]:
         has_forward_cfg = bool(
@@ -1550,12 +1567,23 @@ class BfmcParkingOrchestrator(Node):
             0 <= row_idx < len(self.forward_targets_xy)
         ):
             return False
-        fx, fy = self.forward_targets_xy[row_idx]
+        base_fx, base_fy = self.forward_targets_xy[row_idx]
         path_idx = (
             self.forward_path_indices[row_idx]
             if 0 <= row_idx < len(self.forward_path_indices)
             else -1
         )
+        fx, fy = base_fx, base_fy
+        applied_x_offset = 0.0
+        if self.parking_side == "right" and abs(self.right_forward_x_offset) > 1e-9:
+            requested_x = float(base_fx) + float(self.right_forward_x_offset)
+            offset_idx = self._nearest_path_index_by_x(requested_x)
+            if offset_idx >= 0:
+                fx, fy = self.parking_path_points[offset_idx]
+                path_idx = offset_idx
+            else:
+                fx = requested_x
+            applied_x_offset = float(fx) - float(base_fx)
 
         self.current_forward_target_idx = row_idx
         self.current_forward_path_idx = path_idx
@@ -1569,7 +1597,9 @@ class BfmcParkingOrchestrator(Node):
             f"Row {row_idx}: forward target "
             f"{row_idx + 1}/{len(self.forward_targets_xy)} "
             f"(path_idx={path_idx}, xy=({fx:.4f}, {fy:.4f}), "
-            f"side={self.parking_side})"
+            f"side={self.parking_side}, "
+            f"base_xy=({base_fx:.4f}, {base_fy:.4f}), "
+            f"x_offset={applied_x_offset:.3f})"
         )
         return True
 
