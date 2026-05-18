@@ -4,6 +4,7 @@
 import json
 import math
 import bisect
+import struct
 from collections import deque
 from dataclasses import replace
 from typing import Optional
@@ -19,6 +20,7 @@ from rclpy.qos import (
 )
 
 from nav_msgs.msg import Path
+from sensor_msgs.msg import PointCloud2, PointField
 from geometry_msgs.msg import Point, Pose, PoseStamped
 from std_msgs.msg import String, Int32, Int8, Int8MultiArray, Bool
 from visualization_msgs.msg import Marker, MarkerArray
@@ -199,6 +201,8 @@ class ObstacleRoiFilter(Node):
         self._parking_sign_zone_boxes = self._parse_zone_boxes(
             self.cfg.parking_sign_zone_boxes, "parking_sign_zone_boxes"
         )
+        self._stopline_min_x: Optional[float] = None
+        self._last_stopline_ns = 0
 
         # --- parking slot occupancy (v6) ---
         # _parking_slot_mode 은 /parking/mode_enter / mode_exit 로 토글된다.
@@ -307,6 +311,23 @@ class ObstacleRoiFilter(Node):
         self.create_subscription(
             Detection3DArray, self.detections_topic, self._detections_cb, low_latency_qos
         )
+        if self.cfg.stop_sign_use_stopline_stop:
+            stopline_topic = str(self.cfg.stopline_points_topic).strip()
+            if stopline_topic:
+                self.create_subscription(
+                    PointCloud2,
+                    stopline_topic,
+                    self._stopline_points_cb,
+                    low_latency_qos,
+                )
+                self.get_logger().info(
+                    f"Stopline stop enabled: subscribing to {stopline_topic}"
+                )
+            else:
+                self.get_logger().warn(
+                    "stop_sign_use_stopline_stop is enabled but stopline_points_topic is empty.",
+                    throttle_duration_sec=2.0,
+                )
         # Phase 1 tracking feature flag: subscribe to tracked_objects when enabled.
         # tracking_node (perception_2/tracking_node)가 발행. flag OFF면 구독 생성도 skip.
         if getattr(self.cfg, "use_tracked_objects", False):
@@ -1309,6 +1330,68 @@ class ObstacleRoiFilter(Node):
             f"Ignoring invalid traffic color '{color}' from {self.traffic_color_topic}. Expected -1/0/1/2.",
             throttle_duration_sec=2.0,
         )
+
+    def _stopline_points_cb(self, msg: PointCloud2):
+        self._last_stopline_ns = self.get_clock().now().nanoseconds
+        self._stopline_min_x = self._nearest_stopline_x(msg)
+
+    def _nearest_stopline_x(self, msg: PointCloud2) -> Optional[float]:
+        x_field = next((f for f in msg.fields if f.name == "x"), None)
+        y_field = next((f for f in msg.fields if f.name == "y"), None)
+        if x_field is None or y_field is None:
+            return None
+        if x_field.datatype not in (PointField.FLOAT32, PointField.FLOAT64):
+            return None
+        if y_field.datatype not in (PointField.FLOAT32, PointField.FLOAT64):
+            return None
+
+        endian = ">" if msg.is_bigendian else "<"
+        fmt_by_type = {PointField.FLOAT32: "f", PointField.FLOAT64: "d"}
+        x_fmt = endian + fmt_by_type[x_field.datatype]
+        y_fmt = endian + fmt_by_type[y_field.datatype]
+        x_size = struct.calcsize(x_fmt)
+        y_size = struct.calcsize(y_fmt)
+        data = msg.data
+        data_len = len(data)
+        min_x = None
+
+        x_min = float(self.cfg.stopline_min_x_m)
+        x_max = float(self.cfg.stopline_max_x_m)
+        y_half = float(self.cfg.stopline_y_half_m)
+        width = int(msg.width)
+        height = int(msg.height)
+        point_step = int(msg.point_step)
+        row_step = int(msg.row_step)
+        if width <= 0 or height <= 0 or point_step <= 0 or row_step <= 0:
+            return None
+
+        for row in range(height):
+            row_base = row * row_step
+            for col in range(width):
+                base = row_base + col * point_step
+                x_off = base + int(x_field.offset)
+                y_off = base + int(y_field.offset)
+                if x_off + x_size > data_len or y_off + y_size > data_len:
+                    continue
+                x = struct.unpack_from(x_fmt, data, x_off)[0]
+                y = struct.unpack_from(y_fmt, data, y_off)[0]
+                if not (math.isfinite(x) and math.isfinite(y)):
+                    continue
+                if x_min <= x <= x_max and abs(y) <= y_half:
+                    if x <= float(self.cfg.stopline_stop_x_m):
+                        return float(x)
+                    min_x = x if min_x is None else min(min_x, x)
+        return None if min_x is None else float(min_x)
+
+    def _stopline_stop_ready(self, now_ns: int) -> bool:
+        if not self.cfg.stop_sign_use_stopline_stop:
+            return False
+        if self._stopline_min_x is None or self._last_stopline_ns <= 0:
+            return False
+        timeout_ns = int(max(0.0, self.cfg.stopline_stale_timeout_sec) * NS_PER_SEC)
+        if timeout_ns > 0 and (now_ns - self._last_stopline_ns) > timeout_ns:
+            return False
+        return float(self._stopline_min_x) <= float(self.cfg.stopline_stop_x_m)
 
     def _global_path_cb(self, msg: Path):
         new_cache = build_path_cache(msg, self.cfg.resample_ds)
@@ -3196,6 +3279,7 @@ class ObstacleRoiFilter(Node):
             vehicle_blocking_active=bool(
                 (blocking_vehicle is not None) and (not suppress_blocking)
             ),
+            stopline_stop_ready=self._stopline_stop_ready(now_ns),
         )
         # zone rising-edge 기반 crosswalk 트리거. detection 무관하게 동작.
         self.state.apply_crosswalk_zone_edge(now_ns, self.cfg)
@@ -3225,6 +3309,9 @@ class ObstacleRoiFilter(Node):
         self.state.apply_detection_timeout(now_ns, self._last_det_ns, self.cfg)
         self.state.apply_lane_change_hold(now_ns, self.cfg)
         self.state.apply_crosswalk_progress(now_ns)
+        self.state.apply_stopline_stop(
+            now_ns, self.cfg, stopline_stop_ready=self._stopline_stop_ready(now_ns)
+        )
         self._apply_obstacle_trigger(now_ns)
         in_lane_change_zone, zone_valid = self._path_lane_change_zone_status(
             now_ns

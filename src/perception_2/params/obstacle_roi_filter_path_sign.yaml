@@ -111,9 +111,21 @@ obstacle_roi_filter:
     highway_exit_sign_detection_s_max_m: 1.0
     generic_sign_detection_s_max_m: 1.2
     sign_detection_d_half_m: 0.8
-    # Stop sign action gate (s 기준). detection 과 분리된 행동 거리.
+    # Legacy stop sign action gate (s 기준). stopline mode 가 false 일 때만 사용.
     stop_sign_slowdown_start_s_m: 1.2
     stop_sign_stop_s_m: 0.65
+    # Stopline-based stop sign action.
+    # stop sign 을 보면 즉시 slowdown(20)을 latch 하고, /stopline_points_base 가
+    # base_link 앞 0.5m 이내에 들어오면 STOP hold 를 건다.
+    stop_sign_use_stopline_stop: true
+    stopline_points_topic: /stopline_points_base
+    stopline_stop_x_m: 0.5
+    stopline_min_x_m: 0.05
+    stopline_max_x_m: 1.5
+    stopline_y_half_m: 0.28
+    stopline_stale_timeout_sec: 0.20
+    stopline_confirm_frames: 2
+    stop_sign_pending_timeout_sec: 5.0
     # v3: Traffic light action gate. RED stop / RED+YELLOW slowdown 분리.
     traffic_light_stop_s_m: 0.65
     traffic_light_slowdown_start_s_m: 1.0

@@ -135,6 +135,17 @@ class ObstacleRoiFilterConfig:
     # Path mode stop action gate (separated from detection).
     stop_sign_slowdown_start_s_m: float = 0.85
     stop_sign_stop_s_m: float = 0.55
+    # Stopline-based stop action. When enabled, stop sign detection only latches
+    # a pending slowdown; the actual STOP is triggered by /stopline_points_base.
+    stop_sign_use_stopline_stop: bool = False
+    stopline_points_topic: str = "/stopline_points_base"
+    stopline_stop_x_m: float = 0.50
+    stopline_min_x_m: float = 0.05
+    stopline_max_x_m: float = 1.50
+    stopline_y_half_m: float = 0.28
+    stopline_stale_timeout_sec: float = 0.20
+    stopline_confirm_frames: int = 2
+    stop_sign_pending_timeout_sec: float = 5.0
     # ---- Traffic light path action gate (v3) ----
     # detection 자체는 traffic_light_detection_s_max_m 까지. stop/slowdown 구간 분리:
     #   - ds ≤ traffic_light_stop_s_m: stop_class_ids 면 STOP (target=0)
@@ -457,6 +468,15 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         sign_event_s_max_m=float(gp("sign_event_s_max_m")),
         stop_sign_slowdown_start_s_m=float(gp("stop_sign_slowdown_start_s_m")),
         stop_sign_stop_s_m=float(gp("stop_sign_stop_s_m")),
+        stop_sign_use_stopline_stop=bool(gp("stop_sign_use_stopline_stop")),
+        stopline_points_topic=str(gp("stopline_points_topic")),
+        stopline_stop_x_m=float(gp("stopline_stop_x_m")),
+        stopline_min_x_m=float(gp("stopline_min_x_m")),
+        stopline_max_x_m=float(gp("stopline_max_x_m")),
+        stopline_y_half_m=float(gp("stopline_y_half_m")),
+        stopline_stale_timeout_sec=float(gp("stopline_stale_timeout_sec")),
+        stopline_confirm_frames=int(gp("stopline_confirm_frames")),
+        stop_sign_pending_timeout_sec=float(gp("stop_sign_pending_timeout_sec")),
         crosswalk_release_margin_m=float(gp("crosswalk_release_margin_m")),
         crosswalk_fallback_distance_m=float(gp("crosswalk_fallback_distance_m")),
         parking_zone_target_speed=float(gp("parking_zone_target_speed")),
@@ -674,6 +694,20 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         raise ValueError(
             "stop_sign_detection_s_max_m must be >= stop_sign_slowdown_start_s_m"
         )
+    if cfg.stopline_stop_x_m < 0.0:
+        raise ValueError("stopline_stop_x_m must be >= 0")
+    if cfg.stopline_min_x_m < 0.0:
+        raise ValueError("stopline_min_x_m must be >= 0")
+    if cfg.stopline_max_x_m < cfg.stopline_min_x_m:
+        raise ValueError("stopline_max_x_m must be >= stopline_min_x_m")
+    if cfg.stopline_y_half_m < 0.0:
+        raise ValueError("stopline_y_half_m must be >= 0")
+    if cfg.stopline_stale_timeout_sec < 0.0:
+        raise ValueError("stopline_stale_timeout_sec must be >= 0")
+    if cfg.stopline_confirm_frames < 1:
+        raise ValueError("stopline_confirm_frames must be >= 1")
+    if cfg.stop_sign_pending_timeout_sec < 0.0:
+        raise ValueError("stop_sign_pending_timeout_sec must be >= 0")
     # Traffic light path action gate (v3).
     if cfg.traffic_light_stop_s_m < 0.0:
         raise ValueError("traffic_light_stop_s_m must be >= 0")

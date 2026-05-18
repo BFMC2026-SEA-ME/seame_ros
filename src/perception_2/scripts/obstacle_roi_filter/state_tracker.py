@@ -58,6 +58,7 @@ class FilterState:
     stop_sign_slowdown_x: float = 0.0
     # Path mode: ego 기준 slowdown trigger 거리 (ds = s_p - s_car).
     stop_sign_slowdown_ds: float = 0.0
+    stop_sign_pending: bool = False
     path_obstacle_active: bool = False
     front_blocking_vehicle_active: bool = False
     locked_obstacle_active: bool = False
@@ -119,6 +120,8 @@ class FilterState:
     _stop_active_until_ns: int = 0
     _stop_ignore_until_ns: int = 0
     _stop_hold_reason: int = LONGITUDINAL_REASON_NONE
+    _stop_sign_pending_until_ns: int = 0
+    _stopline_stop_confirm_count: int = 0
     _crosswalk_release_s: float = -1.0
     _crosswalk_active_until_ns: int = 0
     # Timestamp of the last frame where blocking_confirmed was True.
@@ -160,6 +163,7 @@ class StateTracker:
         st.stop_sign_slowdown_active = False
         st.stop_sign_slowdown_x = 0.0
         st.stop_sign_slowdown_ds = 0.0
+        st.stop_sign_pending = False
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
         st.traffic_light_stop_active = False
@@ -177,6 +181,8 @@ class StateTracker:
         st.path_crosswalk_zone_valid = False
         st._crosswalk_zone_was_active = False
         st._lane_change_true_start_ns = 0
+        st._stop_sign_pending_until_ns = 0
+        st._stopline_stop_confirm_count = 0
         st._crosswalk_release_s = -1.0
         st._crosswalk_active_until_ns = 0
         st._blocking_confirmed_last_ns = 0
@@ -290,6 +296,60 @@ class StateTracker:
         st.original_lane_front_clear = False
         st.original_lane_clear_count = 0
 
+    def _clear_stop_sign_pending(self) -> None:
+        st = self.state
+        st.stop_sign_pending = False
+        st.stop_sign_slowdown_active = False
+        st.stop_sign_slowdown_x = 0.0
+        st.stop_sign_slowdown_ds = 0.0
+        st._stop_sign_pending_until_ns = 0
+        st._stopline_stop_confirm_count = 0
+
+    def apply_stopline_stop(
+        self, now_ns: int, cfg, *, stopline_stop_ready: bool
+    ) -> None:
+        if not bool(getattr(cfg, "stop_sign_use_stopline_stop", False)):
+            return
+
+        st = self.state
+        if now_ns < st._stop_ignore_until_ns:
+            self._clear_stop_sign_pending()
+            return
+
+        pending_expired = bool(
+            st.stop_sign_pending
+            and st._stop_sign_pending_until_ns > 0
+            and now_ns >= st._stop_sign_pending_until_ns
+        )
+        if pending_expired:
+            self._clear_stop_sign_pending()
+            return
+
+        if not st.stop_sign_pending:
+            st._stopline_stop_confirm_count = 0
+            st.stop_sign_slowdown_active = False
+            return
+
+        st.stop_sign_slowdown_active = True
+        if st.path_obstacle_active:
+            st._stopline_stop_confirm_count = 0
+            return
+
+        if stopline_stop_ready:
+            st._stopline_stop_confirm_count += 1
+        else:
+            st._stopline_stop_confirm_count = 0
+
+        if st._stopline_stop_confirm_count < max(1, int(cfg.stopline_confirm_frames)):
+            return
+
+        hold_ns = int(max(0.0, cfg.stop_hold_sec) * 1e9)
+        cooldown_ns = int(max(0.0, cfg.stop_cooldown_sec) * 1e9)
+        st._stop_hold_reason = LONGITUDINAL_REASON_STOP_SIGN
+        st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
+        st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
+        self._clear_stop_sign_pending()
+
     def _lane_change_trigger_ready(self) -> bool:
         st = self.state
         return bool(st.path_state_zone_valid and st.path_in_lane_change_zone)
@@ -347,6 +407,7 @@ class StateTracker:
         car_s=None,
         crosswalk_release_s=None,
         vehicle_blocking_active=None,
+        stopline_stop_ready=False,
     ) -> None:
         st = self.state
 
@@ -397,15 +458,32 @@ class StateTracker:
         )
         st.highway_exit_detected = bool(hits.highway_exit_hit)
 
-        # Stop sign action gate. path mode 가 켜져 있고 path 기반 ds 가 있으면 그 값으로,
-        # 그렇지 않으면 base_link x 로 판정. detection 자체는 evaluator 에서 이미 분리됨.
+        # Stop sign action gate. stopline mode 에서는 기존 거리 기반 감속/정지를
+        # 사용하지 않고, sign hit 는 pending slowdown 만 건다.
         use_path_action = bool(
             getattr(cfg, "use_path_sign_roi", False)
             and getattr(hits, "stop_sign_min_ds", None) is not None
         )
+        use_stopline_stop = bool(getattr(cfg, "stop_sign_use_stopline_stop", False))
         stop_in_full_range = False
         stop_in_slowdown_range = False
-        if use_path_action:
+        if use_stopline_stop:
+            if hits.stop_sign_hit and now_ns >= st._stop_ignore_until_ns:
+                pending_timeout_ns = int(
+                    max(0.0, cfg.stop_sign_pending_timeout_sec) * 1e9
+                )
+                st.stop_sign_pending = True
+                st._stop_sign_pending_until_ns = (
+                    now_ns + pending_timeout_ns if pending_timeout_ns > 0 else 0
+                )
+                st.stop_sign_slowdown_active = True
+                if getattr(hits, "stop_sign_min_ds", None) is not None:
+                    st.stop_sign_slowdown_ds = float(hits.stop_sign_min_ds)
+                    st.stop_sign_slowdown_x = 0.0
+                elif hits.stop_sign_min_x is not None:
+                    st.stop_sign_slowdown_x = float(hits.stop_sign_min_x)
+                    st.stop_sign_slowdown_ds = 0.0
+        elif use_path_action:
             stop_ds = float(hits.stop_sign_min_ds)
             stop_in_full_range = bool(
                 hits.stop_sign_hit and stop_ds <= cfg.stop_sign_stop_s_m
@@ -491,7 +569,9 @@ class StateTracker:
 
         st.lane_change_count = st.lane_change_count + 1 if hits.lane_change_hit else 0
         st.pedestrian_count = st.pedestrian_count + 1 if hits.path_obstacle_hit else 0
-        st.stop_count = st.stop_count + 1 if stop_sign_candidate_hit else 0
+        st.stop_count = st.stop_count + 1 if (
+            hits.stop_sign_hit if use_stopline_stop else stop_sign_candidate_hit
+        ) else 0
         st.crosswalk_count = st.crosswalk_count + 1 if hits.crosswalk_hit else 0
 
         lane_change_trigger_ready = self._lane_change_trigger_ready()
@@ -503,7 +583,11 @@ class StateTracker:
         st.path_obstacle_active = st.pedestrian_count >= max(
             1, cfg.pedestrian_confirm_frames
         )
-        stop_sign_required = st.stop_count >= max(1, cfg.stop_confirm_frames)
+        stop_sign_required = (
+            False
+            if use_stopline_stop
+            else st.stop_count >= max(1, cfg.stop_confirm_frames)
+        )
         st.traffic_light_stop_active = bool(traffic_light_stop_hit)
         st.stop_required = stop_sign_required or st.traffic_light_stop_active
         if st.path_obstacle_active:
@@ -515,7 +599,8 @@ class StateTracker:
         )
 
         if (
-            stop_sign_required
+            not use_stopline_stop
+            and stop_sign_required
             and not st.path_obstacle_active
             and now_ns >= st._stop_ignore_until_ns
         ):
@@ -524,6 +609,10 @@ class StateTracker:
             st._stop_hold_reason = LONGITUDINAL_REASON_STOP_SIGN
             st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
             st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
+
+        self.apply_stopline_stop(
+            now_ns, cfg, stopline_stop_ready=bool(stopline_stop_ready)
+        )
 
         # 경로상 보행자 감지 시 최소 pedestrian_hold_sec 동안 STOP 유지.
         # detection 깜빡임에도 STOP이 끊기지 않게 하고, 보행자가 지나간 뒤에도
