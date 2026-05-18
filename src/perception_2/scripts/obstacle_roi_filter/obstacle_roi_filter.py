@@ -203,6 +203,7 @@ class ObstacleRoiFilter(Node):
         )
         self._stopline_min_x: Optional[float] = None
         self._last_stopline_ns = 0
+        self._last_stopline_pending_log_ns = 0
 
         # --- parking slot occupancy (v6) ---
         # _parking_slot_mode 은 /parking/mode_enter / mode_exit 로 토글된다.
@@ -1332,8 +1333,32 @@ class ObstacleRoiFilter(Node):
         )
 
     def _stopline_points_cb(self, msg: PointCloud2):
-        self._last_stopline_ns = self.get_clock().now().nanoseconds
+        now_ns = self.get_clock().now().nanoseconds
+        self._last_stopline_ns = now_ns
         self._stopline_min_x = self._nearest_stopline_x(msg)
+        if not self._stopline_stop_ready(now_ns):
+            return
+
+        prev_stop_until_ns = self.state.state._stop_active_until_ns
+        self.state.apply_stopline_stop(now_ns, self.cfg, stopline_stop_ready=True)
+        st = self.state.state
+        if st._stop_active_until_ns > prev_stop_until_ns:
+            self.get_logger().info(
+                "Stop sign STOP latched by stopline "
+                f"(x={float(self._stopline_min_x):.3f}m, "
+                f"hold={float(self.cfg.stop_hold_sec):.1f}s)"
+            )
+        elif (
+            st.stop_sign_pending
+            and (now_ns - self._last_stopline_pending_log_ns) > int(0.5 * NS_PER_SEC)
+        ):
+            self._last_stopline_pending_log_ns = now_ns
+            self.get_logger().info(
+                "Stopline ready while stop sign pending "
+                f"(x={float(self._stopline_min_x):.3f}m, "
+                f"confirm={st._stopline_stop_confirm_count}/"
+                f"{int(self.cfg.stopline_confirm_frames)})"
+            )
 
     def _nearest_stopline_x(self, msg: PointCloud2) -> Optional[float]:
         x_field = next((f for f in msg.fields if f.name == "x"), None)
