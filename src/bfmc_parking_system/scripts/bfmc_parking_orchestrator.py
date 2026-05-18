@@ -165,6 +165,8 @@ class BfmcParkingOrchestrator(Node):
             "park_out_path_mode": "reverse_park_in",
             "park_in_left_template_source_slot": 2,
             "park_in_left_template_apply_slots": [-1],
+            "park_in_right_template_source_target_slot": -1,
+            "park_in_right_template_apply_target_slots": [-1],
             "park_shift_source_start_rows": [-1],
             "park_in_shift_ramp_done_rows": [-1],
             "park_out_shift_ramp_done_rows": [-1],
@@ -388,6 +390,12 @@ class BfmcParkingOrchestrator(Node):
         )
         self.park_in_left_template_apply_slots = self._parse_nonnegative_int_list(
             list(self.get_parameter("park_in_left_template_apply_slots").value)
+        )
+        self.park_in_right_template_source_target_slot = int(
+            self.get_parameter("park_in_right_template_source_target_slot").value
+        )
+        self.park_in_right_template_apply_target_slots = self._parse_nonnegative_int_list(
+            list(self.get_parameter("park_in_right_template_apply_target_slots").value)
         )
         self.park_shift_source_start_rows = self._parse_nonnegative_int_list(
             list(self.get_parameter("park_shift_source_start_rows").value)
@@ -1226,6 +1234,9 @@ class BfmcParkingOrchestrator(Node):
         template_path = self._build_left_template_park_in_path()
         if template_path is not None:
             return template_path
+        template_path = self._build_right_target_slot_template_park_in_path()
+        if template_path is not None:
+            return template_path
         return self._build_shifted_park_in_path()
 
     def _shift_segment_index(self) -> Optional[int]:
@@ -1239,6 +1250,10 @@ class BfmcParkingOrchestrator(Node):
 
     def _normal_side_for_parking(self) -> str:
         return "left" if self.parking_side == "left" else "right"
+
+    @staticmethod
+    def _target_slot_to_row_idx(target_slot_id: int) -> int:
+        return (target_slot_id - 1) // 2
 
     @staticmethod
     def _path_normal_at_index(points: List[Tuple[float, float]], idx: int, side: str) -> Tuple[float, float]:
@@ -1367,6 +1382,78 @@ class BfmcParkingOrchestrator(Node):
             f"Template left park-in path: source_slot={template_slot_idx + 1} -> "
             f"slot={slot_number}, template_rows={end_row}->{start_row}, "
             f"ramp_done={ramp_done_row}, offset={self.park_shift_y_offset_start:.3f}->{final_offset:.3f}, "
+            f"forward_shift=({dx:.4f}, {dy:.4f}), points={len(points)}, "
+            f"goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
+        )
+        return points, yaws
+
+    def _build_right_target_slot_template_park_in_path(
+        self,
+    ) -> Optional[Tuple[List[Tuple[float, float]], List[float]]]:
+        if self.parking_side != "right":
+            return None
+        if self.target_slot_id is None:
+            return None
+        if self.target_slot_id not in self.park_in_right_template_apply_target_slots:
+            return None
+
+        source_target_slot = int(self.park_in_right_template_source_target_slot)
+        max_target_slot = len(self.forward_targets_xy) * 2
+        if not (1 <= source_target_slot <= max_target_slot):
+            self.get_logger().warn(
+                f"Invalid park_in_right_template_source_target_slot={source_target_slot}"
+            )
+            return None
+        if not (1 <= self.target_slot_id <= max_target_slot):
+            self.get_logger().warn(
+                f"No forward target for right template target_slot={self.target_slot_id}"
+            )
+            return None
+
+        source_row_idx = self._target_slot_to_row_idx(source_target_slot)
+        source_side = "right"
+        dst_row_idx = self._target_slot_to_row_idx(self.target_slot_id)
+        if not (0 <= source_row_idx < len(self.forward_targets_xy)):
+            self.get_logger().warn(
+                f"No source forward target for right template target_slot={source_target_slot}"
+            )
+            return None
+        if not (0 <= dst_row_idx < len(self.forward_targets_xy)):
+            self.get_logger().warn(
+                f"No destination forward target for right template target_slot={self.target_slot_id}"
+            )
+            return None
+
+        built = self._build_shifted_park_in_core(source_row_idx, source_side)
+        if built is None:
+            return None
+        template_points, template_yaws, start_row, ramp_done_row, end_row, final_offset = built
+        if not template_points:
+            return None
+
+        src_fx, src_fy = self.forward_targets_xy[source_row_idx]
+        dst_fx, dst_fy = self.forward_targets_xy[dst_row_idx]
+        dx = float(dst_fx) - float(src_fx)
+        dy = float(dst_fy) - float(src_fy)
+        points = [(x + dx, y + dy) for x, y in template_points]
+        yaws = list(template_yaws)
+
+        pose = self.pose_for_checks()
+        if pose is not None:
+            points, yaws = self._prepend_pose_bridge(
+                pose, points, yaws, reverse=True, samples=self.park_in_bridge_samples
+            )
+
+        if 0 <= dst_row_idx < len(self.park_shift_source_start_rows):
+            self.current_shifted_park_start_row = self.park_shift_source_start_rows[dst_row_idx]
+        else:
+            self.current_shifted_park_start_row = start_row
+
+        self.get_logger().info(
+            f"Template right target-slot park-in path: source_target_slot={source_target_slot} "
+            f"mirrored_to={source_side} -> target_slot={self.target_slot_id}, "
+            f"template_rows={end_row}->{start_row}, ramp_done={ramp_done_row}, "
+            f"offset={self.park_shift_y_offset_start:.3f}->{final_offset:.3f}, "
             f"forward_shift=({dx:.4f}, {dy:.4f}), points={len(points)}, "
             f"goal=({points[-1][0]:.4f}, {points[-1][1]:.4f})"
         )

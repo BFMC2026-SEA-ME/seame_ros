@@ -26,6 +26,10 @@ bfmc_parking_orchestrator:
     # left park-in에서 3/4/5번 슬롯은 2번 슬롯의 안정적인 경로 shape을 forward 기준으로 이동해 사용.
     park_in_left_template_source_slot: 2
     park_in_left_template_apply_slots: [3, 4, 5]
+    # right park-in은 target_slot 3(row2 left)의 경로 shape을 right 방향으로 대칭시킨 뒤
+    # 각 target_slot row의 forward 기준으로 이동해 사용.
+    park_in_right_template_source_target_slot: 3
+    park_in_right_template_apply_target_slots: [2, 4, 6, 8, 10]
     use_path_based_park_in: true
     use_hardcoded_park_in: false
     # true면 park-in/yaw-align 완료 후 hardcoded/path park-out을 모두 생략하고 default mode로 복귀.
@@ -55,7 +59,8 @@ bfmc_parking_orchestrator:
 
     park_shift_y_offset_start: 0.0
     park_shift_y_offset_final: 0.32
-    # right park-in 전용 row별 final offset. 4/5번째 row만 더 깊게 진입.
+    # right park-in 전용 row별 final offset. right template 미적용 슬롯/ fallback shifted path에서 사용.
+    # 위 right template 적용 슬롯은 target_slot 3 mirror 경로를 쓰므로 이 값이 직접 적용되지 않는다.
     park_in_right_shift_y_offset_finals: [0.32, 0.32, 0.32, 0.34, 0.34]
     park_in_bridge_samples: 16
     park_out_bridge_samples: 8
@@ -92,8 +97,8 @@ bfmc_parking_orchestrator:
     sign_stop_sec: 0.0
     # forward target 도달 판정 거리.
     forward_reach_dist: 0.03
-    # right 주차는 left 기준 forward 정차 x보다 0.30m 먼저 멈춘다.
-    right_forward_x_offset: -0.30
+    # right 주차는 left 기준 forward 정차 x보다 0.05m 먼저 멈춘다.
+    right_forward_x_offset: -0.05
     forward_stop_sec: 1.0
     # forward 정지 후 실제 odom 속도가 충분히 낮게 유지되어야 park-in 시작.
     forward_stop_speed_threshold: 0.02
