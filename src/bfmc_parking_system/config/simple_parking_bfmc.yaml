@@ -58,10 +58,10 @@ bfmc_parking_orchestrator:
     # park_shift_source_end_rows: [101, 127, 156, 181, 207]
 
     park_shift_y_offset_start: 0.0
-    park_shift_y_offset_final: 0.32
+    park_shift_y_offset_final: 0.35
     # right park-in 전용 row별 final offset. right template 미적용 슬롯/ fallback shifted path에서 사용.
     # 위 right template 적용 슬롯은 target_slot 3 mirror 경로를 쓰므로 이 값이 직접 적용되지 않는다.
-    park_in_right_shift_y_offset_finals: [0.32, 0.32, 0.32, 0.32, 0.32]
+    park_in_right_shift_y_offset_finals: [0.35, 0.35, 0.35, 0.35, 0.35]
     park_in_bridge_samples: 16
     park_out_bridge_samples: 8
 
