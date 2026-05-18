@@ -61,7 +61,7 @@ bfmc_parking_orchestrator:
     park_shift_y_offset_final: 0.32
     # right park-in 전용 row별 final offset. right template 미적용 슬롯/ fallback shifted path에서 사용.
     # 위 right template 적용 슬롯은 target_slot 3 mirror 경로를 쓰므로 이 값이 직접 적용되지 않는다.
-    park_in_right_shift_y_offset_finals: [0.32, 0.32, 0.32, 0.34, 0.34]
+    park_in_right_shift_y_offset_finals: [0.32, 0.32, 0.32, 0.32, 0.32]
     park_in_bridge_samples: 16
     park_out_bridge_samples: 8
 
@@ -89,7 +89,7 @@ bfmc_parking_orchestrator:
     # DRIVE_PARKING_AREA / DRIVE_FORWARD 의 cruise 속도.
     # bfmc_sim ackermann_to_automobile_command 에서 speed_scale=0.01 이므로
     # 22.0 ≒ 0.22 m/s at /automobile/command.
-    drive_cruise_speed: 18.0
+    drive_cruise_speed: 15.0
 
     # none: parking 전용 speed floor/slowdown 우회. parking: 기존 동작.
     drive_cruise_reason: parking
