@@ -47,6 +47,8 @@ planning_gps_start_stabilize_s: 2.0
 planning_gps_start_min_samples: 3
 planning_gps_start_stable_radius_m: 0.18
 planning_gps_start_node_max_dist_m: 0.60
+# 1Hz GPS jitter 대응: 안정화 시간보다 조금 더 오래 샘플을 보관한다.
+planning_gps_start_sample_retention_margin_s: 1.0
 
 
 

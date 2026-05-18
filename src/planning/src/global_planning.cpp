@@ -517,10 +517,16 @@ public:
       declare_parameter("planning_gps_start_stable_radius_m", gps_start_stable_radius_m_);
     gps_start_node_max_dist_m_ =
       declare_parameter("planning_gps_start_node_max_dist_m", gps_start_node_max_dist_m_);
+    gps_start_sample_retention_margin_s_ =
+      declare_parameter(
+        "planning_gps_start_sample_retention_margin_s",
+        gps_start_sample_retention_margin_s_);
     gps_start_stabilize_s_ = std::clamp(gps_start_stabilize_s_, 0.2, 5.0);
     gps_start_min_samples_ = std::max(1, gps_start_min_samples_);
     gps_start_stable_radius_m_ = std::max(0.03, gps_start_stable_radius_m_);
     gps_start_node_max_dist_m_ = std::max(0.0, gps_start_node_max_dist_m_);
+    gps_start_sample_retention_margin_s_ =
+      std::clamp(gps_start_sample_retention_margin_s_, 0.0, 3.0);
     publish_map_odom_tf_ = declare_parameter("publish_map_odom_tf", publish_map_odom_tf_);
     map_odom_use_path_yaw_ = declare_parameter("map_odom_use_path_yaw", map_odom_use_path_yaw_);
     map_odom_x_offset_ = declare_parameter("map_odom_x_offset", map_odom_x_offset_);
@@ -762,10 +768,10 @@ public:
     }
     RCLCPP_INFO(
       get_logger(),
-      "[플래닝] 초기화 설정 | graph=%s use_gps=%d manual_start=%d start_match=%.2f merge=%.2f trim=%.2f",
+      "[플래닝] 초기화 설정 | graph=%s use_gps=%d manual_start=%d start_match=%.2f merge=%.2f trim=%.2f gps_retention_margin=%.2f",
       graphml_path_.c_str(), use_gps_ ? 1 : 0, manual_start_enabled_ ? 1 : 0,
       default_start_match_dist_m_, default_connector_merge_dist_m_,
-      default_connector_trim_search_dist_m_);
+      default_connector_trim_search_dist_m_, gps_start_sample_retention_margin_s_);
     RCLCPP_INFO(
       get_logger(),
       "[플래닝] TF 설정 | map->odom=%d use_path_yaw=%d offset=(%.3f,%.3f,yaw=%.3f)",
@@ -894,6 +900,9 @@ private:
       load_double(
         gps_start_node_max_dist_m_,
         {"planning_gps_start_node_max_dist_m", "gps_start_node_max_dist_m"});
+      load_double(
+        gps_start_sample_retention_margin_s_,
+        {"planning_gps_start_sample_retention_margin_s", "gps_start_sample_retention_margin_s"});
 
       graphml_path_ = resolve_repo_relative_path(config_file_, graphml_path_);
       default_path_file_ = resolve_repo_relative_path(config_file_, default_path_file_);
@@ -2097,9 +2106,11 @@ private:
       gps_pose.pose.position.x,
       gps_pose.pose.position.y});
 
+    const double sample_retention_s =
+      gps_start_stabilize_s_ + gps_start_sample_retention_margin_s_;
     while (!gps_start_samples_.empty()) {
       const double age = (received_stamp - gps_start_samples_.front().received_stamp).seconds();
-      if (std::isfinite(age) && age > gps_start_stabilize_s_) {
+      if (std::isfinite(age) && age > sample_retention_s) {
         gps_start_samples_.pop_front();
       } else {
         break;
@@ -4126,6 +4137,7 @@ private:
   int gps_start_min_samples_{3};
   double gps_start_stable_radius_m_{0.18};
   double gps_start_node_max_dist_m_{0.60};
+  double gps_start_sample_retention_margin_s_{1.00};
   bool default_connector_resolved_{false};
   bool default_connector_active_{false};
   rclcpp::Time default_connector_activation_stamp_{0, 0, RCL_ROS_TIME};
