@@ -59,6 +59,7 @@ from .projection import (
 )
 from .state_tracker import (
     LATERAL_COMMAND_LANE_CHANGE,
+    LONGITUDINAL_REASON_TRAFFIC_LIGHT,
     StateTracker,
 )
 from .vehicle_logic import (
@@ -190,8 +191,18 @@ class ObstacleRoiFilter(Node):
         self._latest_zone_states = None
         self._last_zone_states_ns = 0
         # TUNNEL/FOG/RAMP rising edge 추적 + chattering 안전망.
-        self._zone_event_was_active = {"TUNNEL": False, "FOG": False, "RAMP": False}
-        self._zone_event_last_pub_ns = {"TUNNEL": 0, "FOG": 0, "RAMP": 0}
+        self._zone_event_was_active = {
+            "TUNNEL": False,
+            "FOG": False,
+            "RAMP": False,
+            "CROSSWALK": False,
+        }
+        self._zone_event_last_pub_ns = {
+            "TUNNEL": 0,
+            "FOG": 0,
+            "RAMP": 0,
+            "CROSSWALK": 0,
+        }
         self._lookahead_state = None
         self._last_lookahead_state_ns = 0
         self.pf_pose = None
@@ -204,6 +215,7 @@ class ObstacleRoiFilter(Node):
         self._stopline_min_x: Optional[float] = None
         self._last_stopline_ns = 0
         self._last_stopline_pending_log_ns = 0
+        self._last_traffic_light_stopline_pending_log_ns = 0
 
         # --- parking slot occupancy (v6) ---
         # _parking_slot_mode 은 /parking/mode_enter / mode_exit 로 토글된다.
@@ -312,7 +324,7 @@ class ObstacleRoiFilter(Node):
         self.create_subscription(
             Detection3DArray, self.detections_topic, self._detections_cb, low_latency_qos
         )
-        if self.cfg.stop_sign_use_stopline_stop:
+        if self.cfg.stop_sign_use_stopline_stop or self.cfg.traffic_light_use_stopline_stop:
             stopline_topic = str(self.cfg.stopline_points_topic).strip()
             if stopline_topic:
                 self.create_subscription(
@@ -326,7 +338,7 @@ class ObstacleRoiFilter(Node):
                 )
             else:
                 self.get_logger().warn(
-                    "stop_sign_use_stopline_stop is enabled but stopline_points_topic is empty.",
+                    "stopline stop is enabled but stopline_points_topic is empty.",
                     throttle_duration_sec=2.0,
                 )
         # Phase 1 tracking feature flag: subscribe to tracked_objects when enabled.
@@ -475,6 +487,9 @@ class ObstacleRoiFilter(Node):
         self._eval_zone_event_in_msg("TUNNEL", bool(msg.in_tunnel_zone), now_ns)
         self._eval_zone_event_in_msg("FOG",    bool(msg.in_fog_zone),    now_ns)
         self._eval_zone_event_in_msg("RAMP",   bool(msg.in_ramp_zone),   now_ns)
+        self._eval_zone_event_in_msg(
+            "CROSSWALK", bool(msg.in_crosswalk_zone), now_ns
+        )
 
     def _zone_states_status(self, now_ns: int):
         """returns (msg_or_None, valid). 미수신/stale 이면 (None, False)."""
@@ -566,20 +581,23 @@ class ObstacleRoiFilter(Node):
             min_gap_ns = int(max(0.0, self.cfg.zone_event_min_gap_sec) * 1e9)
             last_pub = self._zone_event_last_pub_ns[zone_name]
             if last_pub == 0 or (now_ns - last_pub) >= min_gap_ns:
-                self._publish_zone_event(zone_name, now_ns)
+                self._zone_event_was_active[zone_name] = self._publish_zone_event(
+                    zone_name, now_ns
+                )
+                return
         self._zone_event_was_active[zone_name] = is_active
 
     def _publish_zone_event(self, zone_name: str, now_ns: int):
         if self.detection_event_pub is None:
-            return
+            return False
         if self.detection_event_pub.get_subscription_count() == 0:
-            return
+            return False
         if self.pf_pose is None:
             self.get_logger().warn(
                 f"Zone event '{zone_name}' rising edge but pf_pose missing.",
                 throttle_duration_sec=2.0,
             )
-            return
+            return False
         px = float(self.pf_pose.position.x)
         py = float(self.pf_pose.position.y)
         out = String()
@@ -589,6 +607,7 @@ class ObstacleRoiFilter(Node):
         self.get_logger().info(
             f"Zone event published: {zone_name} at ({px:.2f},{py:.2f})"
         )
+        return True
 
     def _control_lookahead_state_cb(self, msg):
         self._lookahead_state = msg
@@ -1340,11 +1359,19 @@ class ObstacleRoiFilter(Node):
             return
 
         prev_stop_until_ns = self.state.state._stop_active_until_ns
+        self.state.apply_traffic_light_stopline_stop(
+            now_ns, self.cfg, stopline_stop_ready=True
+        )
         self.state.apply_stopline_stop(now_ns, self.cfg, stopline_stop_ready=True)
         st = self.state.state
         if st._stop_active_until_ns > prev_stop_until_ns:
+            reason = (
+                "traffic light"
+                if st._stop_hold_reason == LONGITUDINAL_REASON_TRAFFIC_LIGHT
+                else "stop sign"
+            )
             self.get_logger().info(
-                "Stop sign STOP latched by stopline "
+                f"{reason} STOP latched by stopline "
                 f"(x={float(self._stopline_min_x):.3f}m, "
                 f"hold={float(self.cfg.stop_hold_sec):.1f}s)"
             )
@@ -1358,6 +1385,18 @@ class ObstacleRoiFilter(Node):
                 f"(x={float(self._stopline_min_x):.3f}m, "
                 f"confirm={st._stopline_stop_confirm_count}/"
                 f"{int(self.cfg.stopline_confirm_frames)})"
+            )
+        elif (
+            st.traffic_light_pending
+            and (now_ns - self._last_traffic_light_stopline_pending_log_ns)
+            > int(0.5 * NS_PER_SEC)
+        ):
+            self._last_traffic_light_stopline_pending_log_ns = now_ns
+            self.get_logger().info(
+                "Stopline ready while traffic light pending "
+                f"(x={float(self._stopline_min_x):.3f}m, "
+                f"confirm={st._traffic_light_stopline_confirm_count}/"
+                f"{int(self.cfg.traffic_light_stopline_confirm_frames)})"
             )
 
     def _nearest_stopline_x(self, msg: PointCloud2) -> Optional[float]:
@@ -1409,7 +1448,10 @@ class ObstacleRoiFilter(Node):
         return None if min_x is None else float(min_x)
 
     def _stopline_stop_ready(self, now_ns: int) -> bool:
-        if not self.cfg.stop_sign_use_stopline_stop:
+        if not (
+            self.cfg.stop_sign_use_stopline_stop
+            or self.cfg.traffic_light_use_stopline_stop
+        ):
             return False
         if self._stopline_min_x is None or self._last_stopline_ns <= 0:
             return False
@@ -3334,8 +3376,12 @@ class ObstacleRoiFilter(Node):
         self.state.apply_detection_timeout(now_ns, self._last_det_ns, self.cfg)
         self.state.apply_lane_change_hold(now_ns, self.cfg)
         self.state.apply_crosswalk_progress(now_ns)
+        stopline_stop_ready = self._stopline_stop_ready(now_ns)
+        self.state.apply_traffic_light_stopline_stop(
+            now_ns, self.cfg, stopline_stop_ready=stopline_stop_ready
+        )
         self.state.apply_stopline_stop(
-            now_ns, self.cfg, stopline_stop_ready=self._stopline_stop_ready(now_ns)
+            now_ns, self.cfg, stopline_stop_ready=stopline_stop_ready
         )
         self._apply_obstacle_trigger(now_ns)
         in_lane_change_zone, zone_valid = self._path_lane_change_zone_status(

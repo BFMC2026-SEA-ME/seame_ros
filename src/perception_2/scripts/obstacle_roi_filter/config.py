@@ -156,6 +156,11 @@ class ObstacleRoiFilterConfig:
     traffic_light_slowdown_start_s_m: float = 1.0
     # Mini-latch (RED detection 깜빡임 흡수). 0.0 이면 binary.
     traffic_light_stop_hold_sec: float = 0.3
+    # Stopline-based traffic light action. RED latches pending slowdown; the
+    # actual STOP uses the shared stopline point distance gate.
+    traffic_light_use_stopline_stop: bool = False
+    traffic_light_pending_timeout_sec: float = 5.0
+    traffic_light_stopline_confirm_frames: int = 1
     crosswalk_release_margin_m: float = 1.0
     crosswalk_fallback_distance_m: float = 1.5
     parking_zone_target_speed: float = 20.0
@@ -596,6 +601,11 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         traffic_light_stop_s_m=float(gp("traffic_light_stop_s_m")),
         traffic_light_slowdown_start_s_m=float(gp("traffic_light_slowdown_start_s_m")),
         traffic_light_stop_hold_sec=float(gp("traffic_light_stop_hold_sec")),
+        traffic_light_use_stopline_stop=bool(gp("traffic_light_use_stopline_stop")),
+        traffic_light_pending_timeout_sec=float(gp("traffic_light_pending_timeout_sec")),
+        traffic_light_stopline_confirm_frames=int(
+            gp("traffic_light_stopline_confirm_frames")
+        ),
         cruise_target_speed=float(gp("cruise_target_speed")),
         crosswalk_target_speed=float(gp("crosswalk_target_speed")),
         highway_target_speed=float(gp("highway_target_speed")),
@@ -721,6 +731,10 @@ def validate_config(cfg: ObstacleRoiFilterConfig) -> None:
         )
     if cfg.traffic_light_stop_hold_sec < 0.0:
         raise ValueError("traffic_light_stop_hold_sec must be >= 0")
+    if cfg.traffic_light_pending_timeout_sec < 0.0:
+        raise ValueError("traffic_light_pending_timeout_sec must be >= 0")
+    if cfg.traffic_light_stopline_confirm_frames < 1:
+        raise ValueError("traffic_light_stopline_confirm_frames must be >= 1")
     if cfg.traffic_light_slowdown_target_speed < 0.0:
         raise ValueError("traffic_light_slowdown_target_speed must be >= 0")
     if cfg.stop_sign_slowdown_target_speed < 0.0:

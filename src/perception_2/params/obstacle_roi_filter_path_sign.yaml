@@ -115,11 +115,11 @@ obstacle_roi_filter:
     stop_sign_slowdown_start_s_m: 1.2
     stop_sign_stop_s_m: 0.65
     # Stopline-based stop sign action.
-    # stop sign 을 보면 즉시 slowdown(20)을 latch 하고, /stopline_points_base 가
-    # base_link 앞 0.55m 이내에 들어오면 STOP hold 를 건다.
+    # stop sign 을 보면 즉시 slowdown(15)을 latch 하고, /stopline_points_base 가
+    # base_link 앞 0.6m 이내에 들어오면 STOP hold 를 건다.
     stop_sign_use_stopline_stop: true
     stopline_points_topic: /stopline_points_base
-    stopline_stop_x_m: 0.55
+    stopline_stop_x_m: 0.6
     stopline_min_x_m: 0.05
     stopline_max_x_m: 1.5
     stopline_y_half_m: 0.28
@@ -131,8 +131,13 @@ obstacle_roi_filter:
     traffic_light_slowdown_start_s_m: 1.0
     # mini-latch — RED detection 깜빡임 흡수 (0=binary).
     traffic_light_stop_hold_sec: 0.3
+    # Stopline-based traffic light action. RED 는 stop sign 과 동일한
+    # stopline_stop_x_m 위치에서 정지하고, YELLOW 는 동일 속도로 감속만 한다.
+    traffic_light_use_stopline_stop: true
+    traffic_light_pending_timeout_sec: 5.0
+    traffic_light_stopline_confirm_frames: 1
     # v3: Flat slowdown (ramp 폐기). 진입 시 즉시 이 속도로 강하.
-    traffic_light_slowdown_target_speed: 20.0
+    traffic_light_slowdown_target_speed: 15.0
     stop_sign_slowdown_target_speed: 15.0
 
     parking_zone_target_speed: 20.0

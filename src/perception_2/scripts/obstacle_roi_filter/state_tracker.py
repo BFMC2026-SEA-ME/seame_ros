@@ -96,6 +96,7 @@ class FilterState:
     # v3: 거리 기반 신호등 분기 state
     traffic_light_slowdown_active: bool = False
     traffic_light_slowdown_color: int = -1   # 11=RED, 12=YELLOW (디버깅용)
+    traffic_light_pending: bool = False
     _traffic_light_stop_until_ns: int = 0    # mini-latch 종료 timestamp
     crosswalk_detected: bool = False
     parking_detected: bool = False
@@ -122,6 +123,8 @@ class FilterState:
     _stop_hold_reason: int = LONGITUDINAL_REASON_NONE
     _stop_sign_pending_until_ns: int = 0
     _stopline_stop_confirm_count: int = 0
+    _traffic_light_pending_until_ns: int = 0
+    _traffic_light_stopline_confirm_count: int = 0
     _crosswalk_release_s: float = -1.0
     _crosswalk_active_until_ns: int = 0
     # Timestamp of the last frame where blocking_confirmed was True.
@@ -169,6 +172,7 @@ class StateTracker:
         st.traffic_light_stop_active = False
         st.traffic_light_slowdown_active = False
         st.traffic_light_slowdown_color = -1
+        st.traffic_light_pending = False
         st._traffic_light_stop_until_ns = 0
         st.path_in_lane_change_zone = False
         st.path_state_zone_valid = False
@@ -183,6 +187,8 @@ class StateTracker:
         st._lane_change_true_start_ns = 0
         st._stop_sign_pending_until_ns = 0
         st._stopline_stop_confirm_count = 0
+        st._traffic_light_pending_until_ns = 0
+        st._traffic_light_stopline_confirm_count = 0
         st._crosswalk_release_s = -1.0
         st._crosswalk_active_until_ns = 0
         st._blocking_confirmed_last_ns = 0
@@ -305,6 +311,17 @@ class StateTracker:
         st._stop_sign_pending_until_ns = 0
         st._stopline_stop_confirm_count = 0
 
+    def _clear_traffic_light_pending(self, *, clear_slowdown: bool = True) -> None:
+        st = self.state
+        st.traffic_light_pending = False
+        st.traffic_light_stop_active = False
+        if clear_slowdown:
+            st.traffic_light_slowdown_active = False
+            st.traffic_light_slowdown_color = -1
+        st._traffic_light_pending_until_ns = 0
+        st._traffic_light_stopline_confirm_count = 0
+        st._traffic_light_stop_until_ns = 0
+
     def apply_stopline_stop(
         self, now_ns: int, cfg, *, stopline_stop_ready: bool
     ) -> None:
@@ -349,6 +366,56 @@ class StateTracker:
         st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
         st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
         self._clear_stop_sign_pending()
+
+    def apply_traffic_light_stopline_stop(
+        self, now_ns: int, cfg, *, stopline_stop_ready: bool
+    ) -> None:
+        if not bool(getattr(cfg, "traffic_light_use_stopline_stop", False)):
+            return
+
+        st = self.state
+        if now_ns < st._stop_ignore_until_ns:
+            self._clear_traffic_light_pending(clear_slowdown=True)
+            return
+
+        pending_expired = bool(
+            st.traffic_light_pending
+            and st._traffic_light_pending_until_ns > 0
+            and now_ns >= st._traffic_light_pending_until_ns
+        )
+        if pending_expired:
+            self._clear_traffic_light_pending(clear_slowdown=True)
+            return
+
+        if not st.traffic_light_pending:
+            st._traffic_light_stopline_confirm_count = 0
+            return
+
+        st.traffic_light_slowdown_active = True
+        if st.traffic_light_slowdown_color < 0:
+            stop_ids = list(getattr(cfg, "traffic_light_stop_class_ids", []))
+            st.traffic_light_slowdown_color = int(stop_ids[0]) if stop_ids else -1
+        if st.path_obstacle_active:
+            st._traffic_light_stopline_confirm_count = 0
+            return
+
+        if stopline_stop_ready:
+            st._traffic_light_stopline_confirm_count += 1
+        else:
+            st._traffic_light_stopline_confirm_count = 0
+
+        confirm_frames = max(
+            1, int(getattr(cfg, "traffic_light_stopline_confirm_frames", 1))
+        )
+        if st._traffic_light_stopline_confirm_count < confirm_frames:
+            return
+
+        hold_ns = int(max(0.0, cfg.stop_hold_sec) * 1e9)
+        cooldown_ns = int(max(0.0, cfg.stop_cooldown_sec) * 1e9)
+        st._stop_hold_reason = LONGITUDINAL_REASON_TRAFFIC_LIGHT
+        st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
+        st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
+        self._clear_traffic_light_pending(clear_slowdown=True)
 
     def _lane_change_trigger_ready(self) -> bool:
         st = self.state
@@ -527,6 +594,9 @@ class StateTracker:
         light_stop_set = set(int(c) for c in cfg.traffic_light_stop_class_ids)
         light_slowdown_set = set(int(c) for c in cfg.traffic_light_slowdown_class_ids)
         light_green_set = set(int(c) for c in cfg.traffic_light_green_class_ids)
+        use_light_stopline_stop = bool(
+            getattr(cfg, "traffic_light_use_stopline_stop", False)
+        )
 
         in_light_stop_range = bool(
             cfg.lights_stop_enabled
@@ -544,27 +614,73 @@ class StateTracker:
             and 0.0 <= float(light_cur) <= light_slow_thr
         )
 
-        # Stop mini-latch — RED detection 깜빡임 흡수.
-        if in_light_stop_range:
-            light_hold_ns = int(max(0.0, cfg.traffic_light_stop_hold_sec) * 1e9)
-            if light_hold_ns > 0:
-                st._traffic_light_stop_until_ns = max(
-                    st._traffic_light_stop_until_ns, now_ns + light_hold_ns
+        traffic_light_stop_hit = False
+        if use_light_stopline_stop:
+            red_light_seen = bool(
+                cfg.lights_stop_enabled
+                and nearest_light_cid is not None
+                and int(nearest_light_cid) in light_stop_set
+                and light_cur is not None
+                and 0.0 <= float(light_cur) <= light_slow_thr
+            )
+            slowdown_light_seen = bool(
+                cfg.lights_stop_enabled
+                and nearest_light_cid is not None
+                and int(nearest_light_cid) in light_slowdown_set
+                and light_cur is not None
+                and 0.0 <= float(light_cur) <= light_slow_thr
+            )
+            green_light_seen = bool(
+                nearest_light_cid is not None
+                and int(nearest_light_cid) in light_green_set
+            )
+
+            if green_light_seen:
+                self._clear_traffic_light_pending(clear_slowdown=True)
+                if st._stop_hold_reason == LONGITUDINAL_REASON_TRAFFIC_LIGHT:
+                    st._stop_active_until_ns = 0
+                    st._stop_ignore_until_ns = 0
+            elif red_light_seen and now_ns >= st._stop_ignore_until_ns:
+                pending_timeout_ns = int(
+                    max(0.0, cfg.traffic_light_pending_timeout_sec) * 1e9
                 )
+                st.traffic_light_pending = True
+                st._traffic_light_pending_until_ns = (
+                    now_ns + pending_timeout_ns if pending_timeout_ns > 0 else 0
+                )
+                st.traffic_light_slowdown_active = True
+                st.traffic_light_slowdown_color = int(nearest_light_cid)
+            elif slowdown_light_seen:
+                st.traffic_light_slowdown_active = True
+                st.traffic_light_slowdown_color = int(nearest_light_cid)
+            elif not st.traffic_light_pending:
+                st.traffic_light_slowdown_active = False
+                st.traffic_light_slowdown_color = -1
 
-        # GREEN detection → 즉시 latch release (RED→GREEN 출발 지연 방지).
-        if (
-            nearest_light_cid is not None
-            and int(nearest_light_cid) in light_green_set
-        ):
-            st._traffic_light_stop_until_ns = 0
+            # Stopline mode intentionally bypasses legacy distance-based RED STOP.
+            st.traffic_light_stop_active = False
+        else:
+            # Legacy traffic-light distance STOP. Disabled when stopline mode is enabled.
+            if in_light_stop_range:
+                light_hold_ns = int(max(0.0, cfg.traffic_light_stop_hold_sec) * 1e9)
+                if light_hold_ns > 0:
+                    st._traffic_light_stop_until_ns = max(
+                        st._traffic_light_stop_until_ns, now_ns + light_hold_ns
+                    )
 
-        light_stop_latched = now_ns < st._traffic_light_stop_until_ns
-        traffic_light_stop_hit = bool(in_light_stop_range or light_stop_latched)
-        st.traffic_light_slowdown_active = in_light_slowdown_range
-        st.traffic_light_slowdown_color = (
-            int(nearest_light_cid) if in_light_slowdown_range else -1
-        )
+            # GREEN detection → 즉시 latch release (RED→GREEN 출발 지연 방지).
+            if (
+                nearest_light_cid is not None
+                and int(nearest_light_cid) in light_green_set
+            ):
+                st._traffic_light_stop_until_ns = 0
+
+            light_stop_latched = now_ns < st._traffic_light_stop_until_ns
+            traffic_light_stop_hit = bool(in_light_stop_range or light_stop_latched)
+            st.traffic_light_slowdown_active = in_light_slowdown_range
+            st.traffic_light_slowdown_color = (
+                int(nearest_light_cid) if in_light_slowdown_range else -1
+            )
         stop_sign_required = False
 
         st.lane_change_count = st.lane_change_count + 1 if hits.lane_change_hit else 0
@@ -610,6 +726,9 @@ class StateTracker:
             st._stop_active_until_ns = max(st._stop_active_until_ns, now_ns + hold_ns)
             st._stop_ignore_until_ns = st._stop_active_until_ns + cooldown_ns
 
+        self.apply_traffic_light_stopline_stop(
+            now_ns, cfg, stopline_stop_ready=bool(stopline_stop_ready)
+        )
         self.apply_stopline_stop(
             now_ns, cfg, stopline_stop_ready=bool(stopline_stop_ready)
         )
