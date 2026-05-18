@@ -86,7 +86,7 @@ obstacle_roi_filter:
     sign_roi_y_m: 1.6
     park_sign_roi_x_m: 1.1
     park_sign_roi_y_m: 1.6
-    crosswalk_sign_roi_x_m: 0.8
+    crosswalk_sign_roi_x_m: 1.2
     crosswalk_sign_roi_y_m: 1.4
     crosswalk_release_margin_m: 1.0
     crosswalk_fallback_distance_m: 1.2
