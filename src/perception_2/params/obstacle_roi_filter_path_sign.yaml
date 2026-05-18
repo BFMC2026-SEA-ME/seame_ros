@@ -116,10 +116,10 @@ obstacle_roi_filter:
     stop_sign_stop_s_m: 0.65
     # Stopline-based stop sign action.
     # stop sign 을 보면 즉시 slowdown(20)을 latch 하고, /stopline_points_base 가
-    # base_link 앞 0.5m 이내에 들어오면 STOP hold 를 건다.
+    # base_link 앞 0.75m 이내에 들어오면 STOP hold 를 건다.
     stop_sign_use_stopline_stop: true
     stopline_points_topic: /stopline_points_base
-    stopline_stop_x_m: 0.5
+    stopline_stop_x_m: 0.75
     stopline_min_x_m: 0.05
     stopline_max_x_m: 1.5
     stopline_y_half_m: 0.28
