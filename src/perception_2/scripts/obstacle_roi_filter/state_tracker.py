@@ -104,6 +104,8 @@ class FilterState:
     path_state_zone_valid: bool = False
     path_in_highway_zone: bool = False
     path_highway_zone_valid: bool = False
+    path_in_highway_enter_gate_zone: bool = False
+    path_highway_enter_gate_valid: bool = False
     _highway_zone_was_active: bool = False
     path_in_crosswalk_zone: bool = False
     path_crosswalk_zone_valid: bool = False
@@ -168,6 +170,8 @@ class StateTracker:
         st.path_state_zone_valid = False
         st.path_in_highway_zone = False
         st.path_highway_zone_valid = False
+        st.path_in_highway_enter_gate_zone = False
+        st.path_highway_enter_gate_valid = False
         st._highway_zone_was_active = False
         st.path_in_crosswalk_zone = False
         st.path_crosswalk_zone_valid = False
@@ -199,6 +203,8 @@ class StateTracker:
         st.path_state_zone_valid = False
         st.path_in_highway_zone = False
         st.path_highway_zone_valid = False
+        st.path_in_highway_enter_gate_zone = False
+        st.path_highway_enter_gate_valid = False
         st._highway_zone_was_active = False
         st.path_in_crosswalk_zone = False
         st.path_crosswalk_zone_valid = False
@@ -233,6 +239,13 @@ class StateTracker:
         st = self.state
         st.path_in_highway_zone = bool(in_highway_zone)
         st.path_highway_zone_valid = bool(valid)
+
+    def set_path_highway_enter_gate_zone(
+        self, *, in_highway_enter_gate_zone: bool, valid: bool
+    ) -> None:
+        st = self.state
+        st.path_in_highway_enter_gate_zone = bool(in_highway_enter_gate_zone)
+        st.path_highway_enter_gate_valid = bool(valid)
 
     def set_path_crosswalk_zone(
         self, *, in_crosswalk_zone: bool, valid: bool
@@ -376,7 +389,12 @@ class StateTracker:
         st.traffic_light_detected = bool(hits.traffic_light_hit)
         st.crosswalk_detected = bool(hits.crosswalk_hit)
         st.parking_detected = bool(hits.park_hit)
-        st.highway_enter_detected = bool(hits.highway_enter_hit)
+        highway_enter_action_allowed = bool(
+            st.path_highway_enter_gate_valid and st.path_in_highway_enter_gate_zone
+        )
+        st.highway_enter_detected = bool(
+            hits.highway_enter_hit and highway_enter_action_allowed
+        )
         st.highway_exit_detected = bool(hits.highway_exit_hit)
 
         # Stop sign action gate. path mode 가 켜져 있고 path 기반 ds 가 있으면 그 값으로,
@@ -551,14 +569,15 @@ class StateTracker:
 
         # Highway zone fallback: 표지판 감지 OR path 기반 zone edge.
         # zone_active = highway_node_ranges 내부 + Bool topic valid.
-        # zone이 비어있거나 stale이면 zone_active=False → 표지판 단독 동작 (기존과 동일).
+        # zone이 비어있거나 stale이면 zone_active=False.
+        # HIGHWAYENTRANCE 표지판 latch는 별도 enter gate가 valid+true일 때만 허용한다.
         zone_active = bool(
             st.path_highway_zone_valid and st.path_in_highway_zone
         )
         zone_rising = zone_active and not st._highway_zone_was_active
         zone_falling = (not zone_active) and st._highway_zone_was_active
 
-        if hits.highway_enter_hit or zone_rising:
+        if (hits.highway_enter_hit and highway_enter_action_allowed) or zone_rising:
             if not st.highway_mode:
                 st.highway_mode = True
                 self._set_mission_event(3, now_ns, cfg)

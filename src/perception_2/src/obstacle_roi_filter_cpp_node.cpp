@@ -876,6 +876,13 @@ private:
     return valid && zone_states_.in_parking_zone;
   }
 
+  bool highwayEnterGateActive(int64_t now_ns) const
+  {
+    const bool valid =
+      (now_ns - zone_valid_ns_) <= static_cast<int64_t>(zone_states_timeout_sec_ * kNsPerSec);
+    return valid && zone_states_.in_highway_enter_gate_zone;
+  }
+
   EventCandidate eventFromDetection(
     const std::string & label, const Detection & det, const std::optional<Pose2d> &) const
   {
@@ -910,7 +917,7 @@ private:
       lane_change_active_until_ns_ = now_ns + static_cast<int64_t>(lane_change_max_hold_sec_ * kNsPerSec);
     }
 
-    if (hits.highway_enter_hit) {
+    if (hits.highway_enter_hit && highwayEnterGateActive(now_ns)) {
       highway_mode_ = true;
     }
     if (hits.highway_exit_hit) {

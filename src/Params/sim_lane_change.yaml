@@ -14,6 +14,10 @@ global_planning_node:
     # 체크완료 
     highway_node_ranges: "445 462 483 501 464 481 502 520"
 
+    # HIGHWAYENTRANCE 표지판은 이 노드 구간 안에서 인식됐을 때만
+    # highway_mode latch를 켠다. 구간 밖 오검출은 40 속도 명령으로 이어지지 않음.
+    highway_enter_gate_node_ranges: "398 400 418 422"
+
     # TUNNEL/FOG/RAMP zone (pose-based event). lane_change_node_ranges 와 동일 포맷
     # ("<id1_start> <id1_end> <id2_start> <id2_end> ..."). 빈 값이면 해당 zone Bool
     # 이 항상 false → obstacle_roi_filter 가 /obstacle_roi/event_xy 에 발행 안 함.

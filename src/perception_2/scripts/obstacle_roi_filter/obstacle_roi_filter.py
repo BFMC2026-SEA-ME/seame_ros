@@ -475,6 +475,12 @@ class ObstacleRoiFilter(Node):
             return False, False
         return bool(msg.in_highway_zone), True
 
+    def _path_highway_enter_gate_status(self, now_ns: int) -> tuple[bool, bool]:
+        msg, valid = self._zone_states_status(now_ns)
+        if not valid:
+            return False, False
+        return bool(getattr(msg, "in_highway_enter_gate_zone", True)), True
+
     def _path_crosswalk_zone_status(self, now_ns: int) -> tuple[bool, bool]:
         msg, valid = self._zone_states_status(now_ns)
         if not valid:
@@ -2810,6 +2816,11 @@ class ObstacleRoiFilter(Node):
         self.state.set_path_highway_zone(
             in_highway_zone=in_hw_zone, valid=hw_zone_valid
         )
+        in_hw_enter_gate, hw_enter_gate_valid = self._path_highway_enter_gate_status(now_ns)
+        self.state.set_path_highway_enter_gate_zone(
+            in_highway_enter_gate_zone=in_hw_enter_gate,
+            valid=hw_enter_gate_valid,
+        )
         in_cw_zone, cw_zone_valid = self._path_crosswalk_zone_status(now_ns)
         self.state.set_path_crosswalk_zone(
             in_crosswalk_zone=in_cw_zone, valid=cw_zone_valid
@@ -3220,6 +3231,11 @@ class ObstacleRoiFilter(Node):
         in_hw_zone, hw_zone_valid = self._path_highway_zone_status(now_ns)
         self.state.set_path_highway_zone(
             in_highway_zone=in_hw_zone, valid=hw_zone_valid
+        )
+        in_hw_enter_gate, hw_enter_gate_valid = self._path_highway_enter_gate_status(now_ns)
+        self.state.set_path_highway_enter_gate_zone(
+            in_highway_enter_gate_zone=in_hw_enter_gate,
+            valid=hw_enter_gate_valid,
         )
         in_cw_zone, cw_zone_valid = self._path_crosswalk_zone_status(now_ns)
         self.state.set_path_crosswalk_zone(

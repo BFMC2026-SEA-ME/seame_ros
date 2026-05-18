@@ -15,3 +15,7 @@ bool in_fog_zone
 bool in_ramp_zone
 bool in_crosswalk_zone
 bool in_parking_zone
+
+# HIGHWAYENTRANCE sign action gate. true이면 현재 nearest node가
+# highway enter 표지판으로 highway_mode를 켤 수 있는 구간 안에 있다.
+bool in_highway_enter_gate_zone

@@ -328,6 +328,7 @@ public:
     double reacquire_dist_threshold{1.0};
     std::vector<std::pair<int, int>> lane_change_node_ranges;
     std::vector<std::pair<int, int>> highway_node_ranges;
+    std::vector<std::pair<int, int>> highway_enter_gate_node_ranges;
     std::vector<std::pair<int, int>> tunnel_node_ranges;
     std::vector<std::pair<int, int>> fog_node_ranges;
     std::vector<std::pair<int, int>> ramp_node_ranges;
@@ -344,6 +345,7 @@ public:
     bool in_ramp_zone{false};
     bool in_crosswalk_zone{false};
     bool in_parking_zone{false};
+    bool in_highway_enter_gate_zone{false};
     bool valid{false};
   };
 
@@ -359,22 +361,20 @@ public:
 
   bool empty() const { return points_.empty(); }
 
-  // returns ZoneResult{in_lane_change_zone, in_highway_zone,
-  //                    in_tunnel_zone, in_fog_zone, in_ramp_zone,
-  //                    in_crosswalk_zone, in_parking_zone, valid}
+  // returns ZoneResult{zone bools..., valid}
   ZoneResult on_pose(double x, double y)
   {
-    if (points_.empty()) return {false, false, false, false, false, false, false, false};
+    if (points_.empty()) return {};
 
     auto nearest = find_nearest_index(x, y);
     int idx = nearest.first;
     double dist2 = nearest.second;
-    if (idx < 0) return {false, false, false, false, false, false, false, false};
+    if (idx < 0) return {};
 
     const double dist = std::sqrt(dist2);
     if (cfg_.reacquire_dist_threshold > 0.0 && dist > cfg_.reacquire_dist_threshold) {
       auto g = global_search(x, y);
-      if (g.first < 0) return {false, false, false, false, false, false, false, false};
+      if (g.first < 0) return {};
       idx = g.first;
     }
 
@@ -396,6 +396,8 @@ public:
       && node_in_any_range(node_id, cfg_.lane_change_node_ranges);
     const bool in_hw = (node_id >= 0)
       && node_in_any_range(node_id, cfg_.highway_node_ranges);
+    const bool in_hw_enter_gate = cfg_.highway_enter_gate_node_ranges.empty()
+      || ((node_id >= 0) && node_in_any_range(node_id, cfg_.highway_enter_gate_node_ranges));
     const bool in_tunnel = (node_id >= 0)
       && node_in_any_range(node_id, cfg_.tunnel_node_ranges);
     const bool in_fog = (node_id >= 0)
@@ -405,7 +407,7 @@ public:
     const bool in_cw = (node_id >= 0) && cfg_.crosswalk_node_ids.count(node_id) > 0;
     // parking 은 path 무관 pose-based box 평가.
     const bool in_parking = point_in_any_box(x, y, cfg_.parking_zone_boxes);
-    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, in_cw, in_parking, true};
+    return {in_lc, in_hw, in_tunnel, in_fog, in_ramp, in_cw, in_parking, in_hw_enter_gate, true};
   }
 
 private:
@@ -620,6 +622,20 @@ public:
           oss << "[" << r.first << "," << r.second << "] ";
         }
         RCLCPP_INFO(get_logger(), "highway_node_ranges: %s", oss.str().c_str());
+      }
+
+      const std::string hw_enter_gate_ranges_str =
+        declare_parameter<std::string>("highway_enter_gate_node_ranges", "");
+      tcfg.highway_enter_gate_node_ranges = parse_node_ranges(hw_enter_gate_ranges_str);
+      if (tcfg.highway_enter_gate_node_ranges.empty()) {
+        RCLCPP_INFO(get_logger(),
+          "highway_enter_gate_node_ranges is empty — HIGHWAYENTRANCE signs are not node-gated.");
+      } else {
+        std::ostringstream oss;
+        for (const auto& r : tcfg.highway_enter_gate_node_ranges) {
+          oss << "[" << r.first << "," << r.second << "] ";
+        }
+        RCLCPP_INFO(get_logger(), "highway_enter_gate_node_ranges: %s", oss.str().c_str());
       }
 
       // tunnel/fog/ramp: lane_change_node_ranges 와 동일 포맷. 빈 값이면
@@ -3690,6 +3706,7 @@ private:
       zs.in_ramp_zone        = res.in_ramp_zone;
       zs.in_crosswalk_zone   = res.in_crosswalk_zone;
       zs.in_parking_zone     = res.in_parking_zone;
+      zs.in_highway_enter_gate_zone = res.in_highway_enter_gate_zone;
       zone_states_pub_->publish(zs);
     }
   }
