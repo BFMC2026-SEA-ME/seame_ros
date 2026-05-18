@@ -92,7 +92,7 @@ bfmc_parking_orchestrator:
     sign_stop_sec: 0.0
     # forward target 도달 판정 거리.
     forward_reach_dist: 0.03
-    forward_stop_sec: 0.5
+    forward_stop_sec: 1.0
     # DRIVE_PARKING_AREA timeout: ego_x 이 이 값 이상이면 mission abort.
     # row4 끝 x_max=12.96, forward_x[4]=13.385 보다 약간 큰 값으로 설정.
     parking_area_max_x: 13.50
@@ -143,7 +143,7 @@ bfmc_parking_orchestrator:
     # lab 설정과 동일: 보정 방향이 반대면 1.0으로 바꿔 튜닝한다.
     park_in_imu_yaw_align_reverse_steer_sign: -1.0
     park_in_imu_yaw_align_post_steps: [0.0, -10.0, 1.0]
-    park_in_imu_yaw_align_target_drive_max_sec: 4.0
+    park_in_imu_yaw_align_target_drive_max_sec: 2.0
 
     # ============================================================
     # 7. 하드코딩 park-out fallback 시퀀스
