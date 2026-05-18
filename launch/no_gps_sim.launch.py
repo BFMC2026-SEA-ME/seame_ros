@@ -110,7 +110,7 @@ def generate_launch_description() -> LaunchDescription:
                 ("roi_filter_params_file", roi_debug_params),
                 ("rviz_config", rviz_debug_config),
                 ("engine_path", "/home/dongmin/seame/seame_ros/bisenet.trt"),
-                ("use_gps", "true"),
+                ("use_gps", "false"),
                 ("use_sim_time", "true"),
                 ("use_rviz", "true"),
             ],

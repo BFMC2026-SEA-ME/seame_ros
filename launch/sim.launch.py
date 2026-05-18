@@ -465,7 +465,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             "use_gps",
-            default_value="true",
+            default_value="false",
             description="Enable GPS-assisted localization in lane_pf_localizer",
         ),
         DeclareLaunchArgument(
