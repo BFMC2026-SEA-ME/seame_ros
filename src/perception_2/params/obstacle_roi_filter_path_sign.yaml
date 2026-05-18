@@ -103,10 +103,10 @@ obstacle_roi_filter:
     use_path_sign_roi: true
     # class별 detection s_max (호 거리). XY 의 *_roi_x_m 등가지만 path 기반이라
     # 곡선 구간에서도 일관된 호 거리에서 trigger 된다.
-    stop_sign_detection_s_max_m: 1.0
+    stop_sign_detection_s_max_m: 1.2
     traffic_light_detection_s_max_m: 0.65
     parking_sign_detection_s_max_m: 1.1
-    crosswalk_sign_detection_s_max_m: 0.8
+    crosswalk_sign_detection_s_max_m: 1.2
     highway_enter_sign_detection_s_max_m: 1.0
     highway_exit_sign_detection_s_max_m: 1.0
     generic_sign_detection_s_max_m: 1.2
