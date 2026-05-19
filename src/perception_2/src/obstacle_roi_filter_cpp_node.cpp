@@ -971,7 +971,7 @@ private:
         if (
           park_class_ids_.count(det.class_id) &&
           path_hit(parking_sign_detection_s_max_m_, sign_detection_d_half_m_) &&
-          parking_zone_active && parkSignZoneAccept(det, pose_for_det)) {
+          parkSignZoneAccept(det, pose_for_det)) {
           hits.park_hit = true;
           event_hit = true;
         }
@@ -1029,7 +1029,7 @@ private:
           event_hit = true;
         }
         if (
-          park_class_ids_.count(det.class_id) && park_rect && parking_zone_active &&
+          park_class_ids_.count(det.class_id) && park_rect &&
           parkSignZoneAccept(det, pose_for_det)) {
           hits.park_hit = true;
           event_hit = true;
