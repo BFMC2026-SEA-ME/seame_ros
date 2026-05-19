@@ -12,7 +12,7 @@ global_planning_node:
     # 쌍을 채우면 표지판 감지 실패 시에도 zone rising/falling edge로 자동 ON/OFF.
 
     # 체크완료 
-    highway_node_ranges: "445 462 483 501 464 481 502 520"
+    highway_node_ranges: "444 462 483 501 463 481 502 520"
 
     # HIGHWAYENTRANCE 표지판은 이 노드 구간 안에서 인식됐을 때만
     # highway_mode latch를 켠다. 구간 밖 오검출은 40 속도 명령으로 이어지지 않음.
