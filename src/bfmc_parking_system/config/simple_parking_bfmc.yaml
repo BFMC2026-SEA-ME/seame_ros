@@ -98,7 +98,7 @@ bfmc_parking_orchestrator:
     # forward target 도달 판정 거리.
     forward_reach_dist: 0.015
     # right 주차는 left 기준 forward 정차 x보다 0.05m 먼저 멈춘다.
-    right_forward_x_offset: -0.05
+    right_forward_x_offset: -0.02
     forward_stop_sec: 1.0
     # forward 정지 후 실제 odom 속도가 충분히 낮게 유지되어야 park-in 시작.
     forward_stop_speed_threshold: 0.02
