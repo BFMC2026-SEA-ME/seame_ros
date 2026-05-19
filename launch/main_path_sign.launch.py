@@ -3,17 +3,16 @@
 
 obstacle_roi_filter 의 표지판 detection / stop sign action gate 를 path 진행거리
 s (Frenet) 기준으로 동작시킨다. 그 외 노드 (BiSeNet, PF, planning, control,
-obj_detect, traffic_light_selector, EKF, parking) 는 main.launch.py 와 100%
-동일하다 (IncludeLaunchDescription 으로 재사용).
+obj_detect, EKF, parking) 는 main.launch.py 와 동일하다.
 
 차이점은 단 하나 — obstacle_roi_filter 가 사용하는 yaml 파일을
 ``obstacle_roi_filter_path_sign.yaml`` 로 교체. 해당 yaml 에서
 ``use_path_sign_roi: true`` + class별 ``*_detection_s_max_m`` + path-mode stop
 action gate 값을 설정.
 
-Traffic light 색 분류는 main.launch.py 와 동일하게 ``traffic_light_selector``
-가 ``/traffic_color`` (외부 source) 을 받아 ``/traffic_color_nearest`` 로
-재발행하는 흐름을 그대로 사용한다.
+Traffic light 색 분류는 total_system_path_sign.launch.py 와 동일하게
+``traffic_light_selector`` 를 끄고 obstacle_roi_filter 가 YOLO class id
+RED_LIGHT/YELLOW_LIGHT/GREEN_LIGHT 를 직접 처리한다.
 
 Usage:
   ros2 launch seame_ros main_path_sign.launch.py
@@ -45,6 +44,7 @@ def generate_launch_description() -> LaunchDescription:
             PythonLaunchDescriptionSource(base_launch_file),
             launch_arguments=[
                 ("roi_filter_params_file", path_sign_params),
+                ("use_traffic_light_selector", "false"),
             ],
         ),
     ])

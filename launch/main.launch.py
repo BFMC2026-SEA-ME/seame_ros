@@ -296,6 +296,7 @@ def _build_runtime_nodes(
         package="perception_2",
         executable="traffic_light_selector.py",
         name="traffic_light_selector",
+        condition=IfCondition(LaunchConfiguration("use_traffic_light_selector")),
         parameters=[{
             "raw_traffic_topic": "/traffic_color",
             "nearest_color_topic": "/traffic_color_nearest",
@@ -559,6 +560,11 @@ def generate_launch_description() -> LaunchDescription:
             "traffic_light_selector_start_delay",
             default_value="7.0",
             description="traffic_light_selector 시작 딜레이 [s] — /global_pose 의존",
+        ),
+        DeclareLaunchArgument(
+            "use_traffic_light_selector",
+            default_value="true",
+            description="traffic_light_selector.py 실행 여부",
         ),
         DeclareLaunchArgument(
             "obj_detect_start_delay",
