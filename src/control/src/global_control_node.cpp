@@ -633,6 +633,7 @@ void GlobalControlNode::on_parking_mode_exit(const std_msgs::msg::Bool::SharedPt
   has_bootstrap_yaw_ = false;
   has_blended_yaw_ = false;
   force_reseed_next_path_ = true;
+  latest_longitudinal_cmd_.reset();          // parking 중 쌓인 stale perception cmd 제거
   post_parking_exit_stamp_ = this->now();
 }
 
@@ -1608,9 +1609,9 @@ void GlobalControlNode::on_timer()
   if (parking_mode_active_ && parking_maneuver_active_ && park_fresh) {
     selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
   }
-  // 2) 안전 STOP: 일반 주행 중 perception STOP 은 즉시 반영 (timeout 없음, Hz 문제 방지).
-  //    parking mode 중에는 parking 쪽 커맨드가 제어하므로 여기서 잡지 않는다.
-  else if (!parking_mode_active_ && perc_available &&
+  // 2) 안전 STOP: perception STOP 은 어디서든 즉시 반영 (timeout 없음, Hz 문제 방지).
+  //    parking mode enter/exit 시 latest_longitudinal_cmd_ 를 reset 하여 stale STOP 방지.
+  else if (perc_available &&
            latest_longitudinal_cmd_->command ==
                seame_msgs::msg::LongitudinalCommand::COMMAND_STOP)
   {
