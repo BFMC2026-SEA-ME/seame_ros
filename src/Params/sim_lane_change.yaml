@@ -31,7 +31,7 @@ global_planning_node:
     ramp_node_ranges:   "430 435 412 417"
     # Crosswalk action zone: explicit node ids only. global_planning publishes
     # /zone_states.in_crosswalk_zone=true when nearest node is one of these ids.
-    crosswalk_node_ids: "537 7 151 152 175 176 177 8 547 540 81 165 166 162 163 164 82 541 282 283 284 285 286 224 225 226 227 51 258 259 251 252 253 254"
+    crosswalk_node_ids: "537 7 151 175 176 177 8 80 540 81 165 162 163 164 82 282 283 284 285 286 224 225 226 227 51 59 258 251 252 253"
     # Legacy crosswalk boxes. Kept only as reference; global_planning ignores this
     # for crosswalk action and obstacle_roi_filter does not use it as a detection filter.
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
