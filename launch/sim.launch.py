@@ -343,7 +343,7 @@ def generate_launch_description() -> LaunchDescription:
     default_lane_change_yaml = str(params_dir / "sim_lane_change.yaml")
 
     # perception_2 sim.launch.py 와 동일한 default 경로
-    default_yolo_params = os.path.join(perception2_share, "params", "yolo_fusion _sim.yaml")
+    default_yolo_params = os.path.join(perception2_share, "params", "yolo_sim.yaml")
     default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_sim.yaml")
 
     gz_ekf_launch_file = os.path.join(
