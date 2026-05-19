@@ -63,7 +63,7 @@ obstacle_roi_filter:
     path_stop_roi_margin_m: 0.08
     s_min: 0.00
     s_max: 2.0
-    path_stop_s_max: 0.8
+    path_stop_s_max: 0.7
     search_window: 200
     resample_ds: 0.05
     projection_strict_path_order: true
@@ -119,7 +119,7 @@ obstacle_roi_filter:
     # base_link 앞 0.6m 이내에 들어오면 STOP hold 를 건다.
     stop_sign_use_stopline_stop: true
     stopline_points_topic: /stopline_points_base
-    stopline_stop_x_m: 0.6
+    stopline_stop_x_m: 0.55
     stopline_min_x_m: 0.05
     stopline_max_x_m: 1.5
     stopline_y_half_m: 0.28
@@ -138,7 +138,7 @@ obstacle_roi_filter:
     traffic_light_stopline_confirm_frames: 1
     # v3: Flat slowdown (ramp 폐기). 진입 시 즉시 이 속도로 강하.
     traffic_light_slowdown_target_speed: 15.0
-    stop_sign_slowdown_target_speed: 15.0
+    stop_sign_slowdown_target_speed: 25.0
 
     parking_zone_target_speed: 20.0
     parking_zone_exit_reset_sec: 2.0
@@ -218,7 +218,7 @@ obstacle_roi_filter:
 
     # target speeds cm/s
     cruise_target_speed: 30.0
-    crosswalk_target_speed: 15.0
+    crosswalk_target_speed: 20.0
     highway_target_speed: 40.0
     follow_target_speed: 20.0
     car_follow_enabled: true
