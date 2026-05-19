@@ -1632,7 +1632,7 @@ void GlobalControlNode::on_timer()
     const auto & long_cmd = *selected_long_cmd;
     if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
       requested_speed = 0.0;
-    } else if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE) {
+    } else {
       const double target = static_cast<double>(long_cmd.target_speed);
       if (std::isfinite(target)) {
         longitudinal_target_speed = target;
