@@ -1000,7 +1000,7 @@ private:
         }
         if (
           !event_hit && !configured_event_class && rel_s.has_value() && det_proj.has_value() &&
-          sign_event_s_max_m_ > 0.0 && *rel_s >= s_min_ &&
+          *rel_s >= s_min_ &&
           *rel_s <= std::max(generic_sign_detection_s_max_m_, sign_event_s_max_m_) &&
           std::abs(det_proj->d) <= sign_detection_d_half_m_) {
           event_hit = true;
