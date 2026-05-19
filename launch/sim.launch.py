@@ -344,7 +344,7 @@ def generate_launch_description() -> LaunchDescription:
 
     # perception_2 sim.launch.py 와 동일한 default 경로
     default_yolo_params = os.path.join(perception2_share, "params", "yolo_sim.yaml")
-    default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_sim.yaml")
+    default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_path_sign.yaml")
 
     gz_ekf_launch_file = os.path.join(
         get_package_share_directory("robot_localization"),
