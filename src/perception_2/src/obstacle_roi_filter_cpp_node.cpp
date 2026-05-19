@@ -1577,9 +1577,8 @@ private:
       if (rel_s < car_min_s_ahead_m_ || rel_s > car_blocking_s_max_m_) {
         continue;
       }
-      const double half_width = std::max(0.02, car_box_width_m_ * 0.5);
       const bool in_current_lane =
-        std::abs(proj->d) <= car_current_lane_half_width_m_ + half_width + car_width_overlap_margin_m_;
+        std::abs(proj->d) <= car_current_lane_half_width_m_ + car_width_overlap_margin_m_;
       if (!in_current_lane) {
         continue;
       }
