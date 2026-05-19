@@ -1598,8 +1598,7 @@ void GlobalControlNode::on_timer()
   };
   const seame_msgs::msg::LongitudinalCommand * selected_long_cmd = nullptr;
 
-  const bool perc_fresh = latest_longitudinal_cmd_.has_value() &&
-                          is_cmd_fresh(latest_longitudinal_cmd_stamp_);
+  const bool perc_available = latest_longitudinal_cmd_.has_value();
   const bool park_fresh = latest_parking_longitudinal_cmd_.has_value() &&
                           is_cmd_fresh(latest_parking_longitudinal_cmd_stamp_);
 
@@ -1609,7 +1608,8 @@ void GlobalControlNode::on_timer()
     selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
   }
   // 2) 안전 STOP: perception 의 STOP 은 parking cruise 를 override.
-  else if (perc_fresh &&
+  //    /longitudinal_cmd 는 event/state command 로 보고 timeout 으로 버리지 않는다.
+  else if (perc_available &&
            latest_longitudinal_cmd_->command ==
                seame_msgs::msg::LongitudinalCommand::COMMAND_STOP)
   {
@@ -1620,7 +1620,7 @@ void GlobalControlNode::on_timer()
     selected_long_cmd = &latest_parking_longitudinal_cmd_.value();
   }
   // 4) 일반 주행. parking 모드일 때는 perception cruise 끼어들지 못함.
-  else if (!parking_mode_active_ && perc_fresh) {
+  else if (!parking_mode_active_ && perc_available) {
     selected_long_cmd = &latest_longitudinal_cmd_.value();
   }
   // 그 외: selected_long_cmd = nullptr → 초기 디폴트 적용 (parking_mode 면 0)
@@ -1630,7 +1630,7 @@ void GlobalControlNode::on_timer()
     const auto & long_cmd = *selected_long_cmd;
     if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
       requested_speed = 0.0;
-    } else {
+    } else if (long_cmd.command == seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE) {
       const double target = static_cast<double>(long_cmd.target_speed);
       if (std::isfinite(target)) {
         longitudinal_target_speed = target;
