@@ -24,7 +24,11 @@ planning_graphml_path: "src/map/bfmc/track5.graphml"
 
 
 # 180번 시작 체크포인트 다 먹음 , 172m -> 180m 
-planning_default_path_file: "src/map/bfmc/optimal_path3.csv"
+planning_default_path_file: "src/map/bfmc/optimal_path4.csv"
+
+# 
+planning_default_path_file: "src/map/bfmc/optimal_path4.csv"
+
 
 
 # 180번 시작 체크포인트 1개 스킵, 167m -> 172m
