@@ -706,6 +706,8 @@ public:
     patch_entry_ramp_m_        = declare_parameter<double>("patch_entry_ramp_m",        0.20);
     patch_return_ramp_m_       = declare_parameter<double>("patch_return_ramp_m",       0.20);
     patch_front_clear_m_       = declare_parameter<double>("patch_front_clear_m",       0.35);
+    patch_highway_front_clear_m_ =
+      declare_parameter<double>("patch_highway_front_clear_m", patch_front_clear_m_);
     patch_rear_clear_m_        = declare_parameter<double>("patch_rear_clear_m",        0.25);
     patch_ego_length_m_        = declare_parameter<double>("patch_ego_length_m",        0.37);
     patch_default_obs_len_m_   = declare_parameter<double>("patch_default_obstacle_length_m", 0.40);
@@ -3270,8 +3272,11 @@ private:
       obs_len = static_cast<double>(obs.length_est);
     }
 
+    const double front_clear = in_highway_zone_
+      ? patch_highway_front_clear_m_
+      : patch_front_clear_m_;
     const double front_ext = std::max(
-      0.05, patch_front_clear_m_ + 0.5 * obs_len + 0.5 * patch_ego_length_m_);
+      0.05, front_clear + 0.5 * obs_len + 0.5 * patch_ego_length_m_);
     const double rear_ext = std::max(
       0.05, patch_rear_clear_m_ + 0.5 * obs_len + 0.5 * patch_ego_length_m_);
 
@@ -4073,6 +4078,7 @@ private:
   double patch_entry_ramp_m_{0.20};
   double patch_return_ramp_m_{0.20};
   double patch_front_clear_m_{0.35};
+  double patch_highway_front_clear_m_{0.35};
   double patch_rear_clear_m_{0.25};
   double patch_ego_length_m_{0.37};
   double patch_default_obs_len_m_{0.40};
