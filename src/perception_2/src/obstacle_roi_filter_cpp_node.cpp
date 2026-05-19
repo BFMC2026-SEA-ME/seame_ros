@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <iomanip>
 #include <limits>
@@ -18,6 +19,8 @@
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/msg/point_field.hpp>
 #include <seame_msgs/msg/longitudinal_command.hpp>
 #include <seame_msgs/msg/obstacle_state.hpp>
 #include <seame_msgs/msg/zone_states.hpp>
@@ -126,6 +129,28 @@ struct EventCandidate
   double y_bl = 0.0;
 };
 
+struct PathSignature
+{
+  bool valid = false;
+  size_t count = 0;
+  uint64_t hash = 1469598103934665603ULL;
+};
+
+bool sameSignature(const PathSignature & a, const PathSignature & b)
+{
+  return a.valid && b.valid && a.count == b.count && a.hash == b.hash;
+}
+
+void hashCombine(uint64_t * hash, int64_t value)
+{
+  uint64_t v = static_cast<uint64_t>(value);
+  for (int i = 0; i < 8; ++i) {
+    *hash ^= (v & 0xffU);
+    *hash *= 1099511628211ULL;
+    v >>= 8;
+  }
+}
+
 int64_t stampToNs(const builtin_interfaces::msg::Time & stamp)
 {
   return static_cast<int64_t>(stamp.sec) * 1000000000LL + static_cast<int64_t>(stamp.nanosec);
@@ -179,6 +204,28 @@ std::string className(int class_id)
     return names[static_cast<size_t>(class_id)];
   }
   return "class_" + std::to_string(class_id);
+}
+
+bool hostIsBigEndian()
+{
+  const uint16_t value = 0x0102;
+  return *reinterpret_cast<const uint8_t *>(&value) == 0x01;
+}
+
+template<typename T>
+T readScalar(const uint8_t * data, bool source_big_endian)
+{
+  std::array<uint8_t, sizeof(T)> bytes{};
+  if (source_big_endian == hostIsBigEndian()) {
+    std::memcpy(bytes.data(), data, sizeof(T));
+  } else {
+    for (size_t i = 0; i < sizeof(T); ++i) {
+      bytes[i] = data[sizeof(T) - 1 - i];
+    }
+  }
+  T out{};
+  std::memcpy(&out, bytes.data(), sizeof(T));
+  return out;
 }
 
 std::vector<Box2d> boxesFromFlat(const std::vector<double> & flat)
@@ -240,9 +287,11 @@ private:
   void loadParams()
   {
     detections_topic_ = param<std::string>("detections_topic", "/yolo/detections");
+    longitudinal_cmd_topic_ = param<std::string>("longitudinal_cmd_topic", "/longitudinal_cmd");
     path_topic_ = param<std::string>("blocking_reference_path_topic", "/control_path");
     pf_pose_topic_ = param<std::string>("pf_pose_topic", "/global_pose");
     traffic_color_topic_ = param<std::string>("traffic_color_topic", "/traffic_color_nearest");
+    stopline_points_topic_ = param<std::string>("stopline_points_topic", "/stopline_points_base");
     zone_states_topic_ = param<std::string>("zone_states_topic", "/zone_states");
     detection_event_topic_ = param<std::string>("detection_event_topic", "/obstacle_roi/event_xy");
     locked_obstacle_state_topic_ =
@@ -273,6 +322,11 @@ private:
     parking_sign_rearm_on_miss_ = param<bool>("parking_sign_rearm_on_miss", false);
     projection_strict_path_order_ = param<bool>("projection_strict_path_order", true);
     projection_allow_unseeded_full_search_ = param<bool>("projection_allow_unseeded_full_search", false);
+    use_path_sign_roi_ = param<bool>("use_path_sign_roi", false);
+    stop_sign_use_stopline_stop_ = param<bool>("stop_sign_use_stopline_stop", false);
+    traffic_light_use_stopline_stop_ = param<bool>("traffic_light_use_stopline_stop", false);
+    blocking_vehicle_stop_outside_zone_enabled_ =
+      param<bool>("blocking_vehicle_stop_outside_zone_enabled", false);
 
     publish_rate_hz_ = std::max(1.0, param<double>("publish_rate_hz", 20.0));
     detections_timeout_sec_ = param<double>("detections_timeout_sec", 0.8);
@@ -305,6 +359,10 @@ private:
       static_cast<int>(param<int64_t>("projection_max_index_backtrack_per_cycle", 4));
 
     sign_roi_x_m_ = param<double>("sign_roi_x_m", 0.5);
+    stop_sign_roi_x_m_ = param<double>("stop_sign_roi_x_m", sign_roi_x_m_);
+    highway_enter_roi_x_m_ = param<double>("highway_enter_roi_x_m", sign_roi_x_m_);
+    highway_exit_roi_x_m_ = param<double>("highway_exit_roi_x_m", sign_roi_x_m_);
+    generic_sign_roi_x_m_ = param<double>("generic_sign_roi_x_m", sign_roi_x_m_);
     lights_roi_x_m_ = param<double>("lights_roi_x_m", 0.6);
     sign_roi_y_m_ = param<double>("sign_roi_y_m", 1.4);
     park_sign_roi_x_m_ = param<double>("park_sign_roi_x_m", 1.0);
@@ -317,6 +375,38 @@ private:
     parking_zone_exit_reset_sec_ = param<double>("parking_zone_exit_reset_sec", 2.0);
     crosswalk_zone_boxes_ = boxesFromString(param<std::string>("crosswalk_zone_boxes", ""));
     parking_sign_zone_boxes_ = boxesFromString(param<std::string>("parking_sign_zone_boxes", ""));
+    stop_sign_detection_s_max_m_ = param<double>("stop_sign_detection_s_max_m", stop_sign_roi_x_m_);
+    traffic_light_detection_s_max_m_ = param<double>("traffic_light_detection_s_max_m", lights_roi_x_m_);
+    parking_sign_detection_s_max_m_ = param<double>("parking_sign_detection_s_max_m", park_sign_roi_x_m_);
+    crosswalk_sign_detection_s_max_m_ =
+      param<double>("crosswalk_sign_detection_s_max_m", crosswalk_sign_roi_x_m_);
+    highway_enter_sign_detection_s_max_m_ =
+      param<double>("highway_enter_sign_detection_s_max_m", highway_enter_roi_x_m_);
+    highway_exit_sign_detection_s_max_m_ =
+      param<double>("highway_exit_sign_detection_s_max_m", highway_exit_roi_x_m_);
+    generic_sign_detection_s_max_m_ = param<double>("generic_sign_detection_s_max_m", generic_sign_roi_x_m_);
+    sign_event_s_max_m_ = param<double>("sign_event_s_max_m", 0.0);
+    sign_detection_d_half_m_ = param<double>("sign_detection_d_half_m", 0.5 * sign_roi_y_m_);
+    stop_sign_slowdown_start_s_m_ = param<double>("stop_sign_slowdown_start_s_m", stop_sign_detection_s_max_m_);
+    stop_sign_stop_s_m_ = param<double>("stop_sign_stop_s_m", 0.7);
+    stop_sign_slowdown_start_x_m_ = param<double>("stop_sign_slowdown_start_x_m", stop_sign_roi_x_m_);
+    stop_sign_stop_x_m_ = param<double>("stop_sign_stop_x_m", 0.7);
+    stopline_stop_x_m_ = param<double>("stopline_stop_x_m", 0.6);
+    stopline_min_x_m_ = param<double>("stopline_min_x_m", 0.05);
+    stopline_max_x_m_ = param<double>("stopline_max_x_m", 1.5);
+    stopline_y_half_m_ = param<double>("stopline_y_half_m", 0.28);
+    stopline_stale_timeout_sec_ = param<double>("stopline_stale_timeout_sec", 0.20);
+    stopline_confirm_frames_ = static_cast<int>(param<int64_t>("stopline_confirm_frames", 1));
+    stop_sign_pending_timeout_sec_ = param<double>("stop_sign_pending_timeout_sec", 5.0);
+    stop_sign_slowdown_target_speed_ = param<double>("stop_sign_slowdown_target_speed", 15.0);
+    traffic_light_stop_s_m_ = param<double>("traffic_light_stop_s_m", 0.65);
+    traffic_light_slowdown_start_s_m_ = param<double>("traffic_light_slowdown_start_s_m", 1.0);
+    traffic_light_stop_hold_sec_ = param<double>("traffic_light_stop_hold_sec", 0.3);
+    traffic_light_pending_timeout_sec_ = param<double>("traffic_light_pending_timeout_sec", 5.0);
+    traffic_light_stopline_confirm_frames_ =
+      static_cast<int>(param<int64_t>("traffic_light_stopline_confirm_frames", 1));
+    traffic_light_slowdown_target_speed_ = param<double>("traffic_light_slowdown_target_speed", 15.0);
+    blocking_suppress_after_lane_change_sec_ = param<double>("blocking_suppress_after_lane_change_sec", 8.0);
 
     // 신 YOLO 모델: PEDESTRIAN=9, CAR=10, RED=11, YELLOW=12, GREEN=13
     lane_change_class_ids_ = intSetParam("lane_change_class_ids", {10});
@@ -328,13 +418,20 @@ private:
     path_stop_class_ids_ = intSetParam("path_stop_class_ids", {9});
     park_class_ids_ = intSetParam("park_class_ids", {4});
     traffic_light_stop_colors_ = intSetParam("traffic_light_stop_colors", {0, 1});
-    // 신 YOLO 모델 class id 기반 stop 결정 (RED=11, YELLOW=12 정지, GREEN=13 통과).
+    // 신 YOLO 모델 class id 기반 stop 결정 (RED=11, YELLOW=12 slowdown, GREEN=13 release).
     // traffic_light_stop_colors_ 는 deprecated (외부 /traffic_color_nearest 호환용).
     traffic_light_stop_class_ids_ =
-      intSetParam("traffic_light_stop_class_ids", {11, 12});
+      intSetParam("traffic_light_stop_class_ids", {11});
+    traffic_light_slowdown_class_ids_ =
+      intSetParam("traffic_light_slowdown_class_ids", {11, 12});
+    traffic_light_green_class_ids_ =
+      intSetParam("traffic_light_green_class_ids", {13});
 
     car_class_id_ = static_cast<int>(param<int64_t>("car_class_id", 10));
     car_min_score_ = param<double>("car_min_score", 0.6);
+    car_box_length_m_ = param<double>("car_box_length_m", 0.40);
+    car_box_width_m_ = param<double>("car_box_width_m", 0.20);
+    car_box_height_m_ = param<double>("car_box_height_m", 0.18);
     car_max_projection_distance_m_ = param<double>("car_max_projection_distance_m", 0.5);
     car_max_range_m_ = param<double>("car_max_range_m", 1.6);
     car_min_s_ahead_m_ = param<double>("car_min_s_ahead_m", 0.15);
@@ -386,6 +483,29 @@ private:
     parking_slot_occ_counts_.assign(parking_slot_boxes_.size(), 0);
     parking_slot_free_counts_.assign(parking_slot_boxes_.size(), 0);
     parking_zone_static_event_sent_.assign(parking_slot_boxes_.size(), false);
+
+    original_lane_reference_path_topic_ =
+      param<std::string>("original_lane_reference_path_topic", "/global_path");
+    patch_return_phase_topic_ =
+      param<std::string>("patch_return_phase_topic", "/planning/patch_return_phase");
+    patch_return_blocked_topic_ =
+      param<std::string>("patch_return_blocked_topic", "/planning/patch_return_blocked");
+    patch_return_phase_timeout_sec_ =
+      param<double>("patch_return_phase_timeout_sec", 0.8);
+    return_original_lane_stop_enabled_ =
+      param<bool>("return_original_lane_stop_enabled", true);
+    return_original_lane_stop_s_min_m_ =
+      param<double>("return_original_lane_stop_s_min_m", 0.05);
+    return_original_lane_stop_s_max_m_ =
+      param<double>("return_original_lane_stop_s_max_m", 1.6);
+    return_original_lane_half_width_m_ =
+      param<double>("return_original_lane_half_width_m", 0.18);
+    return_original_lane_min_overlap_m_ =
+      param<double>("return_original_lane_min_overlap_m", 0.08);
+    return_original_lane_stop_confirm_frames_ =
+      static_cast<int>(param<int64_t>("return_original_lane_stop_confirm_frames", 2));
+    return_original_lane_clear_confirm_frames_ =
+      static_cast<int>(param<int64_t>("return_original_lane_clear_confirm_frames", 3));
   }
 
   void setupRos()
@@ -397,18 +517,42 @@ private:
     detections_sub_ = create_subscription<vision_msgs::msg::Detection3DArray>(
       detections_topic_, sensor_qos, std::bind(&ObstacleRoiFilterCpp::onDetections, this, _1));
 
-    path_sub_ = create_subscription<nav_msgs::msg::Path>(
-      path_topic_, rclcpp::QoS(1).reliable().transient_local(),
-      std::bind(&ObstacleRoiFilterCpp::onPath, this, _1));
+    if (!path_topic_.empty()) {
+      path_sub_ = create_subscription<nav_msgs::msg::Path>(
+        path_topic_, rclcpp::QoS(1).reliable().transient_local(),
+        std::bind(&ObstacleRoiFilterCpp::onPath, this, _1));
+    }
 
     pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
       pf_pose_topic_, low_latency_qos, std::bind(&ObstacleRoiFilterCpp::onPose, this, _1));
 
-    traffic_color_sub_ = create_subscription<std_msgs::msg::Int32>(
-      traffic_color_topic_, low_latency_qos, std::bind(&ObstacleRoiFilterCpp::onTrafficColor, this, _1));
+    if (!traffic_color_topic_.empty()) {
+      traffic_color_sub_ = create_subscription<std_msgs::msg::Int32>(
+        traffic_color_topic_, low_latency_qos, std::bind(&ObstacleRoiFilterCpp::onTrafficColor, this, _1));
+    }
+
+    if ((stop_sign_use_stopline_stop_ || traffic_light_use_stopline_stop_) && !stopline_points_topic_.empty()) {
+      stopline_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+        stopline_points_topic_, sensor_qos, std::bind(&ObstacleRoiFilterCpp::onStoplinePoints, this, _1));
+    }
 
     zone_states_sub_ = create_subscription<seame_msgs::msg::ZoneStates>(
       zone_states_topic_, rclcpp::QoS(10), std::bind(&ObstacleRoiFilterCpp::onZoneStates, this, _1));
+
+    if (return_original_lane_stop_enabled_ && !original_lane_reference_path_topic_.empty()) {
+      original_lane_path_sub_ = create_subscription<nav_msgs::msg::Path>(
+        original_lane_reference_path_topic_, rclcpp::QoS(1).reliable().transient_local(),
+        std::bind(&ObstacleRoiFilterCpp::onOriginalLanePath, this, _1));
+    }
+    if (return_original_lane_stop_enabled_ && !patch_return_phase_topic_.empty()) {
+      patch_return_phase_sub_ = create_subscription<std_msgs::msg::Bool>(
+        patch_return_phase_topic_, rclcpp::QoS(1).reliable().transient_local(),
+        std::bind(&ObstacleRoiFilterCpp::onPatchReturnPhase, this, _1));
+    }
+    if (return_original_lane_stop_enabled_ && !patch_return_blocked_topic_.empty()) {
+      patch_return_blocked_pub_ = create_publisher<std_msgs::msg::Bool>(
+        patch_return_blocked_topic_, low_latency_qos);
+    }
 
     parking_enter_sub_ = create_subscription<std_msgs::msg::Bool>(
       parking_mode_enter_topic_, rclcpp::QoS(10), [this](const std_msgs::msg::Bool::SharedPtr msg) {
@@ -435,7 +579,7 @@ private:
       });
 
     longitudinal_cmd_pub_ =
-      create_publisher<seame_msgs::msg::LongitudinalCommand>("/longitudinal_cmd", low_latency_qos);
+      create_publisher<seame_msgs::msg::LongitudinalCommand>(longitudinal_cmd_topic_, low_latency_qos);
 
     if (publish_detection_event_topic_) {
       detection_event_pub_ = create_publisher<std_msgs::msg::String>(detection_event_topic_, low_latency_qos);
@@ -474,6 +618,8 @@ private:
   {
     std::vector<PathPoint> raw;
     raw.reserve(msg->poses.size());
+    PathSignature signature;
+    signature.valid = true;
     double accum_s = 0.0;
     for (size_t i = 0; i < msg->poses.size(); ++i) {
       const double x = msg->poses[i].pose.position.x;
@@ -485,13 +631,25 @@ private:
         accum_s += std::sqrt(dist2(raw.back().x, raw.back().y, x, y));
       }
       raw.push_back(PathPoint{x, y, accum_s});
+      signature.count += 1;
+      hashCombine(&signature.hash, static_cast<int64_t>(std::llround(x * 10000.0)));
+      hashCombine(&signature.hash, static_cast<int64_t>(std::llround(y * 10000.0)));
     }
 
     if (raw.size() < 2) {
       path_.clear();
+      last_path_signature_ = PathSignature{};
       last_ego_seg_.reset();
       return;
     }
+
+    hashCombine(&signature.hash, static_cast<int64_t>(std::llround(accum_s * 10000.0)));
+    if (sameSignature(signature, last_path_signature_)) {
+      return;
+    }
+    const bool first_path = !last_path_signature_.valid;
+    const bool size_changed = !first_path && signature.count != last_path_signature_.count;
+    last_path_signature_ = signature;
 
     path_.clear();
     path_.push_back(raw.front());
@@ -510,7 +668,67 @@ private:
       }
     }
     path_.push_back(raw.back());
-    last_ego_seg_.reset();
+
+    if (first_path || size_changed) {
+      last_ego_seg_.reset();
+      last_ego_s_.reset();
+      last_ego_projection_ns_ = 0;
+      return;
+    }
+    if (last_ego_seg_.has_value()) {
+      const int max_seg = std::max(0, static_cast<int>(path_.size()) - 2);
+      if (*last_ego_seg_ > max_seg) {
+        last_ego_seg_ = max_seg;
+      }
+    }
+  }
+
+  void onOriginalLanePath(const nav_msgs::msg::Path::SharedPtr msg)
+  {
+    std::vector<PathPoint> raw;
+    raw.reserve(msg->poses.size());
+    double accum_s = 0.0;
+    for (size_t i = 0; i < msg->poses.size(); ++i) {
+      const double x = msg->poses[i].pose.position.x;
+      const double y = msg->poses[i].pose.position.y;
+      if (!std::isfinite(x) || !std::isfinite(y)) {
+        continue;
+      }
+      if (!raw.empty()) {
+        accum_s += std::sqrt(dist2(raw.back().x, raw.back().y, x, y));
+      }
+      raw.push_back(PathPoint{x, y, accum_s});
+    }
+    if (raw.size() < 2) {
+      original_lane_path_.clear();
+      last_original_lane_seg_.reset();
+      return;
+    }
+    original_lane_path_.clear();
+    original_lane_path_.push_back(raw.front());
+    double next_s = resample_ds_;
+    for (size_t i = 0; i + 1 < raw.size(); ++i) {
+      const auto & a = raw[i];
+      const auto & b = raw[i + 1];
+      const double seg_len = b.s - a.s;
+      if (seg_len <= 1e-6) {
+        continue;
+      }
+      while (next_s < b.s) {
+        const double t = (next_s - a.s) / seg_len;
+        original_lane_path_.push_back(
+          PathPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, next_s});
+        next_s += resample_ds_;
+      }
+    }
+    original_lane_path_.push_back(raw.back());
+    last_original_lane_seg_.reset();
+  }
+
+  void onPatchReturnPhase(const std_msgs::msg::Bool::SharedPtr msg)
+  {
+    patch_return_phase_active_ = bool(msg->data);
+    patch_return_phase_ns_ = now().nanoseconds();
   }
 
   void onPose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -538,6 +756,14 @@ private:
     latest_traffic_color_ns_ = now().nanoseconds();
   }
 
+  void onStoplinePoints(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+  {
+    const int64_t now_ns = now().nanoseconds();
+    last_stopline_ns_ = now_ns;
+    stopline_min_x_ = nearestStoplineX(*msg);
+    applyStoplineStates(now_ns);
+  }
+
   void onZoneStates(const seame_msgs::msg::ZoneStates::SharedPtr msg)
   {
     const int64_t now_ns = now().nanoseconds();
@@ -552,6 +778,87 @@ private:
     if (!prev_zone_states_.in_crosswalk_zone && zone_states_.in_crosswalk_zone) {
       crosswalk_active_until_ns_ = now_ns + static_cast<int64_t>(crosswalk_max_hold_sec_ * kNsPerSec);
     }
+  }
+
+  std::optional<double> nearestStoplineX(const sensor_msgs::msg::PointCloud2 & msg) const
+  {
+    const sensor_msgs::msg::PointField * x_field = nullptr;
+    const sensor_msgs::msg::PointField * y_field = nullptr;
+    for (const auto & field : msg.fields) {
+      if (field.name == "x") {
+        x_field = &field;
+      } else if (field.name == "y") {
+        y_field = &field;
+      }
+    }
+    if (!x_field || !y_field) {
+      return std::nullopt;
+    }
+    const auto valid_type = [](uint8_t datatype) {
+      return datatype == sensor_msgs::msg::PointField::FLOAT32 ||
+             datatype == sensor_msgs::msg::PointField::FLOAT64;
+    };
+    if (!valid_type(x_field->datatype) || !valid_type(y_field->datatype)) {
+      return std::nullopt;
+    }
+    if (msg.width == 0 || msg.height == 0 || msg.point_step == 0 || msg.row_step == 0) {
+      return std::nullopt;
+    }
+
+    const auto field_size = [](uint8_t datatype) -> size_t {
+      return datatype == sensor_msgs::msg::PointField::FLOAT64 ? sizeof(double) : sizeof(float);
+    };
+    const size_t x_size = field_size(x_field->datatype);
+    const size_t y_size = field_size(y_field->datatype);
+    const auto read_field = [&msg](const uint8_t * base, const sensor_msgs::msg::PointField & field) -> double {
+      if (field.datatype == sensor_msgs::msg::PointField::FLOAT64) {
+        return readScalar<double>(base + field.offset, msg.is_bigendian);
+      }
+      return static_cast<double>(readScalar<float>(base + field.offset, msg.is_bigendian));
+    };
+
+    std::optional<double> min_x;
+    const size_t data_len = msg.data.size();
+    for (uint32_t row = 0; row < msg.height; ++row) {
+      const size_t row_base = static_cast<size_t>(row) * msg.row_step;
+      for (uint32_t col = 0; col < msg.width; ++col) {
+        const size_t base_idx = row_base + static_cast<size_t>(col) * msg.point_step;
+        const size_t x_idx = base_idx + x_field->offset;
+        const size_t y_idx = base_idx + y_field->offset;
+        if (x_idx + x_size > data_len || y_idx + y_size > data_len) {
+          continue;
+        }
+        const uint8_t * base = msg.data.data() + base_idx;
+        const double x = read_field(base, *x_field);
+        const double y = read_field(base, *y_field);
+        if (!std::isfinite(x) || !std::isfinite(y)) {
+          continue;
+        }
+        if (stopline_min_x_m_ <= x && x <= stopline_max_x_m_ && std::abs(y) <= stopline_y_half_m_) {
+          if (x <= stopline_stop_x_m_) {
+            return x;
+          }
+          min_x = min_x.has_value() ? std::min(*min_x, x) : x;
+        }
+      }
+    }
+    return min_x;
+  }
+
+  bool stoplineStopReady(int64_t now_ns) const
+  {
+    if (!(stop_sign_use_stopline_stop_ || traffic_light_use_stopline_stop_)) {
+      return false;
+    }
+    if (!stopline_min_x_.has_value() || last_stopline_ns_ <= 0) {
+      return false;
+    }
+    const int64_t timeout_ns =
+      static_cast<int64_t>(std::max(0.0, stopline_stale_timeout_sec_) * kNsPerSec);
+    if (timeout_ns > 0 && (now_ns - last_stopline_ns_) > timeout_ns) {
+      return false;
+    }
+    return *stopline_min_x_ <= stopline_stop_x_m_;
   }
 
   void onDetections(const vision_msgs::msg::Detection3DArray::SharedPtr msg)
@@ -592,83 +899,177 @@ private:
     publishParkingZoneStaticCarEvents(parking_zone_active, now_ns);
 
     const auto ego_proj = projectEgoIfPossible(pose_for_det);
+    const bool path_projection_available = ego_proj.has_value() && pose_for_det.has_value() && path_.size() >= 2;
+    const bool lane_path_mode = use_path_roi_ && path_projection_available;
+    const bool path_sign_mode = use_path_sign_roi_ && path_projection_available;
     for (size_t i = 0; i < detections.size(); ++i) {
       const auto & det = detections[i];
-      const bool sign_rect = inForwardRect(det.x, det.y, sign_roi_x_m_, sign_roi_y_m_);
+      const bool stop_rect = inForwardRect(det.x, det.y, stop_sign_roi_x_m_, sign_roi_y_m_);
+      const bool highway_enter_rect = inForwardRect(det.x, det.y, highway_enter_roi_x_m_, sign_roi_y_m_);
+      const bool highway_exit_rect = inForwardRect(det.x, det.y, highway_exit_roi_x_m_, sign_roi_y_m_);
+      const bool generic_sign_rect = inForwardRect(det.x, det.y, generic_sign_roi_x_m_, sign_roi_y_m_);
       const bool light_rect = inForwardRect(det.x, det.y, lights_roi_x_m_, sign_roi_y_m_);
       const bool park_rect = inForwardRect(det.x, det.y, park_sign_roi_x_m_, park_sign_roi_y_m_);
       const bool crosswalk_rect =
         inForwardRect(det.x, det.y, crosswalk_sign_roi_x_m_, crosswalk_sign_roi_y_m_);
+      const bool configured_event_class =
+        lane_change_class_ids_.count(det.class_id) || path_stop_class_ids_.count(det.class_id) ||
+        stop_class_ids_.count(det.class_id) || lights_class_ids_.count(det.class_id) ||
+        park_class_ids_.count(det.class_id) || crosswalk_class_ids_.count(det.class_id) ||
+        highway_enter_class_ids_.count(det.class_id) || highway_exit_class_ids_.count(det.class_id);
 
-      if (stop_class_ids_.count(det.class_id) && sign_rect) {
-        hits.stop_hit = true;
-        events.push_back(eventFromDetection("STOP", det, pose_for_det));
-      }
-      if (highway_enter_class_ids_.count(det.class_id) && sign_rect) {
-        hits.highway_enter_hit = true;
-        events.push_back(eventFromDetection("HIGHWAY_ENTER", det, pose_for_det));
-      }
-      if (highway_exit_class_ids_.count(det.class_id) && sign_rect) {
-        hits.highway_exit_hit = true;
-        events.push_back(eventFromDetection("HIGHWAY_EXIT", det, pose_for_det));
-      }
-      if (lights_class_ids_.count(det.class_id) && light_rect) {
-        hits.light_hit = true;
-        // XY 기준 가장 가까운 (작은 x) 신호등의 class_id 채택. RED/YELLOW/GREEN 구분에 사용.
-        if (!hits.nearest_light_min_x.has_value() ||
-            det.x < *hits.nearest_light_min_x) {
-          hits.nearest_light_min_x = det.x;
-          hits.nearest_light_class_id = det.class_id;
-        }
-        events.push_back(eventFromDetection("TRAFFIC_LIGHT", det, pose_for_det));
-      }
-      if (
-        park_class_ids_.count(det.class_id) && park_rect && parking_zone_active &&
-        parkSignZoneAccept(det, pose_for_det)) {
-        hits.park_hit = true;
-        events.push_back(eventFromDetection("PARK", det, pose_for_det));
-      }
-      if (crosswalk_class_ids_.count(det.class_id) && crosswalk_rect && crosswalkZoneAccept(det, pose_for_det)) {
-        hits.crosswalk_hit = true;
-        events.push_back(eventFromDetection("CROSSWALK", det, pose_for_det));
-        if (ego_proj.has_value() && pose_for_det.has_value()) {
-          const auto map_xy = detectionToMap(det, *pose_for_det);
-          if (map_xy.has_value()) {
-            const auto proj = projectPoint(map_xy->first, map_xy->second, ego_proj->segment, search_window_);
-            if (proj.has_value()) {
-              hits.crosswalk_release_s =
-                std::max(ego_proj->s + crosswalk_fallback_distance_m_, proj->s + crosswalk_release_margin_m_);
-            }
-          }
-        }
-      }
-
-      if (use_path_roi_ && ego_proj.has_value() && pose_for_det.has_value()) {
+      std::optional<Projection> det_proj;
+      std::optional<double> rel_s;
+      if ((lane_path_mode || path_sign_mode) && pose_for_det.has_value()) {
         const auto map_xy = detectionToMap(det, *pose_for_det);
         if (map_xy.has_value()) {
-          const auto det_proj = projectPoint(map_xy->first, map_xy->second, ego_proj->segment, search_window_);
+          det_proj = projectPoint(map_xy->first, map_xy->second, ego_proj->segment, search_window_);
           if (det_proj.has_value()) {
-            const double rel_s = det_proj->s - ego_proj->s;
-            const double lane_half_width = std::max(0.0, lane_width_m_ * 0.5 + roi_margin_m_);
-            const double stop_half_width = std::max(0.0, lane_width_m_ * 0.5 + path_stop_roi_margin_m_);
-            if (
-              lane_change_class_ids_.count(det.class_id) && rel_s >= s_min_ && rel_s <= s_max_ &&
-              std::abs(det_proj->d) <= lane_half_width) {
-              hits.lane_change_hit = true;
-            }
-            if (
-              path_stop_class_ids_.count(det.class_id) && rel_s >= s_min_ && rel_s <= path_stop_s_max_ &&
-              std::abs(det_proj->d) <= stop_half_width) {
-              hits.pedestrian_hit = true;
-            }
+            rel_s = det_proj->s - ego_proj->s;
           }
         }
       }
 
+      bool event_hit = false;
+      const auto path_hit = [&](double s_max, double d_half) {
+        return rel_s.has_value() && det_proj.has_value() &&
+               s_min_ <= *rel_s && *rel_s <= s_max && std::abs(det_proj->d) <= d_half;
+      };
+
+      if (lane_path_mode && det_proj.has_value() && rel_s.has_value()) {
+        const double lane_half_width = std::max(0.0, lane_width_m_ * 0.5 + roi_margin_m_);
+        const double stop_half_width = std::max(0.0, lane_width_m_ * 0.5 + path_stop_roi_margin_m_);
+        if (
+          lane_change_class_ids_.count(det.class_id) && *rel_s >= s_min_ && *rel_s <= s_max_ &&
+          std::abs(det_proj->d) <= lane_half_width) {
+          hits.lane_change_hit = true;
+          event_hit = true;
+        }
+        if (
+          path_stop_class_ids_.count(det.class_id) && *rel_s >= s_min_ && *rel_s <= path_stop_s_max_ &&
+          std::abs(det_proj->d) <= stop_half_width) {
+          hits.pedestrian_hit = true;
+          event_hit = true;
+        }
+      }
+
+      if (path_sign_mode) {
+        if (stop_class_ids_.count(det.class_id) && path_hit(stop_sign_detection_s_max_m_, sign_detection_d_half_m_)) {
+          hits.stop_hit = true;
+          hits.stop_sign_min_ds =
+            hits.stop_sign_min_ds.has_value() ? std::min(*hits.stop_sign_min_ds, *rel_s) : *rel_s;
+          event_hit = true;
+        }
+        if (lights_class_ids_.count(det.class_id) && path_hit(traffic_light_detection_s_max_m_, sign_detection_d_half_m_)) {
+          hits.light_hit = true;
+          if (!hits.nearest_light_min_ds.has_value() || *rel_s < *hits.nearest_light_min_ds) {
+            hits.nearest_light_min_ds = *rel_s;
+            hits.nearest_light_class_id = det.class_id;
+          }
+          event_hit = true;
+        }
+        if (
+          park_class_ids_.count(det.class_id) &&
+          path_hit(parking_sign_detection_s_max_m_, sign_detection_d_half_m_) &&
+          parking_zone_active && parkSignZoneAccept(det, pose_for_det)) {
+          hits.park_hit = true;
+          event_hit = true;
+        }
+        if (
+          crosswalk_class_ids_.count(det.class_id) &&
+          path_hit(crosswalk_sign_detection_s_max_m_, sign_detection_d_half_m_) &&
+          crosswalkZoneAccept(det, pose_for_det)) {
+          hits.crosswalk_hit = true;
+          hits.crosswalk_release_s =
+            hits.crosswalk_release_s.has_value() ?
+            std::max(*hits.crosswalk_release_s, det_proj->s + crosswalk_release_margin_m_) :
+            det_proj->s + crosswalk_release_margin_m_;
+          event_hit = true;
+        }
+        if (
+          highway_enter_class_ids_.count(det.class_id) &&
+          path_hit(highway_enter_sign_detection_s_max_m_, sign_detection_d_half_m_)) {
+          hits.highway_enter_hit = true;
+          event_hit = true;
+        }
+        if (
+          highway_exit_class_ids_.count(det.class_id) &&
+          path_hit(highway_exit_sign_detection_s_max_m_, sign_detection_d_half_m_)) {
+          hits.highway_exit_hit = true;
+          event_hit = true;
+        }
+        if (
+          !event_hit && !configured_event_class && rel_s.has_value() && det_proj.has_value() &&
+          sign_event_s_max_m_ > 0.0 && *rel_s >= s_min_ &&
+          *rel_s <= std::max(generic_sign_detection_s_max_m_, sign_event_s_max_m_) &&
+          std::abs(det_proj->d) <= sign_detection_d_half_m_) {
+          event_hit = true;
+        }
+      } else {
+        if (stop_class_ids_.count(det.class_id) && stop_rect) {
+          hits.stop_hit = true;
+          hits.stop_sign_min_x =
+            hits.stop_sign_min_x.has_value() ? std::min(*hits.stop_sign_min_x, det.x) : det.x;
+          event_hit = true;
+        }
+        if (highway_enter_class_ids_.count(det.class_id) && highway_enter_rect) {
+          hits.highway_enter_hit = true;
+          event_hit = true;
+        }
+        if (highway_exit_class_ids_.count(det.class_id) && highway_exit_rect) {
+          hits.highway_exit_hit = true;
+          event_hit = true;
+        }
+        if (lights_class_ids_.count(det.class_id) && light_rect) {
+          hits.light_hit = true;
+          if (!hits.nearest_light_min_x.has_value() || det.x < *hits.nearest_light_min_x) {
+            hits.nearest_light_min_x = det.x;
+            hits.nearest_light_class_id = det.class_id;
+          }
+          event_hit = true;
+        }
+        if (
+          park_class_ids_.count(det.class_id) && park_rect && parking_zone_active &&
+          parkSignZoneAccept(det, pose_for_det)) {
+          hits.park_hit = true;
+          event_hit = true;
+        }
+        if (crosswalk_class_ids_.count(det.class_id) && crosswalk_rect && crosswalkZoneAccept(det, pose_for_det)) {
+          hits.crosswalk_hit = true;
+          if (det_proj.has_value()) {
+            hits.crosswalk_release_s =
+              hits.crosswalk_release_s.has_value() ?
+              std::max(*hits.crosswalk_release_s, det_proj->s + crosswalk_release_margin_m_) :
+              det_proj->s + crosswalk_release_margin_m_;
+          } else if (ego_proj.has_value()) {
+            hits.crosswalk_release_s =
+              hits.crosswalk_release_s.has_value() ?
+              std::max(*hits.crosswalk_release_s, ego_proj->s + crosswalk_fallback_distance_m_) :
+              ego_proj->s + crosswalk_fallback_distance_m_;
+          }
+          event_hit = true;
+        }
+        if (!event_hit && !configured_event_class && generic_sign_rect) {
+          event_hit = true;
+        }
+      }
+
+      if (event_hit) {
+        const std::string label =
+          stop_class_ids_.count(det.class_id) ? "STOP" :
+          lights_class_ids_.count(det.class_id) ? "TRAFFIC_LIGHT" :
+          park_class_ids_.count(det.class_id) ? "PARK" :
+          crosswalk_class_ids_.count(det.class_id) ? "CROSSWALK" :
+          highway_enter_class_ids_.count(det.class_id) ? "HIGHWAY_ENTER" :
+          highway_exit_class_ids_.count(det.class_id) ? "HIGHWAY_EXIT" :
+          className(det.class_id);
+        events.push_back(eventFromDetection(label, det, pose_for_det));
+      }
     }
 
-    updateMissionState(hits, now_ns);
     updateVehicleBlocking(detections, parking_detection_indices, pose_for_det, ego_proj, now_ns);
+    updateReturnOriginalLaneStop(detections, pose_for_det, now_ns);
+    updateMissionState(hits, now_ns);
     publishEvents(events, now_ns, pose_for_det);
     publishLockedObstacleState();
   }
@@ -684,9 +1085,12 @@ private:
     bool light_hit = false;
     bool park_hit = false;
     std::optional<double> crosswalk_release_s;
-    // 가장 가까운 신호등 detection 의 class_id (XY 기준). stop 결정에 사용.
+    std::optional<double> stop_sign_min_x;
+    std::optional<double> stop_sign_min_ds;
+    // 가장 가까운 신호등 detection 의 class_id. path-sign mode면 ds, fallback이면 x 기준.
     std::optional<int> nearest_light_class_id;
     std::optional<double> nearest_light_min_x;
+    std::optional<double> nearest_light_min_ds;
   };
 
   bool inForwardRect(double x, double y, double x_max, double y_full) const
@@ -718,14 +1122,16 @@ private:
     return latest_pose_;
   }
 
-  std::optional<Projection> projectPoint(double x, double y, std::optional<int> seed, int64_t window) const
+  std::optional<Projection> projectPointOnPath(
+    const std::vector<PathPoint> & path, double x, double y,
+    std::optional<int> seed, int64_t window) const
   {
-    if (path_.size() < 2) {
+    if (path.size() < 2) {
       return std::nullopt;
     }
 
     int first = 0;
-    int last = static_cast<int>(path_.size()) - 2;
+    int last = static_cast<int>(path.size()) - 2;
     if (seed.has_value() && window > 0) {
       first = std::max(0, *seed - static_cast<int>(window));
       last = std::min(last, *seed + static_cast<int>(window));
@@ -734,8 +1140,8 @@ private:
     Projection best;
     double best_dist = std::numeric_limits<double>::infinity();
     for (int i = first; i <= last; ++i) {
-      const auto & a = path_[static_cast<size_t>(i)];
-      const auto & b = path_[static_cast<size_t>(i + 1)];
+      const auto & a = path[static_cast<size_t>(i)];
+      const auto & b = path[static_cast<size_t>(i + 1)];
       const double vx = b.x - a.x;
       const double vy = b.y - a.y;
       const double len2 = vx * vx + vy * vy;
@@ -763,6 +1169,11 @@ private:
       return std::nullopt;
     }
     return best;
+  }
+
+  std::optional<Projection> projectPoint(double x, double y, std::optional<int> seed, int64_t window) const
+  {
+    return projectPointOnPath(path_, x, y, seed, window);
   }
 
   std::optional<Projection> projectEgoIfPossible(const std::optional<Pose2d> & pose)
@@ -889,6 +1300,98 @@ private:
     return EventCandidate{det.class_id, label, det.x, det.y};
   }
 
+  bool laneChangeTriggerReady(int64_t now_ns) const
+  {
+    const bool valid =
+      (now_ns - zone_valid_ns_) <= static_cast<int64_t>(zone_states_timeout_sec_ * kNsPerSec);
+    return valid && zone_states_.in_lane_change_zone;
+  }
+
+  void clearStopSignPending()
+  {
+    stop_sign_pending_ = false;
+    stop_sign_pending_until_ns_ = 0;
+    stopline_stop_confirm_count_ = 0;
+    stop_sign_slowdown_active_ = false;
+  }
+
+  void clearTrafficLightPending(bool clear_slowdown)
+  {
+    traffic_light_pending_ = false;
+    traffic_light_pending_until_ns_ = 0;
+    traffic_light_stopline_confirm_count_ = 0;
+    traffic_light_stop_until_ns_ = 0;
+    if (clear_slowdown) {
+      traffic_light_slowdown_active_ = false;
+      traffic_light_slowdown_color_ = -1;
+    }
+  }
+
+  void latchStop(int64_t now_ns, uint8_t reason)
+  {
+    const int64_t hold_ns = static_cast<int64_t>(std::max(0.0, stop_hold_sec_) * kNsPerSec);
+    const int64_t cooldown_ns = static_cast<int64_t>(std::max(0.0, stop_cooldown_sec_) * kNsPerSec);
+    stop_hold_reason_ = reason;
+    stop_active_until_ns_ = std::max(stop_active_until_ns_, now_ns + hold_ns);
+    stop_cooldown_until_ns_ = stop_active_until_ns_ + cooldown_ns;
+  }
+
+  void applyStoplineStates(int64_t now_ns)
+  {
+    const bool ready = stoplineStopReady(now_ns);
+
+    if (stop_sign_use_stopline_stop_) {
+      if (now_ns < stop_cooldown_until_ns_) {
+        clearStopSignPending();
+      } else if (
+        stop_sign_pending_ && stop_sign_pending_until_ns_ > 0 &&
+        now_ns >= stop_sign_pending_until_ns_) {
+        clearStopSignPending();
+      } else if (!stop_sign_pending_) {
+        stopline_stop_confirm_count_ = 0;
+        stop_sign_slowdown_active_ = false;
+      } else {
+        stop_sign_slowdown_active_ = true;
+        if (pedestrian_active_until_ns_ > now_ns) {
+          stopline_stop_confirm_count_ = 0;
+        } else if (ready) {
+          stopline_stop_confirm_count_ += 1;
+        } else {
+          stopline_stop_confirm_count_ = 0;
+        }
+        if (stopline_stop_confirm_count_ >= std::max(1, stopline_confirm_frames_)) {
+          latchStop(now_ns, seame_msgs::msg::LongitudinalCommand::REASON_STOP_SIGN);
+          clearStopSignPending();
+        }
+      }
+    }
+
+    if (traffic_light_use_stopline_stop_) {
+      if (now_ns < stop_cooldown_until_ns_) {
+        clearTrafficLightPending(true);
+      } else if (
+        traffic_light_pending_ && traffic_light_pending_until_ns_ > 0 &&
+        now_ns >= traffic_light_pending_until_ns_) {
+        clearTrafficLightPending(true);
+      } else if (!traffic_light_pending_) {
+        traffic_light_stopline_confirm_count_ = 0;
+      } else {
+        traffic_light_slowdown_active_ = true;
+        if (pedestrian_active_until_ns_ > now_ns) {
+          traffic_light_stopline_confirm_count_ = 0;
+        } else if (ready) {
+          traffic_light_stopline_confirm_count_ += 1;
+        } else {
+          traffic_light_stopline_confirm_count_ = 0;
+        }
+        if (traffic_light_stopline_confirm_count_ >= std::max(1, traffic_light_stopline_confirm_frames_)) {
+          latchStop(now_ns, seame_msgs::msg::LongitudinalCommand::REASON_TRAFFIC_LIGHT);
+          clearTrafficLightPending(true);
+        }
+      }
+    }
+  }
+
   void updateMissionState(const DetectionHits & hits, int64_t now_ns)
   {
     updateCount(hits.stop_hit, &stop_count_);
@@ -897,9 +1400,35 @@ private:
     updateCount(hits.lane_change_hit, &lane_change_count_);
     updateCount(hits.park_hit, &parking_sign_count_);
 
-    if (stop_count_ >= stop_confirm_frames_ && now_ns >= stop_cooldown_until_ns_) {
-      stop_active_until_ns_ = now_ns + static_cast<int64_t>(stop_hold_sec_ * kNsPerSec);
-      stop_cooldown_until_ns_ = stop_active_until_ns_ + static_cast<int64_t>(stop_cooldown_sec_ * kNsPerSec);
+    const bool stop_confirmed = stop_count_ >= std::max(1, stop_confirm_frames_);
+    if (stop_sign_use_stopline_stop_) {
+      if (stop_confirmed && now_ns >= stop_cooldown_until_ns_) {
+        const int64_t timeout_ns =
+          static_cast<int64_t>(std::max(0.0, stop_sign_pending_timeout_sec_) * kNsPerSec);
+        stop_sign_pending_ = true;
+        stop_sign_pending_until_ns_ = timeout_ns > 0 ? now_ns + timeout_ns : 0;
+        stop_sign_slowdown_active_ = true;
+      } else if (!stop_sign_pending_) {
+        stop_sign_slowdown_active_ = false;
+      }
+    } else {
+      bool stop_in_full_range = false;
+      bool stop_in_slowdown_range = false;
+      if (use_path_sign_roi_ && hits.stop_sign_min_ds.has_value()) {
+        stop_in_full_range = 0.0 <= *hits.stop_sign_min_ds && *hits.stop_sign_min_ds <= stop_sign_stop_s_m_;
+        stop_in_slowdown_range =
+          stop_sign_stop_s_m_ < *hits.stop_sign_min_ds &&
+          *hits.stop_sign_min_ds <= stop_sign_slowdown_start_s_m_;
+      } else if (hits.stop_sign_min_x.has_value()) {
+        stop_in_full_range = 0.0 <= *hits.stop_sign_min_x && *hits.stop_sign_min_x <= stop_sign_stop_x_m_;
+        stop_in_slowdown_range =
+          stop_sign_stop_x_m_ < *hits.stop_sign_min_x &&
+          *hits.stop_sign_min_x <= stop_sign_slowdown_start_x_m_;
+      }
+      stop_sign_slowdown_active_ = stop_confirmed && stop_in_slowdown_range;
+      if (stop_confirmed && stop_in_full_range && now_ns >= stop_cooldown_until_ns_) {
+        latchStop(now_ns, seame_msgs::msg::LongitudinalCommand::REASON_STOP_SIGN);
+      }
     }
 
     if (pedestrian_count_ >= pedestrian_confirm_frames_) {
@@ -913,7 +1442,13 @@ private:
       }
     }
 
-    if (lane_change_count_ > 0) {
+    const bool blocking_confirmed =
+      car_blocking_count_ >= std::max(1, car_blocking_confirm_frames_);
+    if (blocking_confirmed && laneChangeTriggerReady(now_ns)) {
+      if (lane_change_active_until_ns_ <= now_ns) {
+        blocking_suppress_until_ns_ =
+          now_ns + static_cast<int64_t>(std::max(0.0, blocking_suppress_after_lane_change_sec_) * kNsPerSec);
+      }
       lane_change_active_until_ns_ = now_ns + static_cast<int64_t>(lane_change_max_hold_sec_ * kNsPerSec);
     }
 
@@ -924,15 +1459,57 @@ private:
       highway_mode_ = false;
     }
 
-    // 신모델 (YOLO RED=11/YELLOW=12/GREEN=13): 가장 가까운 신호등의 class_id 가
-    // traffic_light_stop_class_ids_ 에 포함되면 stop. 외부 /traffic_color_nearest
-    // (latest_traffic_color_) 경로는 deprecated — stop 결정 미참여.
-    if (
-      lights_stop_enabled_ && hits.nearest_light_class_id.has_value() &&
-      traffic_light_stop_class_ids_.count(*hits.nearest_light_class_id))
-    {
-      traffic_light_stop_until_ns_ = now_ns + static_cast<int64_t>(detections_timeout_sec_ * kNsPerSec);
+    const auto light_cur = hits.nearest_light_min_ds.has_value() ?
+      hits.nearest_light_min_ds : hits.nearest_light_min_x;
+    const bool green_light_seen =
+      hits.nearest_light_class_id.has_value() &&
+      traffic_light_green_class_ids_.count(*hits.nearest_light_class_id) > 0;
+    const bool red_light_seen =
+      lights_stop_enabled_ && hits.nearest_light_class_id.has_value() && light_cur.has_value() &&
+      traffic_light_stop_class_ids_.count(*hits.nearest_light_class_id) > 0 &&
+      0.0 <= *light_cur && *light_cur <= traffic_light_slowdown_start_s_m_;
+    const bool slowdown_light_seen =
+      lights_stop_enabled_ && hits.nearest_light_class_id.has_value() && light_cur.has_value() &&
+      traffic_light_slowdown_class_ids_.count(*hits.nearest_light_class_id) > 0 &&
+      0.0 <= *light_cur && *light_cur <= traffic_light_slowdown_start_s_m_;
+    const bool light_in_stop_range =
+      red_light_seen && light_cur.has_value() && *light_cur <= traffic_light_stop_s_m_;
+
+    if (traffic_light_use_stopline_stop_) {
+      if (green_light_seen) {
+        clearTrafficLightPending(true);
+        if (stop_hold_reason_ == seame_msgs::msg::LongitudinalCommand::REASON_TRAFFIC_LIGHT) {
+          stop_active_until_ns_ = 0;
+          stop_cooldown_until_ns_ = 0;
+        }
+      } else if (red_light_seen && now_ns >= stop_cooldown_until_ns_) {
+        const int64_t timeout_ns =
+          static_cast<int64_t>(std::max(0.0, traffic_light_pending_timeout_sec_) * kNsPerSec);
+        traffic_light_pending_ = true;
+        traffic_light_pending_until_ns_ = timeout_ns > 0 ? now_ns + timeout_ns : 0;
+        traffic_light_slowdown_active_ = true;
+        traffic_light_slowdown_color_ = *hits.nearest_light_class_id;
+      } else if (slowdown_light_seen) {
+        traffic_light_slowdown_active_ = true;
+        traffic_light_slowdown_color_ = *hits.nearest_light_class_id;
+      } else if (!traffic_light_pending_) {
+        traffic_light_slowdown_active_ = false;
+        traffic_light_slowdown_color_ = -1;
+      }
+    } else {
+      if (light_in_stop_range) {
+        traffic_light_stop_until_ns_ =
+          now_ns + static_cast<int64_t>(std::max(0.0, traffic_light_stop_hold_sec_) * kNsPerSec);
+      }
+      if (green_light_seen) {
+        traffic_light_stop_until_ns_ = 0;
+      }
+      traffic_light_slowdown_active_ = slowdown_light_seen && !light_in_stop_range;
+      traffic_light_slowdown_color_ =
+        traffic_light_slowdown_active_ ? *hits.nearest_light_class_id : -1;
     }
+
+    applyStoplineStates(now_ns);
 
     if (parking_sign_count_ >= parking_sign_confirm_frames_ && !parking_sign_published_) {
       std_msgs::msg::Bool msg;
@@ -961,6 +1538,11 @@ private:
     const std::optional<Projection> & ego_proj,
     int64_t now_ns)
   {
+    if (now_ns < blocking_suppress_until_ns_) {
+      car_blocking_count_ = 0;
+      decayLockedVehicle(now_ns);
+      return;
+    }
     if (!pose.has_value() || !ego_proj.has_value() || path_.size() < 2) {
       decayLockedVehicle(now_ns);
       return;
@@ -995,7 +1577,7 @@ private:
       if (rel_s < car_min_s_ahead_m_ || rel_s > car_blocking_s_max_m_) {
         continue;
       }
-      const double half_width = std::max(0.02, det.width * 0.5);
+      const double half_width = std::max(0.02, car_box_width_m_ * 0.5);
       const bool in_current_lane =
         std::abs(proj->d) <= car_current_lane_half_width_m_ + half_width + car_width_overlap_margin_m_;
       if (!in_current_lane) {
@@ -1011,12 +1593,12 @@ private:
         obs.confidence = det.score;
         obs.x_local = det.x;
         obs.y_local = det.y;
-        obs.z_local = det.z;
+        obs.z_local = car_box_height_m_ * 0.5;
         obs.range_m = range;
-        obs.s_obs = rel_s;
+        obs.s_obs = proj->s;
         obs.d_obs = proj->d;
-        obs.width_est = std::max(0.0, det.width);
-        obs.length_est = std::max(0.0, det.length);
+        obs.width_est = std::max(0.0, car_box_width_m_);
+        obs.length_est = std::max(0.0, car_box_length_m_);
         obs.last_seen_ns = now_ns;
         best = obs;
         best_rel_s = rel_s;
@@ -1049,6 +1631,129 @@ private:
       return;
     }
     locked_vehicle_ = LockedVehicle{};
+  }
+
+  bool patchReturnPhaseFresh(int64_t now_ns) const
+  {
+    if (!patch_return_phase_active_) {
+      return false;
+    }
+    if (patch_return_phase_ns_ <= 0) {
+      return false;
+    }
+    const int64_t timeout_ns =
+      static_cast<int64_t>(std::max(0.0, patch_return_phase_timeout_sec_) * kNsPerSec);
+    if (timeout_ns > 0 && (now_ns - patch_return_phase_ns_) > timeout_ns) {
+      return false;
+    }
+    return true;
+  }
+
+  void publishPatchReturnBlocked(bool blocked)
+  {
+    if (!patch_return_blocked_pub_) {
+      return;
+    }
+    std_msgs::msg::Bool msg;
+    msg.data = blocked;
+    patch_return_blocked_pub_->publish(msg);
+  }
+
+  void clearReturnOriginalLaneBlocked()
+  {
+    return_original_lane_stop_count_ = 0;
+    return_original_lane_clear_count_ = 0;
+    if (return_original_lane_blocked_) {
+      return_original_lane_blocked_ = false;
+      publishPatchReturnBlocked(false);
+    }
+  }
+
+  void updateReturnOriginalLaneStop(
+    const std::vector<Detection> & detections,
+    const std::optional<Pose2d> & pose,
+    int64_t now_ns)
+  {
+    if (!return_original_lane_stop_enabled_) {
+      return;
+    }
+    if (!patchReturnPhaseFresh(now_ns)) {
+      clearReturnOriginalLaneBlocked();
+      return;
+    }
+    if (!pose.has_value() || original_lane_path_.size() < 2) {
+      clearReturnOriginalLaneBlocked();
+      return;
+    }
+
+    const auto ego_xy = transformBlToMap(0.0, 0.0, *pose);
+    const auto ego_proj =
+      projectPointOnPath(original_lane_path_, ego_xy.first, ego_xy.second,
+                         last_original_lane_seg_, search_window_);
+    if (!ego_proj.has_value()) {
+      clearReturnOriginalLaneBlocked();
+      return;
+    }
+    last_original_lane_seg_ = ego_proj->segment;
+
+    const double s_min = ego_proj->s + return_original_lane_stop_s_min_m_;
+    const double s_max = ego_proj->s + return_original_lane_stop_s_max_m_;
+    const double car_half_width = 0.5 * std::max(0.0, car_box_width_m_);
+    const double band_half =
+      std::max(0.0, return_original_lane_half_width_m_) +
+      std::max(0.0, car_width_overlap_margin_m_);
+    const double min_overlap = std::max(0.0, return_original_lane_min_overlap_m_);
+
+    bool blocked = false;
+    for (const auto & det : detections) {
+      if (det.class_id != car_class_id_ || det.score < car_min_score_) {
+        continue;
+      }
+      if (car_require_forward_detection_ &&
+          (det.frame_id.empty() || det.frame_id == "base_link") &&
+          det.x < car_min_forward_x_m_) {
+        continue;
+      }
+      const auto map_xy = detectionToMap(det, *pose);
+      if (!map_xy.has_value()) {
+        continue;
+      }
+      const auto car_proj =
+        projectPointOnPath(original_lane_path_, map_xy->first, map_xy->second,
+                           last_original_lane_seg_, search_window_);
+      if (!car_proj.has_value()) {
+        continue;
+      }
+      if (car_proj->s < s_min || car_proj->s > s_max) {
+        continue;
+      }
+      const double vehicle_min = car_proj->d - car_half_width;
+      const double vehicle_max = car_proj->d + car_half_width;
+      const double overlap =
+        std::max(0.0, std::min(vehicle_max, band_half) - std::max(vehicle_min, -band_half));
+      if (overlap < min_overlap) {
+        continue;
+      }
+      blocked = true;
+      break;
+    }
+
+    if (blocked) {
+      return_original_lane_stop_count_ += 1;
+      return_original_lane_clear_count_ = 0;
+    } else {
+      return_original_lane_clear_count_ += 1;
+      return_original_lane_stop_count_ = 0;
+    }
+
+    if (return_original_lane_stop_count_ >=
+        std::max(1, return_original_lane_stop_confirm_frames_)) {
+      return_original_lane_blocked_ = true;
+    } else if (return_original_lane_clear_count_ >=
+               std::max(1, return_original_lane_clear_confirm_frames_)) {
+      return_original_lane_blocked_ = false;
+    }
+    publishPatchReturnBlocked(return_original_lane_blocked_);
   }
 
   void updateParkingSlots(
@@ -1278,7 +1983,13 @@ private:
       lane_change_count_ = 0;
       car_blocking_count_ = 0;
     }
+    applyStoplineStates(now_ns);
     decayLockedVehicle(now_ns);
+    if (!patchReturnPhaseFresh(now_ns)) {
+      clearReturnOriginalLaneBlocked();
+    } else if (patch_return_blocked_pub_) {
+      publishPatchReturnBlocked(return_original_lane_blocked_);
+    }
     publishLockedObstacleState();
     publishLockedObstacleMarkers();
     publishCarBlockingWindowMarkers();
@@ -1295,11 +2006,16 @@ private:
       (now_ns - zone_valid_ns_) <= static_cast<int64_t>(zone_states_timeout_sec_ * kNsPerSec);
     const bool crosswalk_zone_active = zone_valid && zone_states_.in_crosswalk_zone;
     const bool parking_zone_active = zone_valid && zone_states_.in_parking_zone;
-    if (locked_vehicle_.active && locked_vehicle_.confirmed && locked_vehicle_.stop_candidate) {
-      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
-      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_STOP;
-      msg.target_speed = 0.0F;
-    } else if (pedestrian_active_until_ns_ > now_ns) {
+    const bool lane_change_zone_active = zone_valid && zone_states_.in_lane_change_zone;
+    if (crosswalk_release_s_.has_value() && latest_pose_.has_value()) {
+      const auto ego_proj = projectEgoIfPossible(latest_pose_);
+      if (ego_proj.has_value() && ego_proj->s >= *crosswalk_release_s_) {
+        crosswalk_active_until_ns_ = 0;
+        crosswalk_release_s_.reset();
+      }
+    }
+
+    if (pedestrian_active_until_ns_ > now_ns) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_PEDESTRIAN;
       msg.target_speed = 0.0F;
@@ -1309,30 +2025,44 @@ private:
       msg.target_speed = 0.0F;
     } else if (stop_active_until_ns_ > now_ns) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
-      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_STOP_SIGN;
+      msg.reason = stop_hold_reason_;
       msg.target_speed = 0.0F;
+    } else if (return_original_lane_blocked_) {
+      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
+      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_STOP;
+      msg.target_speed = 0.0F;
+    } else if (
+      locked_vehicle_.active && locked_vehicle_.confirmed && locked_vehicle_.stop_candidate &&
+      (!blocking_vehicle_stop_outside_zone_enabled_ || !lane_change_zone_active)) {
+      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
+      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_STOP;
+      msg.target_speed = 0.0F;
+    } else if (stop_sign_slowdown_active_) {
+      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
+      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_STOP_SIGN;
+      msg.target_speed = static_cast<float>(stop_sign_slowdown_target_speed_);
+    } else if (traffic_light_slowdown_active_) {
+      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
+      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_TRAFFIC_LIGHT;
+      msg.target_speed = static_cast<float>(traffic_light_slowdown_target_speed_);
     } else if (crosswalk_active_until_ns_ > now_ns || crosswalk_zone_active) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CROSSWALK;
       msg.target_speed = static_cast<float>(crosswalk_target_speed_);
-    } else if (locked_vehicle_.active && locked_vehicle_.confirmed && car_follow_enabled_) {
+    } else if (
+      locked_vehicle_.active && locked_vehicle_.confirmed && car_follow_enabled_ &&
+      !lane_change_zone_active && !locked_vehicle_.stop_candidate) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_FOLLOW;
       msg.target_speed = static_cast<float>(follow_target_speed_);
-    } else if (highway_mode_) {
-      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
-      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_HIGHWAY_PROFILE;
-      msg.target_speed = static_cast<float>(highway_target_speed_);
     } else if (lane_change_active_until_ns_ > now_ns) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_NONE;
       msg.target_speed = static_cast<float>(cruise_target_speed_);
-    }
-
-    if (parking_zone_active && msg.command != seame_msgs::msg::LongitudinalCommand::COMMAND_STOP) {
+    } else if (highway_mode_) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
-      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_PARKING;
-      msg.target_speed = static_cast<float>(parking_zone_target_speed_);
+      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_HIGHWAY_PROFILE;
+      msg.target_speed = static_cast<float>(highway_target_speed_);
     }
 
     publishParkingZoneStaticCarEvents(parking_zone_active, now_ns);
@@ -1724,9 +2454,11 @@ private:
   }
 
   std::string detections_topic_;
+  std::string longitudinal_cmd_topic_;
   std::string path_topic_;
   std::string pf_pose_topic_;
   std::string traffic_color_topic_;
+  std::string stopline_points_topic_;
   std::string zone_states_topic_;
   std::string detection_event_topic_;
   std::string locked_obstacle_state_topic_;
@@ -1753,6 +2485,10 @@ private:
   bool parking_sign_rearm_on_miss_ = false;
   bool projection_strict_path_order_ = true;
   bool projection_allow_unseeded_full_search_ = false;
+  bool use_path_sign_roi_ = false;
+  bool stop_sign_use_stopline_stop_ = false;
+  bool traffic_light_use_stopline_stop_ = false;
+  bool blocking_vehicle_stop_outside_zone_enabled_ = false;
 
   double publish_rate_hz_ = 20.0;
   double detections_timeout_sec_ = 0.8;
@@ -1781,6 +2517,10 @@ private:
   int projection_max_index_advance_per_cycle_ = 12;
   int projection_max_index_backtrack_per_cycle_ = 4;
   double sign_roi_x_m_ = 0.5;
+  double stop_sign_roi_x_m_ = 0.5;
+  double highway_enter_roi_x_m_ = 0.5;
+  double highway_exit_roi_x_m_ = 0.5;
+  double generic_sign_roi_x_m_ = 0.5;
   double lights_roi_x_m_ = 0.6;
   double sign_roi_y_m_ = 1.4;
   double park_sign_roi_x_m_ = 1.0;
@@ -1791,9 +2531,40 @@ private:
   double crosswalk_fallback_distance_m_ = 1.2;
   double parking_zone_target_speed_ = 20.0;
   double parking_zone_exit_reset_sec_ = 2.0;
+  double stop_sign_detection_s_max_m_ = 1.5;
+  double traffic_light_detection_s_max_m_ = 1.0;
+  double parking_sign_detection_s_max_m_ = 1.1;
+  double crosswalk_sign_detection_s_max_m_ = 1.2;
+  double highway_enter_sign_detection_s_max_m_ = 1.0;
+  double highway_exit_sign_detection_s_max_m_ = 1.0;
+  double generic_sign_detection_s_max_m_ = 1.2;
+  double sign_event_s_max_m_ = 0.0;
+  double sign_detection_d_half_m_ = 0.8;
+  double stop_sign_slowdown_start_s_m_ = 1.2;
+  double stop_sign_stop_s_m_ = 0.65;
+  double stop_sign_slowdown_start_x_m_ = 1.2;
+  double stop_sign_stop_x_m_ = 0.6;
+  double stopline_stop_x_m_ = 0.6;
+  double stopline_min_x_m_ = 0.05;
+  double stopline_max_x_m_ = 1.5;
+  double stopline_y_half_m_ = 0.28;
+  double stopline_stale_timeout_sec_ = 0.20;
+  int stopline_confirm_frames_ = 1;
+  double stop_sign_pending_timeout_sec_ = 5.0;
+  double stop_sign_slowdown_target_speed_ = 15.0;
+  double traffic_light_stop_s_m_ = 0.65;
+  double traffic_light_slowdown_start_s_m_ = 1.0;
+  double traffic_light_stop_hold_sec_ = 0.3;
+  double traffic_light_pending_timeout_sec_ = 5.0;
+  int traffic_light_stopline_confirm_frames_ = 1;
+  double traffic_light_slowdown_target_speed_ = 15.0;
+  double blocking_suppress_after_lane_change_sec_ = 8.0;
 
   int car_class_id_ = 10;
   double car_min_score_ = 0.6;
+  double car_box_length_m_ = 0.40;
+  double car_box_width_m_ = 0.20;
+  double car_box_height_m_ = 0.18;
   double car_max_projection_distance_m_ = 0.5;
   double car_max_range_m_ = 1.6;
   double car_min_s_ahead_m_ = 0.15;
@@ -1845,6 +2616,8 @@ private:
   std::unordered_set<int> park_class_ids_;
   std::unordered_set<int> traffic_light_stop_colors_;
   std::unordered_set<int> traffic_light_stop_class_ids_;
+  std::unordered_set<int> traffic_light_slowdown_class_ids_;
+  std::unordered_set<int> traffic_light_green_class_ids_;
 
   std::vector<Box2d> crosswalk_zone_boxes_;
   std::vector<Box2d> parking_sign_zone_boxes_;
@@ -1858,10 +2631,32 @@ private:
   std::vector<bool> parking_zone_static_event_sent_;
 
   std::vector<PathPoint> path_;
+  PathSignature last_path_signature_;
   std::optional<int> last_ego_seg_;
   std::optional<double> last_ego_s_;
   int64_t last_ego_projection_ns_ = 0;
   std::optional<double> crosswalk_release_s_;
+  std::optional<double> stopline_min_x_;
+
+  std::vector<PathPoint> original_lane_path_;
+  std::optional<int> last_original_lane_seg_;
+  bool patch_return_phase_active_ = false;
+  int64_t patch_return_phase_ns_ = 0;
+  int return_original_lane_stop_count_ = 0;
+  int return_original_lane_clear_count_ = 0;
+  bool return_original_lane_blocked_ = false;
+
+  std::string original_lane_reference_path_topic_;
+  std::string patch_return_phase_topic_;
+  std::string patch_return_blocked_topic_;
+  double patch_return_phase_timeout_sec_ = 0.8;
+  bool return_original_lane_stop_enabled_ = true;
+  double return_original_lane_stop_s_min_m_ = 0.05;
+  double return_original_lane_stop_s_max_m_ = 1.6;
+  double return_original_lane_half_width_m_ = 0.18;
+  double return_original_lane_min_overlap_m_ = 0.08;
+  int return_original_lane_stop_confirm_frames_ = 2;
+  int return_original_lane_clear_confirm_frames_ = 3;
 
   std::deque<Pose2d> pose_buffer_;
   std::optional<Pose2d> latest_pose_;
@@ -1871,6 +2666,7 @@ private:
   int64_t latest_traffic_color_ns_ = 0;
   int64_t zone_valid_ns_ = std::numeric_limits<int64_t>::min() / 4;
   int64_t last_det_ns_ = std::numeric_limits<int64_t>::min() / 4;
+  int64_t last_stopline_ns_ = 0;
 
   int stop_count_ = 0;
   int pedestrian_count_ = 0;
@@ -1887,11 +2683,22 @@ private:
 
   int64_t stop_active_until_ns_ = 0;
   int64_t stop_cooldown_until_ns_ = 0;
+  uint8_t stop_hold_reason_ = seame_msgs::msg::LongitudinalCommand::REASON_STOP_SIGN;
   int64_t pedestrian_active_until_ns_ = 0;
   int64_t crosswalk_active_until_ns_ = 0;
   int64_t lane_change_active_until_ns_ = 0;
   int64_t traffic_light_stop_until_ns_ = 0;
   int64_t car_blocking_active_until_ns_ = 0;
+  int64_t blocking_suppress_until_ns_ = 0;
+  bool stop_sign_pending_ = false;
+  int64_t stop_sign_pending_until_ns_ = 0;
+  int stopline_stop_confirm_count_ = 0;
+  bool stop_sign_slowdown_active_ = false;
+  bool traffic_light_pending_ = false;
+  int64_t traffic_light_pending_until_ns_ = 0;
+  int traffic_light_stopline_confirm_count_ = 0;
+  bool traffic_light_slowdown_active_ = false;
+  int traffic_light_slowdown_color_ = -1;
 
   LockedVehicle locked_vehicle_;
 
@@ -1903,14 +2710,18 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr traffic_color_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr stopline_sub_;
   rclcpp::Subscription<seame_msgs::msg::ZoneStates>::SharedPtr zone_states_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_exit_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr original_lane_path_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr patch_return_phase_sub_;
 
   rclcpp::Publisher<seame_msgs::msg::LongitudinalCommand>::SharedPtr longitudinal_cmd_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr detection_event_pub_;
   rclcpp::Publisher<seame_msgs::msg::ObstacleState>::SharedPtr locked_obstacle_state_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr parking_sign_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr patch_return_blocked_pub_;
   rclcpp::Publisher<std_msgs::msg::Int8MultiArray>::SharedPtr parking_slot_occupancy_pub_;
   rclcpp::Publisher<std_msgs::msg::Int8>::SharedPtr parking_target_slot_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr locked_obstacle_marker_pub_;

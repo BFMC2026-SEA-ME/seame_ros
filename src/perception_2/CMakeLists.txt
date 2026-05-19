@@ -156,6 +156,7 @@ ament_target_dependencies(obstacle_roi_filter_cpp_node
   rclcpp
   nav_msgs
   geometry_msgs
+  sensor_msgs
   std_msgs
   vision_msgs
   visualization_msgs

@@ -143,6 +143,10 @@ obstacle_roi_filter:
     parking_zone_target_speed: 20.0
     parking_zone_exit_reset_sec: 2.0
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
+    # Crosswalk zone rising-edge 시 가장 가까운 sign 좌표를 /obstacle_roi/event_xy 로 발행.
+    # 빈 string 이면 ego pf_pose 좌표로 fallback.
+    crosswalk_sign_positions: "[8.1425, 0.7033], [1.171, 9.3476], [1.785, 10.2394], [9.546, 4.2364], [15.0866, 3.035], [4.5461, 7.9625], [17.3324, 2.288], [5.4504, 7.3525]"
+    crosswalk_sign_match_max_dist_m: 1.5
     parking_sign_zone_boxes: ""
 
     # class ids (신 YOLO 모델: PEDESTRIAN=9, CAR=10, RED=11, YELLOW=12, GREEN=13)
@@ -190,6 +194,17 @@ obstacle_roi_filter:
     original_lane_clear_confirm_frames: 3
     original_lane_forward_check_s_min: 0.05
     original_lane_forward_check_s_max: 1.1
+    original_lane_reference_path_topic: /global_path
+    patch_return_phase_topic: /planning/patch_return_phase
+    patch_return_blocked_topic: /planning/patch_return_blocked
+    patch_return_phase_timeout_sec: 0.8
+    return_original_lane_stop_enabled: true
+    return_original_lane_stop_s_min_m: 0.05
+    return_original_lane_stop_s_max_m: 1.6
+    return_original_lane_half_width_m: 0.18
+    return_original_lane_min_overlap_m: 0.08
+    return_original_lane_stop_confirm_frames: 2
+    return_original_lane_clear_confirm_frames: 3
     lights_stop_enabled: true
     traffic_light_stop_colors: [0, 1]
     # v3: RED 만 STOP. YELLOW 는 slowdown_class_ids 로 분리.

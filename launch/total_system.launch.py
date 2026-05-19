@@ -281,6 +281,11 @@ def _build_runtime_nodes(
     # ── perception_2 노드 (sim.launch.py 에서 이식) ────────────────────────────
     yolo_params = LaunchConfiguration("yolo_params_file")
     roi_filter_params = LaunchConfiguration("roi_filter_params_file")
+    obstacle_roi_filter_executable = context.launch_configurations.get(
+        "obstacle_roi_filter_executable", "obstacle_roi_filter.py"
+    )
+    if not obstacle_roi_filter_executable:
+        obstacle_roi_filter_executable = "obstacle_roi_filter.py"
 
     obj_detect = OpaqueFunction(
         function=lambda ctx: _create_obj_detect_node(ctx, yolo_params)
@@ -288,7 +293,7 @@ def _build_runtime_nodes(
 
     obstacle_roi_filter = Node(
         package="perception_2",
-        executable="obstacle_roi_filter.py",
+        executable=obstacle_roi_filter_executable,
         name="obstacle_roi_filter",
         parameters=[
             roi_filter_params,
@@ -554,6 +559,11 @@ def generate_launch_description() -> LaunchDescription:
             "roi_filter_params_file",
             default_value=default_roi_filter_params,
             description="Parameter file for obstacle_roi_filter.py (perception_2)",
+        ),
+        DeclareLaunchArgument(
+            "obstacle_roi_filter_executable",
+            default_value="obstacle_roi_filter.py",
+            description="Executable for obstacle_roi_filter node",
         ),
         DeclareLaunchArgument(
             "yolo_engine_path",
