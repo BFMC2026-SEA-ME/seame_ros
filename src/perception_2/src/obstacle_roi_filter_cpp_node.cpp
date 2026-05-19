@@ -774,10 +774,7 @@ private:
     publishZoneEventOnRise("TUNNEL", prev_zone_states_.in_tunnel_zone, zone_states_.in_tunnel_zone, now_ns);
     publishZoneEventOnRise("FOG", prev_zone_states_.in_fog_zone, zone_states_.in_fog_zone, now_ns);
     publishZoneEventOnRise("RAMP", prev_zone_states_.in_ramp_zone, zone_states_.in_ramp_zone, now_ns);
-
-    if (!prev_zone_states_.in_crosswalk_zone && zone_states_.in_crosswalk_zone) {
-      crosswalk_active_until_ns_ = now_ns + static_cast<int64_t>(crosswalk_max_hold_sec_ * kNsPerSec);
-    }
+    publishZoneEventOnRise("CROSSWALK", prev_zone_states_.in_crosswalk_zone, zone_states_.in_crosswalk_zone, now_ns);
   }
 
   std::optional<double> nearestStoplineX(const sensor_msgs::msg::PointCloud2 & msg) const
@@ -977,8 +974,7 @@ private:
         }
         if (
           crosswalk_class_ids_.count(det.class_id) &&
-          path_hit(crosswalk_sign_detection_s_max_m_, sign_detection_d_half_m_) &&
-          crosswalkZoneAccept(det, pose_for_det)) {
+          path_hit(crosswalk_sign_detection_s_max_m_, sign_detection_d_half_m_)) {
           hits.crosswalk_hit = true;
           hits.crosswalk_release_s =
             hits.crosswalk_release_s.has_value() ?
@@ -1034,7 +1030,7 @@ private:
           hits.park_hit = true;
           event_hit = true;
         }
-        if (crosswalk_class_ids_.count(det.class_id) && crosswalk_rect && crosswalkZoneAccept(det, pose_for_det)) {
+        if (crosswalk_class_ids_.count(det.class_id) && crosswalk_rect) {
           hits.crosswalk_hit = true;
           if (det_proj.has_value()) {
             hits.crosswalk_release_s =
@@ -1055,21 +1051,14 @@ private:
       }
 
       if (event_hit) {
-        const std::string label =
-          stop_class_ids_.count(det.class_id) ? "STOP" :
-          lights_class_ids_.count(det.class_id) ? "TRAFFIC_LIGHT" :
-          park_class_ids_.count(det.class_id) ? "PARK" :
-          crosswalk_class_ids_.count(det.class_id) ? "CROSSWALK" :
-          highway_enter_class_ids_.count(det.class_id) ? "HIGHWAY_ENTER" :
-          highway_exit_class_ids_.count(det.class_id) ? "HIGHWAY_EXIT" :
-          className(det.class_id);
-        events.push_back(eventFromDetection(label, det, pose_for_det));
+        events.push_back(eventFromDetection(eventLabelForClass(det.class_id, now_ns), det, pose_for_det));
       }
     }
 
     updateVehicleBlocking(detections, parking_detection_indices, pose_for_det, ego_proj, now_ns);
     updateReturnOriginalLaneStop(detections, pose_for_det, now_ns);
     updateMissionState(hits, now_ns);
+    refreshEventLabels(&events, now_ns);
     publishEvents(events, now_ns, pose_for_det);
     publishLockedObstacleState();
   }
@@ -1256,18 +1245,6 @@ private:
     return false;
   }
 
-  bool crosswalkZoneAccept(const Detection & det, const std::optional<Pose2d> & pose) const
-  {
-    if (crosswalk_zone_boxes_.empty()) {
-      return true;
-    }
-    if (!pose.has_value()) {
-      return false;
-    }
-    const auto map_xy = detectionToMap(det, *pose);
-    return map_xy.has_value() && pointInBoxes(map_xy->first, map_xy->second, crosswalk_zone_boxes_);
-  }
-
   bool parkSignZoneAccept(const Detection & det, const std::optional<Pose2d> & pose) const
   {
     if (parking_sign_zone_boxes_.empty()) {
@@ -1278,6 +1255,49 @@ private:
     }
     const auto map_xy = detectionToMap(det, *pose);
     return map_xy.has_value() && pointInBoxes(map_xy->first, map_xy->second, parking_sign_zone_boxes_);
+  }
+
+  bool crosswalkActiveForEvent(int64_t now_ns) const
+  {
+    const bool zone_valid =
+      (now_ns - zone_valid_ns_) <= static_cast<int64_t>(zone_states_timeout_sec_ * kNsPerSec);
+    return crosswalk_active_until_ns_ > now_ns || (zone_valid && zone_states_.in_crosswalk_zone);
+  }
+
+  std::string eventLabelForClass(int class_id, int64_t now_ns) const
+  {
+    if (stop_class_ids_.count(class_id)) {
+      return "STOPSIGN";
+    }
+    if (lights_class_ids_.count(class_id)) {
+      return "LIGHTS";
+    }
+    if (park_class_ids_.count(class_id)) {
+      return "PARK";
+    }
+    if (crosswalk_class_ids_.count(class_id)) {
+      return "CROSSWALK";
+    }
+    if (highway_enter_class_ids_.count(class_id)) {
+      return "HIGHWAYENTRANCE";
+    }
+    if (highway_exit_class_ids_.count(class_id)) {
+      return "HIGHWAYEXIT";
+    }
+    if (path_stop_class_ids_.count(class_id)) {
+      return crosswalkActiveForEvent(now_ns) ? "PEDESTRIAN_ON_CROSSWALK" : "PEDESTRIAN_ON_ROAD";
+    }
+    return className(class_id);
+  }
+
+  void refreshEventLabels(std::vector<EventCandidate> * events, int64_t now_ns) const
+  {
+    if (!events) {
+      return;
+    }
+    for (auto & event : *events) {
+      event.label = eventLabelForClass(event.class_id, now_ns);
+    }
   }
 
   bool parkingZoneActive(int64_t now_ns) const
@@ -1436,6 +1456,7 @@ private:
     }
 
     if (crosswalk_count_ >= crosswalk_confirm_frames_) {
+      // Python parity: crosswalk sign keeps event context, but slowdown is zone-driven.
       crosswalk_active_until_ns_ = now_ns + static_cast<int64_t>(crosswalk_max_hold_sec_ * kNsPerSec);
       if (hits.crosswalk_release_s.has_value()) {
         crosswalk_release_s_ = hits.crosswalk_release_s;
@@ -2044,7 +2065,7 @@ private:
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_TRAFFIC_LIGHT;
       msg.target_speed = static_cast<float>(traffic_light_slowdown_target_speed_);
-    } else if (crosswalk_active_until_ns_ > now_ns || crosswalk_zone_active) {
+    } else if (crosswalk_zone_active) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_CHANGE;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CROSSWALK;
       msg.target_speed = static_cast<float>(crosswalk_target_speed_);
