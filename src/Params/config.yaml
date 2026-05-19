@@ -22,8 +22,13 @@ planning_graphml_path: "src/map/bfmc/track5.graphml"
 # default/local 모드에서 사용할 precomputed path 파일 경로
 # 빈 문자열이면 기본 경로 파일을 사용하지 않는다.
 
-# 180번 시작 체크포인트 1개 스킵, 167m -> 172m
+
+# 180번 시작 체크포인트 다 먹음 , 172m -> 180m 
 planning_default_path_file: "src/map/bfmc/optimal_path3.csv"
+
+
+# 180번 시작 체크포인트 1개 스킵, 167m -> 172m
+# planning_default_path_file: "src/map/bfmc/optimal_path3.csv"
 
 # 회전교차로 
 # planning_default_path_file: "src/map/bfmc/rotary_path2.csv" # 로터리 -> 고속도로 
