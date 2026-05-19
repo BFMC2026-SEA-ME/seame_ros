@@ -33,11 +33,11 @@ bfmc_parking_orchestrator:
     use_path_based_park_in: true
     use_hardcoded_park_in: false
     # true면 park-in/yaw-align 완료 후 hardcoded/path park-out을 모두 생략하고 default mode로 복귀.
-    skip_park_out: true
+    skip_park_out: false
     # skip_park_out=true일 때 default mode 복귀 전 정지 유지 시간.
     skip_park_out_wait_sec: 2.0
     # skip_park_out=false일 때만 의미 있음. false면 path 기반 park-out, true면 hardcoded park-out.
-    use_hardcoded_park_out: false
+    use_hardcoded_park_out: true
     parking_goal_stop_dist: 0.03
     path_park_out_timeout_sec: 8.0
 
@@ -174,10 +174,10 @@ bfmc_parking_orchestrator:
     #    0.0,   0.0,  0.5]
     park_out_left_steps:
       [0.0,   0.0,  0.5,
-       25.0, 10.0,  2.2]
+       -25.0, -10.0,  1.0]
     park_out_right_steps:
       [0.0,   0.0,  0.5,
-       -25.0, 10.0, 2.2]
+       25.0, -10.0, 1.0]
 
     # park-out 후 기존 주행 path 방향으로 yaw를 맞춘 뒤 parking mode를 종료한다.
     # path 기반 park-out은 생성한 출차 path의 마지막 yaw를 우선 사용한다.
