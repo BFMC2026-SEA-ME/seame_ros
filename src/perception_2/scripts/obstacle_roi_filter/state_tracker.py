@@ -61,6 +61,7 @@ class FilterState:
     stop_sign_pending: bool = False
     path_obstacle_active: bool = False
     front_blocking_vehicle_active: bool = False
+    return_path_stop_active: bool = False
     locked_obstacle_active: bool = False
     locked_track_id: int = -1
     locked_s_obs: float = 0.0
@@ -169,6 +170,7 @@ class StateTracker:
         st.stop_sign_pending = False
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
+        st.return_path_stop_active = False
         st.traffic_light_stop_active = False
         st.traffic_light_slowdown_active = False
         st.traffic_light_slowdown_color = -1
@@ -211,6 +213,7 @@ class StateTracker:
         st.pedestrian_on_path = False
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
+        st.return_path_stop_active = False
         st.path_in_lane_change_zone = False
         st.path_state_zone_valid = False
         st.path_in_highway_zone = False
@@ -813,6 +816,7 @@ class StateTracker:
         st.crosswalk_required = False
         st.path_obstacle_active = False
         st.front_blocking_vehicle_active = False
+        st.return_path_stop_active = False
         st.traffic_light_stop_active = False
         st.traffic_light_slowdown_active = False
         st.traffic_light_slowdown_color = -1
@@ -946,6 +950,14 @@ class StateTracker:
             )
 
         if self._locked_obstacle_stop_active(cfg):
+            return LongitudinalDecision(
+                command=LONGITUDINAL_COMMAND_STOP,
+                reason=LONGITUDINAL_REASON_CAR_STOP,
+                highway_mode=st.highway_mode,
+                target_speed=0.0,
+            )
+
+        if st.return_path_stop_active:
             return LongitudinalDecision(
                 command=LONGITUDINAL_COMMAND_STOP,
                 reason=LONGITUDINAL_REASON_CAR_STOP,

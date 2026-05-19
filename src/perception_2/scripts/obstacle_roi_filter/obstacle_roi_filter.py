@@ -1600,6 +1600,7 @@ class ObstacleRoiFilter(Node):
         self._last_car_obstacles_ns = 0
         self._car_blocking_window_debug = None
         self._car_blocking_window_debug_ns = 0
+        self.state.state.return_path_stop_active = False
 
     def _extract_vehicle_obstacles(
         self,
@@ -1640,6 +1641,7 @@ class ObstacleRoiFilter(Node):
         vehicle_obstacles = []
         best_blocking = None
         best_key = None
+        return_path_stop_active = False
         proj_min_seg = None
         proj_max_seg = None
         proj_min_s = None
@@ -1887,11 +1889,21 @@ class ObstacleRoiFilter(Node):
                 lane_half,
                 overlap_margin,
             )
-            blocking_candidate = bool(
+            raw_current_path_blocking = bool(
                 in_current_lane
                 and s_center >= blocking_window_start_s
                 and s_center <= blocking_window_end_s
             )
+            return_path_stop_candidate = bool(
+                getattr(self.cfg, "return_path_stop_during_suppress_enabled", True)
+                and suppress_blocking
+                and raw_current_path_blocking
+                and (s_center - ego_s) <= self.cfg.car_stop_s_max_m
+            )
+            return_path_stop_active = (
+                return_path_stop_active or return_path_stop_candidate
+            )
+            blocking_candidate = raw_current_path_blocking
             if suppress_blocking:
                 blocking_candidate = False
             # stop은 blocking의 부분집합. ROI 재판정이 아니라 "근접 여부" 1회 비교.
@@ -1948,6 +1960,7 @@ class ObstacleRoiFilter(Node):
         self._latest_car_obstacles = vehicle_obstacles
         self._latest_blocking_vehicle = best_blocking  # Point-ROI Trigger용
         self._last_car_obstacles_ns = int(now_ns)
+        self.state.state.return_path_stop_active = bool(return_path_stop_active)
         self._car_blocking_window_debug = {
             "path_cache": path_cache,
             "ego_s": float(ego_s),
@@ -3291,6 +3304,7 @@ class ObstacleRoiFilter(Node):
                     used_tracked = True
                     blocking_vehicle = tracked_result
                     self._latest_car_obstacles = []
+                    self.state.state.return_path_stop_active = False
                     self._latest_blocking_vehicle = blocking_vehicle
                     self._last_car_obstacles_ns = int(now_ns)
                     self.get_logger().info(

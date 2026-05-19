@@ -189,6 +189,8 @@ obstacle_roi_filter:
     blocking_count_hold_sec: 0.40
     obstacle_hold_sec: 1.0
     blocking_suppress_after_lane_change_sec: 8.0
+    # 회피/복귀 suppress 중에도 현재 /control_path 위 가까운 차량은 STOP만 허용
+    return_path_stop_during_suppress_enabled: true
     blocking_vehicle_stop_outside_zone_enabled: true
     locked_obstacle_candidate_s_max: 1.0
     original_lane_clear_confirm_frames: 3

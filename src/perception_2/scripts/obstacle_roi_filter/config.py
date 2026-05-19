@@ -262,6 +262,7 @@ class ObstacleRoiFilterConfig:
     parking_slot_boxes: List[float] = field(default_factory=lambda: [0.0])
     blocking_vehicle_stop_outside_zone_enabled: bool = False
     blocking_suppress_after_lane_change_sec: float = 8.0
+    return_path_stop_during_suppress_enabled: bool = True
     locked_obstacle_timeout_sec: float = 1.0
     lock_on_start_timeout_sec: float = 1.0
     locked_obstacle_candidate_s_max: float = 1.3
@@ -569,6 +570,9 @@ def load_config(node) -> ObstacleRoiFilterConfig:
         ),
         blocking_suppress_after_lane_change_sec=float(
             gp("blocking_suppress_after_lane_change_sec")
+        ),
+        return_path_stop_during_suppress_enabled=bool(
+            gp("return_path_stop_during_suppress_enabled")
         ),
         locked_obstacle_timeout_sec=float(gp("locked_obstacle_timeout_sec")),
         lock_on_start_timeout_sec=float(gp("lock_on_start_timeout_sec")),
