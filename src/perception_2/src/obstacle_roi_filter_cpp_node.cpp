@@ -423,7 +423,7 @@ private:
     traffic_light_pending_timeout_sec_ = param<double>("traffic_light_pending_timeout_sec", 5.0);
     traffic_light_stopline_confirm_frames_ =
       static_cast<int>(param<int64_t>("traffic_light_stopline_confirm_frames", 1));
-    traffic_light_slowdown_target_speed_ = param<double>("traffic_light_slowdown_target_speed", 15.0);
+    traffic_light_slowdown_target_speed_ = param<double>("traffic_light_slowdown_target_speed", 25.0);
     blocking_suppress_after_lane_change_sec_ = param<double>("blocking_suppress_after_lane_change_sec", 8.0);
     return_path_stop_during_suppress_enabled_ =
       param<bool>("return_path_stop_during_suppress_enabled", true);
@@ -2460,7 +2460,7 @@ private:
   double traffic_light_stop_hold_sec_ = 0.3;
   double traffic_light_pending_timeout_sec_ = 5.0;
   int traffic_light_stopline_confirm_frames_ = 1;
-  double traffic_light_slowdown_target_speed_ = 15.0;
+  double traffic_light_slowdown_target_speed_ = 25.0;
   double blocking_suppress_after_lane_change_sec_ = 8.0;
   bool return_path_stop_during_suppress_enabled_ = true;
   bool return_path_stop_active_ = false;
