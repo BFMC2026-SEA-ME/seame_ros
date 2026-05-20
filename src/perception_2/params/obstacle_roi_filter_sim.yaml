@@ -145,7 +145,7 @@ obstacle_roi_filter:
     crosswalk_zone_boxes: "[0.8, 10.3, 1.95, 9.32], [4.34, 8.11, 5.42, 7.15], [8.6, 4.52, 9.65, 3.23], [7.94, 1.38, 8.82, 0.53], [14.9, 3.31, 15.6, 2.35], [16.7, 3.04, 17.4, 2.1]"
     # Crosswalk zone rising-edge 시 가장 가까운 sign 좌표를 /obstacle_roi/event_xy 로 발행.
     # 빈 string 이면 ego pf_pose 좌표로 fallback.
-    crosswalk_sign_positions: "[8.1425, 0.7033], [1.171, 9.3476], [1.785, 10.2394], [9.546, 4.2364], [15.0866, 3.035], [4.5461, 7.9625], [17.3324, 2.288], [5.4504, 7.3525]"
+    crosswalk_sign_positions: "[8.14, 0.70], [1.17, 9.35], [1.79, 10.24], [9.55, 4.24], [15.09, 3.04], [4.55, 7.96], [17.33, 2.29], [5.45, 7.35]"
     crosswalk_sign_match_max_dist_m: 1.5
     parking_sign_zone_boxes: ""
 

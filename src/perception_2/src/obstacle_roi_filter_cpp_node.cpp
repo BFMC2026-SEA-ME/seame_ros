@@ -247,6 +247,20 @@ std::vector<Box2d> boxesFromString(const std::string & value)
   return boxesFromFlat(nums);
 }
 
+std::vector<std::pair<double, double>> pointsFromString(const std::string & value)
+{
+  static const std::regex number_re(R"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)");
+  std::vector<double> nums;
+  for (std::sregex_iterator it(value.begin(), value.end(), number_re), end; it != end; ++it) {
+    nums.push_back(std::stod(it->str()));
+  }
+  std::vector<std::pair<double, double>> points;
+  for (size_t i = 0; i + 1 < nums.size(); i += 2) {
+    points.emplace_back(nums[i], nums[i + 1]);
+  }
+  return points;
+}
+
 }  // namespace
 
 class ObstacleRoiFilterCpp : public rclcpp::Node
@@ -374,6 +388,10 @@ private:
     parking_zone_target_speed_ = param<double>("parking_zone_target_speed", 20.0);
     parking_zone_exit_reset_sec_ = param<double>("parking_zone_exit_reset_sec", 2.0);
     crosswalk_zone_boxes_ = boxesFromString(param<std::string>("crosswalk_zone_boxes", ""));
+    crosswalk_sign_positions_ =
+      pointsFromString(param<std::string>("crosswalk_sign_positions", ""));
+    crosswalk_sign_match_max_dist_m_ =
+      param<double>("crosswalk_sign_match_max_dist_m", 1.5);
     parking_sign_zone_boxes_ = boxesFromString(param<std::string>("parking_sign_zone_boxes", ""));
     stop_sign_detection_s_max_m_ = param<double>("stop_sign_detection_s_max_m", stop_sign_roi_x_m_);
     traffic_light_detection_s_max_m_ = param<double>("traffic_light_detection_s_max_m", lights_roi_x_m_);
@@ -691,7 +709,8 @@ private:
     publishZoneEventOnRise("TUNNEL", prev_zone_states_.in_tunnel_zone, zone_states_.in_tunnel_zone, now_ns);
     publishZoneEventOnRise("FOG", prev_zone_states_.in_fog_zone, zone_states_.in_fog_zone, now_ns);
     publishZoneEventOnRise("RAMP", prev_zone_states_.in_ramp_zone, zone_states_.in_ramp_zone, now_ns);
-    publishZoneEventOnRise("CROSSWALK", prev_zone_states_.in_crosswalk_zone, zone_states_.in_crosswalk_zone, now_ns);
+    publishCrosswalkZoneEventOnRise(
+      prev_zone_states_.in_crosswalk_zone, zone_states_.in_crosswalk_zone, now_ns);
   }
 
   std::optional<double> nearestStoplineX(const sensor_msgs::msg::PointCloud2 & msg) const
@@ -2237,6 +2256,9 @@ private:
       std_msgs::msg::String msg;
       msg.data = payload.str();
       detection_event_pub_->publish(msg);
+      if (crosswalk_class_ids_.count(event.class_id)) {
+        last_crosswalk_detection_pub_ns_ = now_ns;
+      }
     }
     if (!event_counts_.empty()) {
       for (auto it = event_counts_.begin(); it != event_counts_.end();) {
@@ -2285,6 +2307,49 @@ private:
     std::ostringstream payload;
     payload << label << "," << std::fixed << std::setprecision(2)
             << latest_pose_->x << "," << latest_pose_->y;
+    std_msgs::msg::String msg;
+    msg.data = payload.str();
+    detection_event_pub_->publish(msg);
+  }
+
+  void publishCrosswalkZoneEventOnRise(bool prev, bool current, int64_t now_ns)
+  {
+    if (!detection_event_pub_ || prev || !current || !latest_pose_.has_value()) {
+      return;
+    }
+    const int64_t cooldown_ns = static_cast<int64_t>(detection_event_cooldown_sec_ * kNsPerSec);
+    const auto it = zone_event_last_publish_ns_.find("CROSSWALK");
+    if (it != zone_event_last_publish_ns_.end() && (now_ns - it->second) < cooldown_ns) {
+      return;
+    }
+    if (
+      last_crosswalk_detection_pub_ns_ > 0 &&
+      (now_ns - last_crosswalk_detection_pub_ns_) < cooldown_ns) {
+      return;
+    }
+
+    double px = latest_pose_->x;
+    double py = latest_pose_->y;
+    double best_dist_sq = std::numeric_limits<double>::max();
+    for (const auto & sign : crosswalk_sign_positions_) {
+      const double dx = sign.first - latest_pose_->x;
+      const double dy = sign.second - latest_pose_->y;
+      const double dist_sq = dx * dx + dy * dy;
+      if (dist_sq < best_dist_sq) {
+        best_dist_sq = dist_sq;
+        px = sign.first;
+        py = sign.second;
+      }
+    }
+    const double max_dist_sq = crosswalk_sign_match_max_dist_m_ * crosswalk_sign_match_max_dist_m_;
+    if (best_dist_sq > max_dist_sq) {
+      px = latest_pose_->x;
+      py = latest_pose_->y;
+    }
+
+    zone_event_last_publish_ns_["CROSSWALK"] = now_ns;
+    std::ostringstream payload;
+    payload << "CROSSWALK," << std::fixed << std::setprecision(2) << px << "," << py;
     std_msgs::msg::String msg;
     msg.data = payload.str();
     detection_event_pub_->publish(msg);
@@ -2366,6 +2431,7 @@ private:
   double crosswalk_sign_roi_y_m_ = 1.4;
   double crosswalk_release_margin_m_ = 1.0;
   double crosswalk_fallback_distance_m_ = 1.2;
+  double crosswalk_sign_match_max_dist_m_ = 1.5;
   double parking_zone_target_speed_ = 20.0;
   double parking_zone_exit_reset_sec_ = 2.0;
   double stop_sign_detection_s_max_m_ = 1.5;
@@ -2459,6 +2525,7 @@ private:
   std::unordered_set<int> traffic_light_green_class_ids_;
 
   std::vector<Box2d> crosswalk_zone_boxes_;
+  std::vector<std::pair<double, double>> crosswalk_sign_positions_;
   std::vector<Box2d> parking_sign_zone_boxes_;
   std::vector<Box2d> parking_slot_boxes_;
   std::vector<int8_t> parking_slot_state_;
@@ -2524,6 +2591,7 @@ private:
   std::unordered_map<std::string, int> event_counts_;
   std::unordered_map<std::string, int64_t> event_last_publish_ns_;
   std::unordered_map<std::string, int64_t> zone_event_last_publish_ns_;
+  int64_t last_crosswalk_detection_pub_ns_ = 0;
 
   rclcpp::Subscription<vision_msgs::msg::Detection3DArray>::SharedPtr detections_sub_;
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
