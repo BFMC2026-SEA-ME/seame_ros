@@ -116,7 +116,7 @@ def _build_runtime_nodes(
             "publish_class_map": ParameterValue(
                 LaunchConfiguration("publish_class_map"), value_type=bool),
             "cam_height": 0.27,
-            "cam_pitch": 0.31,
+            "cam_pitch": 0.361,
             "cam_x": -0.042,
             "cam_y": 0.0,
             "x_min": 0.0,
