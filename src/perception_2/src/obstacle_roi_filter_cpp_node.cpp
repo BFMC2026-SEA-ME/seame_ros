@@ -407,6 +407,8 @@ private:
       static_cast<int>(param<int64_t>("traffic_light_stopline_confirm_frames", 1));
     traffic_light_slowdown_target_speed_ = param<double>("traffic_light_slowdown_target_speed", 15.0);
     blocking_suppress_after_lane_change_sec_ = param<double>("blocking_suppress_after_lane_change_sec", 8.0);
+    return_path_stop_during_suppress_enabled_ =
+      param<bool>("return_path_stop_during_suppress_enabled", true);
 
     // 신 YOLO 모델: PEDESTRIAN=9, CAR=10, RED=11, YELLOW=12, GREEN=13
     lane_change_class_ids_ = intSetParam("lane_change_class_ids", {10});
@@ -484,28 +486,6 @@ private:
     parking_slot_free_counts_.assign(parking_slot_boxes_.size(), 0);
     parking_zone_static_event_sent_.assign(parking_slot_boxes_.size(), false);
 
-    original_lane_reference_path_topic_ =
-      param<std::string>("original_lane_reference_path_topic", "/global_path");
-    patch_return_phase_topic_ =
-      param<std::string>("patch_return_phase_topic", "/planning/patch_return_phase");
-    patch_return_blocked_topic_ =
-      param<std::string>("patch_return_blocked_topic", "/planning/patch_return_blocked");
-    patch_return_phase_timeout_sec_ =
-      param<double>("patch_return_phase_timeout_sec", 0.8);
-    return_original_lane_stop_enabled_ =
-      param<bool>("return_original_lane_stop_enabled", true);
-    return_original_lane_stop_s_min_m_ =
-      param<double>("return_original_lane_stop_s_min_m", 0.05);
-    return_original_lane_stop_s_max_m_ =
-      param<double>("return_original_lane_stop_s_max_m", 1.6);
-    return_original_lane_half_width_m_ =
-      param<double>("return_original_lane_half_width_m", 0.18);
-    return_original_lane_min_overlap_m_ =
-      param<double>("return_original_lane_min_overlap_m", 0.08);
-    return_original_lane_stop_confirm_frames_ =
-      static_cast<int>(param<int64_t>("return_original_lane_stop_confirm_frames", 2));
-    return_original_lane_clear_confirm_frames_ =
-      static_cast<int>(param<int64_t>("return_original_lane_clear_confirm_frames", 3));
   }
 
   void setupRos()
@@ -538,21 +518,6 @@ private:
 
     zone_states_sub_ = create_subscription<seame_msgs::msg::ZoneStates>(
       zone_states_topic_, rclcpp::QoS(10), std::bind(&ObstacleRoiFilterCpp::onZoneStates, this, _1));
-
-    if (return_original_lane_stop_enabled_ && !original_lane_reference_path_topic_.empty()) {
-      original_lane_path_sub_ = create_subscription<nav_msgs::msg::Path>(
-        original_lane_reference_path_topic_, rclcpp::QoS(1).reliable().transient_local(),
-        std::bind(&ObstacleRoiFilterCpp::onOriginalLanePath, this, _1));
-    }
-    if (return_original_lane_stop_enabled_ && !patch_return_phase_topic_.empty()) {
-      patch_return_phase_sub_ = create_subscription<std_msgs::msg::Bool>(
-        patch_return_phase_topic_, rclcpp::QoS(1).reliable().transient_local(),
-        std::bind(&ObstacleRoiFilterCpp::onPatchReturnPhase, this, _1));
-    }
-    if (return_original_lane_stop_enabled_ && !patch_return_blocked_topic_.empty()) {
-      patch_return_blocked_pub_ = create_publisher<std_msgs::msg::Bool>(
-        patch_return_blocked_topic_, low_latency_qos);
-    }
 
     parking_enter_sub_ = create_subscription<std_msgs::msg::Bool>(
       parking_mode_enter_topic_, rclcpp::QoS(10), [this](const std_msgs::msg::Bool::SharedPtr msg) {
@@ -681,54 +646,6 @@ private:
         last_ego_seg_ = max_seg;
       }
     }
-  }
-
-  void onOriginalLanePath(const nav_msgs::msg::Path::SharedPtr msg)
-  {
-    std::vector<PathPoint> raw;
-    raw.reserve(msg->poses.size());
-    double accum_s = 0.0;
-    for (size_t i = 0; i < msg->poses.size(); ++i) {
-      const double x = msg->poses[i].pose.position.x;
-      const double y = msg->poses[i].pose.position.y;
-      if (!std::isfinite(x) || !std::isfinite(y)) {
-        continue;
-      }
-      if (!raw.empty()) {
-        accum_s += std::sqrt(dist2(raw.back().x, raw.back().y, x, y));
-      }
-      raw.push_back(PathPoint{x, y, accum_s});
-    }
-    if (raw.size() < 2) {
-      original_lane_path_.clear();
-      last_original_lane_seg_.reset();
-      return;
-    }
-    original_lane_path_.clear();
-    original_lane_path_.push_back(raw.front());
-    double next_s = resample_ds_;
-    for (size_t i = 0; i + 1 < raw.size(); ++i) {
-      const auto & a = raw[i];
-      const auto & b = raw[i + 1];
-      const double seg_len = b.s - a.s;
-      if (seg_len <= 1e-6) {
-        continue;
-      }
-      while (next_s < b.s) {
-        const double t = (next_s - a.s) / seg_len;
-        original_lane_path_.push_back(
-          PathPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, next_s});
-        next_s += resample_ds_;
-      }
-    }
-    original_lane_path_.push_back(raw.back());
-    last_original_lane_seg_.reset();
-  }
-
-  void onPatchReturnPhase(const std_msgs::msg::Bool::SharedPtr msg)
-  {
-    patch_return_phase_active_ = bool(msg->data);
-    patch_return_phase_ns_ = now().nanoseconds();
   }
 
   void onPose(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
@@ -1056,7 +973,6 @@ private:
     }
 
     updateVehicleBlocking(detections, parking_detection_indices, pose_for_det, ego_proj, now_ns);
-    updateReturnOriginalLaneStop(detections, pose_for_det, now_ns);
     updateMissionState(hits, now_ns);
     refreshEventLabels(&events, now_ns);
     publishEvents(events, now_ns, pose_for_det);
@@ -1559,7 +1475,13 @@ private:
     const std::optional<Projection> & ego_proj,
     int64_t now_ns)
   {
+    return_path_stop_active_ = false;
     if (now_ns < blocking_suppress_until_ns_) {
+      const auto suppress_vehicle =
+        findCurrentPathBlockingVehicle(detections, parking_detection_indices, pose, ego_proj, now_ns);
+      return_path_stop_active_ =
+        return_path_stop_during_suppress_enabled_ &&
+        suppress_vehicle.has_value() && suppress_vehicle->stop_candidate;
       car_blocking_count_ = 0;
       decayLockedVehicle(now_ns);
       return;
@@ -1567,6 +1489,40 @@ private:
     if (!pose.has_value() || !ego_proj.has_value() || path_.size() < 2) {
       decayLockedVehicle(now_ns);
       return;
+    }
+
+    const auto best =
+      findCurrentPathBlockingVehicle(detections, parking_detection_indices, pose, ego_proj, now_ns);
+    if (best.has_value()) {
+      car_blocking_count_ += 1;
+      LockedVehicle confirmed_best = *best;
+      confirmed_best.seen_count = car_blocking_count_;
+      confirmed_best.confirmed = car_blocking_count_ >= car_blocking_confirm_frames_;
+      locked_vehicle_ = confirmed_best;
+      if (confirmed_best.confirmed) {
+        car_blocking_active_until_ns_ = now_ns + static_cast<int64_t>(obstacle_hold_sec_ * kNsPerSec);
+      }
+    } else {
+      if (
+        car_blocking_count_ >= car_blocking_confirm_frames_ &&
+        (now_ns - locked_vehicle_.last_seen_ns) <= static_cast<int64_t>(blocking_count_hold_sec_ * kNsPerSec)) {
+        car_blocking_count_ = std::max(0, car_blocking_confirm_frames_ - 1);
+      } else {
+        car_blocking_count_ = 0;
+      }
+      decayLockedVehicle(now_ns);
+    }
+  }
+
+  std::optional<LockedVehicle> findCurrentPathBlockingVehicle(
+    const std::vector<Detection> & detections,
+    const std::unordered_set<size_t> & parking_detection_indices,
+    const std::optional<Pose2d> & pose,
+    const std::optional<Projection> & ego_proj,
+    int64_t now_ns) const
+  {
+    if (!pose.has_value() || !ego_proj.has_value() || path_.size() < 2) {
+      return std::nullopt;
     }
 
     std::optional<LockedVehicle> best;
@@ -1624,25 +1580,7 @@ private:
         best_rel_s = rel_s;
       }
     }
-
-    if (best.has_value()) {
-      car_blocking_count_ += 1;
-      best->seen_count = car_blocking_count_;
-      best->confirmed = car_blocking_count_ >= car_blocking_confirm_frames_;
-      locked_vehicle_ = *best;
-      if (best->confirmed) {
-        car_blocking_active_until_ns_ = now_ns + static_cast<int64_t>(obstacle_hold_sec_ * kNsPerSec);
-      }
-    } else {
-      if (
-        car_blocking_count_ >= car_blocking_confirm_frames_ &&
-        (now_ns - locked_vehicle_.last_seen_ns) <= static_cast<int64_t>(blocking_count_hold_sec_ * kNsPerSec)) {
-        car_blocking_count_ = std::max(0, car_blocking_confirm_frames_ - 1);
-      } else {
-        car_blocking_count_ = 0;
-      }
-      decayLockedVehicle(now_ns);
-    }
+    return best;
   }
 
   void decayLockedVehicle(int64_t now_ns)
@@ -1651,129 +1589,6 @@ private:
       return;
     }
     locked_vehicle_ = LockedVehicle{};
-  }
-
-  bool patchReturnPhaseFresh(int64_t now_ns) const
-  {
-    if (!patch_return_phase_active_) {
-      return false;
-    }
-    if (patch_return_phase_ns_ <= 0) {
-      return false;
-    }
-    const int64_t timeout_ns =
-      static_cast<int64_t>(std::max(0.0, patch_return_phase_timeout_sec_) * kNsPerSec);
-    if (timeout_ns > 0 && (now_ns - patch_return_phase_ns_) > timeout_ns) {
-      return false;
-    }
-    return true;
-  }
-
-  void publishPatchReturnBlocked(bool blocked)
-  {
-    if (!patch_return_blocked_pub_) {
-      return;
-    }
-    std_msgs::msg::Bool msg;
-    msg.data = blocked;
-    patch_return_blocked_pub_->publish(msg);
-  }
-
-  void clearReturnOriginalLaneBlocked()
-  {
-    return_original_lane_stop_count_ = 0;
-    return_original_lane_clear_count_ = 0;
-    if (return_original_lane_blocked_) {
-      return_original_lane_blocked_ = false;
-      publishPatchReturnBlocked(false);
-    }
-  }
-
-  void updateReturnOriginalLaneStop(
-    const std::vector<Detection> & detections,
-    const std::optional<Pose2d> & pose,
-    int64_t now_ns)
-  {
-    if (!return_original_lane_stop_enabled_) {
-      return;
-    }
-    if (!patchReturnPhaseFresh(now_ns)) {
-      clearReturnOriginalLaneBlocked();
-      return;
-    }
-    if (!pose.has_value() || original_lane_path_.size() < 2) {
-      clearReturnOriginalLaneBlocked();
-      return;
-    }
-
-    const auto ego_xy = transformBlToMap(0.0, 0.0, *pose);
-    const auto ego_proj =
-      projectPointOnPath(original_lane_path_, ego_xy.first, ego_xy.second,
-                         last_original_lane_seg_, search_window_);
-    if (!ego_proj.has_value()) {
-      clearReturnOriginalLaneBlocked();
-      return;
-    }
-    last_original_lane_seg_ = ego_proj->segment;
-
-    const double s_min = ego_proj->s + return_original_lane_stop_s_min_m_;
-    const double s_max = ego_proj->s + return_original_lane_stop_s_max_m_;
-    const double car_half_width = 0.5 * std::max(0.0, car_box_width_m_);
-    const double band_half =
-      std::max(0.0, return_original_lane_half_width_m_) +
-      std::max(0.0, car_width_overlap_margin_m_);
-    const double min_overlap = std::max(0.0, return_original_lane_min_overlap_m_);
-
-    bool blocked = false;
-    for (const auto & det : detections) {
-      if (det.class_id != car_class_id_ || det.score < car_min_score_) {
-        continue;
-      }
-      if (car_require_forward_detection_ &&
-          (det.frame_id.empty() || det.frame_id == "base_link") &&
-          det.x < car_min_forward_x_m_) {
-        continue;
-      }
-      const auto map_xy = detectionToMap(det, *pose);
-      if (!map_xy.has_value()) {
-        continue;
-      }
-      const auto car_proj =
-        projectPointOnPath(original_lane_path_, map_xy->first, map_xy->second,
-                           last_original_lane_seg_, search_window_);
-      if (!car_proj.has_value()) {
-        continue;
-      }
-      if (car_proj->s < s_min || car_proj->s > s_max) {
-        continue;
-      }
-      const double vehicle_min = car_proj->d - car_half_width;
-      const double vehicle_max = car_proj->d + car_half_width;
-      const double overlap =
-        std::max(0.0, std::min(vehicle_max, band_half) - std::max(vehicle_min, -band_half));
-      if (overlap < min_overlap) {
-        continue;
-      }
-      blocked = true;
-      break;
-    }
-
-    if (blocked) {
-      return_original_lane_stop_count_ += 1;
-      return_original_lane_clear_count_ = 0;
-    } else {
-      return_original_lane_clear_count_ += 1;
-      return_original_lane_stop_count_ = 0;
-    }
-
-    if (return_original_lane_stop_count_ >=
-        std::max(1, return_original_lane_stop_confirm_frames_)) {
-      return_original_lane_blocked_ = true;
-    } else if (return_original_lane_clear_count_ >=
-               std::max(1, return_original_lane_clear_confirm_frames_)) {
-      return_original_lane_blocked_ = false;
-    }
-    publishPatchReturnBlocked(return_original_lane_blocked_);
   }
 
   void updateParkingSlots(
@@ -2002,14 +1817,13 @@ private:
       crosswalk_count_ = 0;
       lane_change_count_ = 0;
       car_blocking_count_ = 0;
+      return_path_stop_active_ = false;
+    }
+    if (!return_path_stop_during_suppress_enabled_ || now_ns >= blocking_suppress_until_ns_) {
+      return_path_stop_active_ = false;
     }
     applyStoplineStates(now_ns);
     decayLockedVehicle(now_ns);
-    if (!patchReturnPhaseFresh(now_ns)) {
-      clearReturnOriginalLaneBlocked();
-    } else if (patch_return_blocked_pub_) {
-      publishPatchReturnBlocked(return_original_lane_blocked_);
-    }
     publishLockedObstacleState();
     publishLockedObstacleMarkers();
     publishCarBlockingWindowMarkers();
@@ -2047,13 +1861,13 @@ private:
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
       msg.reason = stop_hold_reason_;
       msg.target_speed = 0.0F;
-    } else if (return_original_lane_blocked_) {
-      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
-      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_STOP;
-      msg.target_speed = 0.0F;
     } else if (
       locked_vehicle_.active && locked_vehicle_.confirmed && locked_vehicle_.stop_candidate &&
       (!blocking_vehicle_stop_outside_zone_enabled_ || !lane_change_zone_active)) {
+      msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
+      msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_STOP;
+      msg.target_speed = 0.0F;
+    } else if (return_path_stop_active_) {
       msg.command = seame_msgs::msg::LongitudinalCommand::COMMAND_STOP;
       msg.reason = seame_msgs::msg::LongitudinalCommand::REASON_CAR_STOP;
       msg.target_speed = 0.0F;
@@ -2579,6 +2393,8 @@ private:
   int traffic_light_stopline_confirm_frames_ = 1;
   double traffic_light_slowdown_target_speed_ = 15.0;
   double blocking_suppress_after_lane_change_sec_ = 8.0;
+  bool return_path_stop_during_suppress_enabled_ = true;
+  bool return_path_stop_active_ = false;
 
   int car_class_id_ = 10;
   double car_min_score_ = 0.6;
@@ -2658,26 +2474,6 @@ private:
   std::optional<double> crosswalk_release_s_;
   std::optional<double> stopline_min_x_;
 
-  std::vector<PathPoint> original_lane_path_;
-  std::optional<int> last_original_lane_seg_;
-  bool patch_return_phase_active_ = false;
-  int64_t patch_return_phase_ns_ = 0;
-  int return_original_lane_stop_count_ = 0;
-  int return_original_lane_clear_count_ = 0;
-  bool return_original_lane_blocked_ = false;
-
-  std::string original_lane_reference_path_topic_;
-  std::string patch_return_phase_topic_;
-  std::string patch_return_blocked_topic_;
-  double patch_return_phase_timeout_sec_ = 0.8;
-  bool return_original_lane_stop_enabled_ = true;
-  double return_original_lane_stop_s_min_m_ = 0.05;
-  double return_original_lane_stop_s_max_m_ = 1.6;
-  double return_original_lane_half_width_m_ = 0.18;
-  double return_original_lane_min_overlap_m_ = 0.08;
-  int return_original_lane_stop_confirm_frames_ = 2;
-  int return_original_lane_clear_confirm_frames_ = 3;
-
   std::deque<Pose2d> pose_buffer_;
   std::optional<Pose2d> latest_pose_;
   seame_msgs::msg::ZoneStates zone_states_;
@@ -2734,14 +2530,11 @@ private:
   rclcpp::Subscription<seame_msgs::msg::ZoneStates>::SharedPtr zone_states_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_enter_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr parking_exit_sub_;
-  rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr original_lane_path_sub_;
-  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr patch_return_phase_sub_;
 
   rclcpp::Publisher<seame_msgs::msg::LongitudinalCommand>::SharedPtr longitudinal_cmd_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr detection_event_pub_;
   rclcpp::Publisher<seame_msgs::msg::ObstacleState>::SharedPtr locked_obstacle_state_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr parking_sign_pub_;
-  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr patch_return_blocked_pub_;
   rclcpp::Publisher<std_msgs::msg::Int8MultiArray>::SharedPtr parking_slot_occupancy_pub_;
   rclcpp::Publisher<std_msgs::msg::Int8>::SharedPtr parking_target_slot_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr locked_obstacle_marker_pub_;

@@ -196,17 +196,6 @@ obstacle_roi_filter:
     original_lane_clear_confirm_frames: 3
     original_lane_forward_check_s_min: 0.05
     original_lane_forward_check_s_max: 1.1
-    original_lane_reference_path_topic: /global_path
-    patch_return_phase_topic: /planning/patch_return_phase
-    patch_return_blocked_topic: /planning/patch_return_blocked
-    patch_return_phase_timeout_sec: 0.8
-    return_original_lane_stop_enabled: true
-    return_original_lane_stop_s_min_m: 0.05
-    return_original_lane_stop_s_max_m: 1.6
-    return_original_lane_half_width_m: 0.18
-    return_original_lane_min_overlap_m: 0.08
-    return_original_lane_stop_confirm_frames: 2
-    return_original_lane_clear_confirm_frames: 3
     lights_stop_enabled: true
     traffic_light_stop_colors: [0, 1]
     # v3: RED 만 STOP. YELLOW 는 slowdown_class_ids 로 분리.
