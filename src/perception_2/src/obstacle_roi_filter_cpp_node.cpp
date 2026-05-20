@@ -832,12 +832,24 @@ private:
     }
     publishParkingZoneStaticCarEvents(parking_zone_active, now_ns);
 
+    std::vector<Detection> eval_detections;
+    const std::vector<Detection> * detections_for_eval = &detections;
+    if (!parking_detection_indices.empty()) {
+      eval_detections.reserve(detections.size() - parking_detection_indices.size());
+      for (size_t i = 0; i < detections.size(); ++i) {
+        if (parking_detection_indices.count(i) == 0) {
+          eval_detections.push_back(detections[i]);
+        }
+      }
+      detections_for_eval = &eval_detections;
+    }
+
     const auto ego_proj = projectEgoIfPossible(pose_for_det);
     const bool path_projection_available = ego_proj.has_value() && pose_for_det.has_value() && path_.size() >= 2;
     const bool lane_path_mode = use_path_roi_ && path_projection_available;
     const bool path_sign_mode = use_path_sign_roi_ && path_projection_available;
-    for (size_t i = 0; i < detections.size(); ++i) {
-      const auto & det = detections[i];
+    for (size_t i = 0; i < detections_for_eval->size(); ++i) {
+      const auto & det = (*detections_for_eval)[i];
       const bool stop_rect = inForwardRect(det.x, det.y, stop_sign_roi_x_m_, sign_roi_y_m_);
       const bool highway_enter_rect = inForwardRect(det.x, det.y, highway_enter_roi_x_m_, sign_roi_y_m_);
       const bool highway_exit_rect = inForwardRect(det.x, det.y, highway_exit_roi_x_m_, sign_roi_y_m_);
@@ -1758,6 +1770,10 @@ private:
         publishTargetSlot(slot);
         target_slot_published_ = true;
         target_slot_id_ = slot;
+        RCLCPP_INFO(
+          get_logger(),
+          "target_slot decided: slot %d (row %zu, side %s) at ego_x=%.3f",
+          static_cast<int>(slot), i / 2, (i % 2 == 0) ? "L" : "R", pose.x);
         return;
       }
     }
@@ -1782,6 +1798,8 @@ private:
     publishTargetSlot(0);
     target_slot_published_ = false;
     target_slot_id_ = 0;
+    RCLCPP_WARN(
+      get_logger(), "target_slot invalidated: slot %d became OCCUPIED", static_cast<int>(slot));
   }
 
   void updateParkingZoneEventLatch(bool parking_zone_active, int64_t now_ns)
