@@ -1800,7 +1800,7 @@ private:
       const double cx = 0.5 * (box.x_min + box.x_max);
       const double cy = 0.5 * (box.y_min + box.y_max);
       std::ostringstream payload;
-      payload << "CAR," << std::fixed << std::setprecision(3) << cx << "," << cy;
+      payload << "CAR," << std::fixed << std::setprecision(2) << cx << "," << cy;
       std_msgs::msg::String msg;
       msg.data = payload.str();
       detection_event_pub_->publish(msg);
@@ -2282,8 +2282,11 @@ private:
       return;
     }
     zone_event_last_publish_ns_[label] = now_ns;
+    std::ostringstream payload;
+    payload << label << "," << std::fixed << std::setprecision(2)
+            << latest_pose_->x << "," << latest_pose_->y;
     std_msgs::msg::String msg;
-    msg.data = label + "," + std::to_string(latest_pose_->x) + "," + std::to_string(latest_pose_->y);
+    msg.data = payload.str();
     detection_event_pub_->publish(msg);
   }
 
