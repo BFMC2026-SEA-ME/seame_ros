@@ -471,6 +471,7 @@ private:
     crosswalk_confirm_frames_ = static_cast<int>(param<int64_t>("crosswalk_confirm_frames", 3));
     parking_sign_confirm_frames_ = static_cast<int>(param<int64_t>("parking_sign_confirm_frames", 3));
     stop_hold_sec_ = param<double>("stop_hold_sec", 3.0);
+    traffic_light_stopline_hold_sec_ = param<double>("traffic_light_stopline_hold_sec", stop_hold_sec_);
     stop_cooldown_sec_ = param<double>("stop_cooldown_sec", 4.0);
     pedestrian_hold_sec_ = param<double>("pedestrian_hold_sec", 2.0);
     crosswalk_max_hold_sec_ = param<double>("crosswalk_max_hold_sec", 5.0);
@@ -1284,7 +1285,10 @@ private:
 
   void latchStop(int64_t now_ns, uint8_t reason)
   {
-    const int64_t hold_ns = static_cast<int64_t>(std::max(0.0, stop_hold_sec_) * kNsPerSec);
+    const double hold_sec =
+      reason == seame_msgs::msg::LongitudinalCommand::REASON_TRAFFIC_LIGHT ?
+      traffic_light_stopline_hold_sec_ : stop_hold_sec_;
+    const int64_t hold_ns = static_cast<int64_t>(std::max(0.0, hold_sec) * kNsPerSec);
     const int64_t cooldown_ns = static_cast<int64_t>(std::max(0.0, stop_cooldown_sec_) * kNsPerSec);
     stop_hold_reason_ = reason;
     stop_active_until_ns_ = std::max(stop_active_until_ns_, now_ns + hold_ns);
@@ -1360,8 +1364,10 @@ private:
       if (stop_confirmed && now_ns >= stop_cooldown_until_ns_) {
         const int64_t timeout_ns =
           static_cast<int64_t>(std::max(0.0, stop_sign_pending_timeout_sec_) * kNsPerSec);
+        if (!stop_sign_pending_) {
+          stop_sign_pending_until_ns_ = timeout_ns > 0 ? now_ns + timeout_ns : 0;
+        }
         stop_sign_pending_ = true;
-        stop_sign_pending_until_ns_ = timeout_ns > 0 ? now_ns + timeout_ns : 0;
         stop_sign_slowdown_active_ = true;
       } else if (!stop_sign_pending_) {
         stop_sign_slowdown_active_ = false;
@@ -1441,8 +1447,10 @@ private:
       } else if (red_light_seen && now_ns >= stop_cooldown_until_ns_) {
         const int64_t timeout_ns =
           static_cast<int64_t>(std::max(0.0, traffic_light_pending_timeout_sec_) * kNsPerSec);
+        if (!traffic_light_pending_) {
+          traffic_light_pending_until_ns_ = timeout_ns > 0 ? now_ns + timeout_ns : 0;
+        }
         traffic_light_pending_ = true;
-        traffic_light_pending_until_ns_ = timeout_ns > 0 ? now_ns + timeout_ns : 0;
         traffic_light_slowdown_active_ = true;
         traffic_light_slowdown_color_ = *hits.nearest_light_class_id;
       } else if (slowdown_light_seen) {
@@ -2458,6 +2466,7 @@ private:
   double traffic_light_stop_s_m_ = 0.65;
   double traffic_light_slowdown_start_s_m_ = 1.0;
   double traffic_light_stop_hold_sec_ = 0.3;
+  double traffic_light_stopline_hold_sec_ = 3.0;
   double traffic_light_pending_timeout_sec_ = 5.0;
   int traffic_light_stopline_confirm_frames_ = 1;
   double traffic_light_slowdown_target_speed_ = 25.0;
