@@ -25,6 +25,7 @@ def generate_launch_description() -> LaunchDescription:
             launch_arguments=[
                 ("obstacle_roi_filter_executable", "obstacle_roi_filter_cpp_node"),
                 ("use_gps", "false"),
+                ("publish_car_blocking_window_markers", "true"),
             ],
         ),
     ])

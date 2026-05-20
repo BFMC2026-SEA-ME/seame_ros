@@ -211,6 +211,7 @@ def _build_runtime_nodes(
         name="rviz2",
         output="screen",
         arguments=["-d", LaunchConfiguration("rviz_config")],
+        parameters=[{"use_sim_time": use_sim_time}],
         condition=IfCondition(use_rviz),
     )
 
@@ -482,9 +483,11 @@ def generate_launch_description() -> LaunchDescription:
             "planning_mode",
             default_value="default",
             description="Planning mode: default | click_node | parking",
-        ),
+        ),ros2 param set /ackermann_to_automobile_command enable_ackermann true
+
         DeclareLaunchArgument(
-            "planning_parking_path_file",
+            "planning_parking_path_file",ros2 param set /ackermann_to_automobile_command enable_ackermann true
+
             default_value="src/bfmc_parking_system/config/bfmc_parking_path.csv",
         ),
         DeclareLaunchArgument(

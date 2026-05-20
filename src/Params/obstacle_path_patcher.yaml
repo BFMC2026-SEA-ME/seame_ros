@@ -26,7 +26,7 @@
     patch_entry_ramp_m: 0.6
     patch_return_ramp_m: 0.6
     patch_front_clear_m: 0.8
-    patch_highway_front_clear_m: 3
+    patch_highway_front_clear_m: 3.0
     patch_rear_clear_m: 0.25
     patch_default_obstacle_length_m: 0.40
     patch_ego_length_m: 0.42
