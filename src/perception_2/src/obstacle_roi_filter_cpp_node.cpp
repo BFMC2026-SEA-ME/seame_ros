@@ -1720,9 +1720,6 @@ private:
     }
 
     publishParkingSlotOccupancy();
-    if (parking_mode_active_) {
-      maybePublishTargetSlot(pose);
-    }
   }
 
   void prepareParkingModeEntry()
@@ -1757,15 +1754,16 @@ private:
     parking_slot_occupancy_pub_->publish(msg);
   }
 
-  void maybePublishTargetSlot(const Pose2d & pose)
+  void maybePublishTargetSlot()
   {
-    if (target_slot_published_) {
+    if (target_slot_published_ || !parking_mode_active_ || !latest_pose_.has_value()) {
       return;
     }
+    const double ego_x = latest_pose_->x;
     for (size_t i = 0; i < parking_slot_boxes_.size(); ++i) {
       const auto & box = parking_slot_boxes_[i];
       const double slot_far_x = std::max(box.x_min, box.x_max);
-      if (parking_slot_state_[i] == kParkingSlotFree && slot_far_x > pose.x + parking_target_slot_min_ahead_m_) {
+      if (parking_slot_state_[i] == kParkingSlotFree && slot_far_x > ego_x + parking_target_slot_min_ahead_m_) {
         const auto slot = static_cast<int8_t>(i + 1);
         publishTargetSlot(slot);
         target_slot_published_ = true;
@@ -1773,7 +1771,7 @@ private:
         RCLCPP_INFO(
           get_logger(),
           "target_slot decided: slot %d (row %zu, side %s) at ego_x=%.3f",
-          static_cast<int>(slot), i / 2, (i % 2 == 0) ? "L" : "R", pose.x);
+          static_cast<int>(slot), i / 2, (i % 2 == 0) ? "L" : "R", ego_x);
         return;
       }
     }
@@ -1948,8 +1946,8 @@ private:
     if (parking_zone_active) {
       publishParkingSlotOccupancy();
       publishParkingSlotMarkers();
-      if (parking_mode_active_ && latest_pose_.has_value()) {
-        maybePublishTargetSlot(*latest_pose_);
+      if (parking_mode_active_) {
+        maybePublishTargetSlot();
       }
     }
 
