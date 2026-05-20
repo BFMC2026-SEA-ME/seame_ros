@@ -101,7 +101,7 @@ def _build_runtime_nodes(
                 "Enter the start node ID (from track3.graphml)."
             )
             try:
-                manual_start_node_id = _prompt_node_id("  start node ID: ")
+                manual_start_node_id = _prompt_node_id("  시작노드 :  ")
             except EOFError as exc:
                 raise RuntimeError(
                     "Manual start input is not available in this terminal. "
