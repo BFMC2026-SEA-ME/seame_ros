@@ -1,59 +1,109 @@
-# SEAME-ROS ADS
+# SEAME ROS
 
-SEA:ME Team  autonomous driving stack built on ROS 2 and C++17 & Python. The stack is organized around a classic perception → planning → control pipeline to keep responsibilities clear and extensible.
+This is the BFMC 2026 autonomous driving ROS 2 workspace. The primary launch file is `launch/main.launch.py`. Its default runtime configuration matches the former `main_path_sign_cpp.launch.py` setup: path-sign ROI parameters, the C++ ROI filter, and GPS enabled by default.
 
+## Requirements
 
-
-## Software requirements
-- ROS 2 humble
-- python3.10.x
-- c++17
-- numpy<2
-- open CV > 4.5 
+- ROS 2 Humble
+- Python 3.10
+- C++17
+- OpenCV 4.5+
+- TensorRT / CUDA
+- `numpy < 2`
+- RealSense ROS 2 driver
 
 ## Workspace Layout
 
+```text
+seame_ros/
+├── launch/
+│   ├── main.launch.py
+│   ├── total_system.launch.py
+│   ├── sim.launch.py
+│   └── ...
+├── rviz/
+├── src/
+│   ├── bfmc_parking_system/
+│   ├── control/
+│   ├── msg/
+│   ├── perception/
+│   ├── perception_2/
+│   ├── planning/
+│   ├── robot_localization/
+│   └── Params/
+└── README.md
 ```
-seame-ros/
-├── README.md
-└── src/
-    ├── control/         
-    ├── planning/         
-    ├── perception/       
-    ├── Params/      
-    └── msg/   
+
+## Main Launch
+
+The default launch file is `launch/main.launch.py`.
+
+It starts the full runtime stack:
+
+- `perception/bisenet_trt_projector`
+- `perception/lane_pf_localizer`
+- `planning/global_planning`
+- `control/global_control_node`
+- `perception_2/new_obj_detect_lane_node`
+- `perception_2/obstacle_roi_filter_cpp_node`
+- `robot_localization/ekf.launch.py`
+- `bfmc_parking_system/bfmc_parking.launch.py`
+
+Key defaults:
+
+- ROI filter params: `perception_2/params/obstacle_roi_filter_path_sign.yaml`
+- ROI filter executable: `obstacle_roi_filter_cpp_node`
+- GPS: `use_gps:=true`
+- RViz: `use_rviz:=false`
+- traffic light selector: disabled. Traffic light color is handled directly by the ROI filter from YOLO class IDs.
+
+## Build
+
+```bash
+source /opt/ros/humble/setup.bash
+colcon build --symlink-install
+source install/setup.bash
 ```
 
-Each package is a standard `ament_cmake` ROS 2 package with isolated responsibilities and shared interfaces. 
+If your shell is `zsh`, sourcing `setup.zsh` instead of `setup.bash` is also fine.
 
-## Quick Start
+## Run
 
-1. Source your ROS 2 setup 
-   ```bash
-   source /opt/ros/humble/setup.zsh
-   ```
-2. Build the workspace from the repository root:
-   ```bash
-   colcon build --symlink-install
-   ```
-3. Source the workspace overlay:
-   ```bash
-   source install/setup.bash
-   ```
-4. Launch the full pipeline:
-   ```bash
-   ros2 launch main.launch
-   ```
+Run from the workspace root:
 
-The demo publishes synthetic perception measurements, turns them into planning outputs, and finally generates normalized throttle/brake/steering commands.
+```bash
+ros2 launch launch/main.launch.py
+```
 
+To override the TensorRT engine path:
 
+```bash
+ros2 launch launch/main.launch.py engine_path:=/path/to/bisenet.trt
+```
 
-## References
-1. OpenCV: OpenCV is a popular open-source computer vision library that provides a wide range of tools and algorithms for image and video processing. Participants could use OpenCV for pre-processing the video footage, extracting features, and identifying the lane markings. Link: https://docs.opencv.org/4.5.4/d7/dbd/group__imgproc.html
+To start RViz:
 
-2. TensorFlow: TensorFlow is an open-source machine learning framework that provides a wide range of tools for training deep neural networks. Participants could use TensorFlow for training a deep neural network for identifying extracted lane markings. Link: https://www.tensorflow.org/
+```bash
+ros2 launch launch/main.launch.py use_rviz:=true
+```
 
+To run without GPS and provide the start node manually:
 
-3. ROS (Robot Operating System) (http://www.ros.org/): ROS is an open-source robotic operating system that provides a wide range of tools and libraries for developing autonomous systems, including robots and drones. It can be used to build the software framework for the Mail Delivering PiRacer and manage its various components, such as the navigation and delivery modules.
+```bash
+ros2 launch launch/main.launch.py use_gps:=false planning_manual_start_node_id:=<node_id>
+```
 
+## Useful Launch Files
+
+- `launch/main.launch.py`: default real-car runtime. Uses path-sign ROI parameters, the C++ ROI filter, and GPS by default.
+- `launch/total_system.launch.py`: similar integrated runtime, but `use_gps:=false` by default.
+- `launch/sim.launch.py`: Gazebo simulation runtime.
+- `launch/sim_cpp.launch.py`: simulation runtime with the C++ ROI filter explicitly selected.
+- `launch/no_gps_sim.launch.py`: simulation/debug runtime without GPS.
+- `launch/no_gps_sim_cpp.launch.py`: C++ ROI filter variant of `no_gps_sim.launch.py`.
+
+## Notes
+
+- The default BiSeNet engine path is hard-coded in `main.launch.py`. Pass `engine_path:=...` when running on a different machine.
+- If `use_gps:=false` and `planning_mode:=default`, `planning_manual_start_node_id` must be provided or the launch will prompt for the start node.
+- `obj_detect` starts after a 10 second delay by default to reduce GPU memory contention during TensorRT engine loading.
