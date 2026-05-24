@@ -282,10 +282,10 @@ def _build_runtime_nodes(
     yolo_params = LaunchConfiguration("yolo_params_file")
     roi_filter_params = LaunchConfiguration("roi_filter_params_file")
     obstacle_roi_filter_executable = context.launch_configurations.get(
-        "obstacle_roi_filter_executable", "obstacle_roi_filter.py"
+        "obstacle_roi_filter_executable", "obstacle_roi_filter_cpp_node"
     )
     if not obstacle_roi_filter_executable:
-        obstacle_roi_filter_executable = "obstacle_roi_filter.py"
+        obstacle_roi_filter_executable = "obstacle_roi_filter_cpp_node"
 
     obj_detect = OpaqueFunction(
         function=lambda ctx: _create_obj_detect_node(ctx, yolo_params)
@@ -396,7 +396,7 @@ def generate_launch_description() -> LaunchDescription:
 
     # perception_2 sim.launch.py 와 동일한 default 경로
     default_yolo_params = os.path.join(perception2_share, "params", "yolo_fusion.yaml")
-    default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter.yaml")
+    default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_path_sign.yaml")
 
     ekf_launch_file = os.path.join(
         get_package_share_directory("robot_localization"),
@@ -558,11 +558,11 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "roi_filter_params_file",
             default_value=default_roi_filter_params,
-            description="Parameter file for obstacle_roi_filter.py (perception_2)",
+            description="Parameter file for obstacle_roi_filter node (perception_2)",
         ),
         DeclareLaunchArgument(
             "obstacle_roi_filter_executable",
-            default_value="obstacle_roi_filter.py",
+            default_value="obstacle_roi_filter_cpp_node",
             description="Executable for obstacle_roi_filter node",
         ),
         DeclareLaunchArgument(
