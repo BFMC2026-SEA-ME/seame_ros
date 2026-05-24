@@ -1,6 +1,6 @@
 # SEAME ROS
 
-This is the BFMC 2026 autonomous driving ROS 2 workspace. The primary launch file is `launch/main.launch.py`. Its default runtime configuration matches the former `main_path_sign_cpp.launch.py` setup: path-sign ROI parameters, the C++ ROI filter, and GPS enabled by default.
+This is the BFMC 2026 autonomous driving ROS 2 workspace. The primary launch file is `launch/main.launch.py`. Its default runtime configuration uses path-sign ROI parameters, the C++ ROI filter, and GPS enabled by default.
 
 ## Requirements
 
