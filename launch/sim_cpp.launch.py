@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""sim_cpp: sim.launch.py 의 C++ obstacle_roi_filter 변종.
+"""sim_cpp: sim.launch.py 의 obstacle_roi_filter 디버그 변종.
 
-sim.launch.py 와 동일한 시뮬레이션 구성에서 obstacle_roi_filter executable 만
-total_system_path_sign_cpp.launch.py 가 사용하는 C++ 노드(obstacle_roi_filter_cpp_node)
-로 교체. use_gps 는 명시적으로 false.
+sim.launch.py 와 동일한 시뮬레이션 구성에서 use_gps 를 명시적으로 false 로 두고,
+obstacle_roi_filter 디버그 marker 발행만 활성화한다.
 
 obstacle_roi_filter 의 params yaml 은 수정하지 않고, publish_car_blocking_window_markers
 와 publish_parking_slot_markers 만 true 로 바꾼 사본을 launch 시점에 생성해
@@ -54,7 +53,6 @@ def generate_launch_description() -> LaunchDescription:
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(base_launch_file),
             launch_arguments=[
-                ("obstacle_roi_filter_executable", "obstacle_roi_filter_cpp_node"),
                 ("use_gps", "false"),
                 ("roi_filter_params_file", patched_params),
             ],

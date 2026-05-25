@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-total_system: dl3_global_follow + perception_2/sim.launch.py 통합본.
+total_system: dl3_global_follow + perception_2 통합본.
 
 DL 차선 (C++ TensorRT BiSeNet 직접 투영 → PF) + planning + control + EKF 에 더해
 perception_2 의 obj_detect (TRT YOLO) / obstacle_roi_filter 까지 한 launch 로 띄운다.
 신호등 색은 obstacle_roi_filter 가 YOLO RED_LIGHT(11)/YELLOW_LIGHT(12)/GREEN_LIGHT(13)
-class_id 로 직접 결정한다 (traffic_light_selector / HSV 후처리 사용 안 함).
-perception_2/sim.launch.py 는 별도 실행할 필요 없음.
+class_id 로 직접 결정한다 (별도 traffic selector / HSV 후처리 사용 안 함).
 
 GPU 메모리 충돌 회피를 위해 obj_detect 는 BiSeNet TRT 로드 완료 이후(default 10s) 시작.
 
@@ -278,14 +277,9 @@ def _build_runtime_nodes(
         condition=IfCondition(use_rviz),
     )
 
-    # ── perception_2 노드 (sim.launch.py 에서 이식) ────────────────────────────
+    # ── perception_2 노드 ────────────────────────────────────────────────────
     yolo_params = LaunchConfiguration("yolo_params_file")
     roi_filter_params = LaunchConfiguration("roi_filter_params_file")
-    obstacle_roi_filter_executable = context.launch_configurations.get(
-        "obstacle_roi_filter_executable", "obstacle_roi_filter_cpp_node"
-    )
-    if not obstacle_roi_filter_executable:
-        obstacle_roi_filter_executable = "obstacle_roi_filter_cpp_node"
 
     obj_detect = OpaqueFunction(
         function=lambda ctx: _create_obj_detect_node(ctx, yolo_params)
@@ -293,7 +287,7 @@ def _build_runtime_nodes(
 
     obstacle_roi_filter = Node(
         package="perception_2",
-        executable=obstacle_roi_filter_executable,
+        executable="obstacle_roi_filter_cpp_node",
         name="obstacle_roi_filter",
         parameters=[
             roi_filter_params,
@@ -303,8 +297,6 @@ def _build_runtime_nodes(
         emulate_tty=True,
     )
 
-    # tracking_node 는 sim.launch.py 와 동일하게 미실행 (use_tracked_objects=false 운용).
-    # 활성화 시: tracking_sim.yaml 정의 후 Node 생성 + on_start 리스트에 TimerAction 추가.
     # ──────────────────────────────────────────────────────────────────────────
 
     bisenet_start_delay = float(
@@ -394,7 +386,7 @@ def generate_launch_description() -> LaunchDescription:
 
     default_lane_change_yaml = str(params_dir / "sim_lane_change.yaml")
 
-    # perception_2 sim.launch.py 와 동일한 default 경로
+    # perception_2 default 경로
     default_yolo_params = os.path.join(perception2_share, "params", "yolo_fusion.yaml")
     default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_path_sign.yaml")
 
@@ -559,11 +551,6 @@ def generate_launch_description() -> LaunchDescription:
             "roi_filter_params_file",
             default_value=default_roi_filter_params,
             description="Parameter file for obstacle_roi_filter node (perception_2)",
-        ),
-        DeclareLaunchArgument(
-            "obstacle_roi_filter_executable",
-            default_value="obstacle_roi_filter_cpp_node",
-            description="Executable for obstacle_roi_filter node",
         ),
         DeclareLaunchArgument(
             "yolo_engine_path",

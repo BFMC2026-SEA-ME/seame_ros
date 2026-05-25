@@ -12,7 +12,6 @@ find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(cv_bridge REQUIRED)
-find_package(message_filters REQUIRED)
 find_package(OpenCV REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
@@ -79,7 +78,6 @@ set(PERCEPTION_2_COMMON_DEPENDENCIES
   visualization_msgs
   seame_msgs
   ament_index_cpp
-  message_filters
   tf2
   tf2_ros
   tf2_geometry_msgs
@@ -115,37 +113,6 @@ install(TARGETS
   DESTINATION lib/${PROJECT_NAME}
 )
 
-# -----------------------------------------------------------------------------
-# Tracking (Phase 1: CAR only, world-space Kalman + greedy NN association).
-# -----------------------------------------------------------------------------
-add_library(simple_tracker
-  src/simple_tracker.cpp
-)
-target_include_directories(simple_tracker PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
-)
-ament_target_dependencies(simple_tracker
-  rclcpp
-  OpenCV
-)
-
-add_executable(tracking_node
-  src/tracking_node.cpp
-)
-target_link_libraries(tracking_node
-  simple_tracker
-)
-ament_target_dependencies(tracking_node
-  rclcpp
-  vision_msgs
-  seame_msgs
-  geometry_msgs
-  tf2
-  tf2_ros
-  tf2_geometry_msgs
-)
-
 add_executable(obstacle_roi_filter_cpp_node
   src/obstacle_roi_filter_cpp_node.cpp
 )
@@ -164,30 +131,11 @@ ament_target_dependencies(obstacle_roi_filter_cpp_node
 )
 
 install(TARGETS
-  simple_tracker
-  tracking_node
   obstacle_roi_filter_cpp_node
-  ARCHIVE DESTINATION lib
-  LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
-install(PROGRAMS
-  scripts/obstacle_roi_filter.py
-  scripts/traffic_light_selector.py
-  scripts/path_index_marker.py
-  scripts/crosswalk_zone_boxes_marker.py
-
-  DESTINATION lib/${PROJECT_NAME}
-)
-
 install(DIRECTORY
-  scripts/obstacle_roi_filter
-  DESTINATION lib/${PROJECT_NAME}
-)
-
-install(DIRECTORY
-  launch
   model
   params
   DESTINATION share/${PROJECT_NAME}
