@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""no_gps_sim_cpp: no_gps_sim.launch.py의 C++ obstacle_roi_filter 변종.
+"""no_gps_sim_cpp: no_gps_sim.launch.py의 C++ obstacle_roi_filter 디버그 변종.
 
-no_gps_sim.launch.py 와 동일한 시뮬레이션/디버그 설정에서
-obstacle_roi_filter executable 만 C++ 노드(obstacle_roi_filter_cpp_node)로
-교체하여 total_system_path_sign_cpp.launch.py 의 동작을 시뮬레이션에서
-검증할 수 있게 한다.
+total_system.launch.py 기본 obstacle_roi_filter 는 C++ 노드다. 이 launch 는
+no_gps_sim.launch.py 와 동일한 시뮬레이션/디버그 설정을 유지한다.
 
 Usage:
   ros2 launch seame_ros no_gps_sim_cpp.launch.py
@@ -97,7 +95,6 @@ def generate_launch_description() -> LaunchDescription:
             launch_arguments=[
                 ("yolo_params_file", yolo_debug_params),
                 ("roi_filter_params_file", roi_debug_params),
-                ("obstacle_roi_filter_executable", "obstacle_roi_filter_cpp_node"),
                 ("rviz_config", rviz_debug_config),
                 ("engine_path", "/home/dongmin/seame/seame_ros/bisenet.trt"),
                 ("use_gps", "false"),

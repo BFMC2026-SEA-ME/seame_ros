@@ -2,8 +2,8 @@
 """
 BFMC Gazebo 시뮬레이션용 launch 파일.
 total_system.launch.py 와 동일한 C++ TensorRT perception 구성
-(bisenet_trt_projector + perception_2: obj_detect / obstacle_roi_filter /
-traffic_light_selector 포함) 이나 아래 항목이 다르다:
+(bisenet_trt_projector + perception_2: obj_detect / obstacle_roi_filter)
+이나 아래 항목이 다르다:
   - use_sim_time 기본값: true
   - use_gps 기본값: true
   - use_rviz 기본값: true
@@ -215,14 +215,9 @@ def _build_runtime_nodes(
         condition=IfCondition(use_rviz),
     )
 
-    # ── perception_2 노드 (sim.launch.py from perception_2 에서 이식) ──────────
+    # ── perception_2 노드 ────────────────────────────────────────────────────
     yolo_params = LaunchConfiguration("yolo_params_file")
     roi_filter_params = LaunchConfiguration("roi_filter_params_file")
-    obstacle_roi_filter_executable = context.launch_configurations.get(
-        "obstacle_roi_filter_executable", "obstacle_roi_filter.py"
-    )
-    if not obstacle_roi_filter_executable:
-        obstacle_roi_filter_executable = "obstacle_roi_filter.py"
 
     obj_detect = OpaqueFunction(
         function=lambda ctx: _create_obj_detect_node(ctx, yolo_params)
@@ -230,7 +225,7 @@ def _build_runtime_nodes(
 
     obstacle_roi_filter = Node(
         package="perception_2",
-        executable=obstacle_roi_filter_executable,
+        executable="obstacle_roi_filter_cpp_node",
         name="obstacle_roi_filter",
         parameters=[
             roi_filter_params,
@@ -240,21 +235,6 @@ def _build_runtime_nodes(
         emulate_tty=True,
     )
 
-    traffic_light_selector = Node(
-        package="perception_2",
-        executable="traffic_light_selector.py",
-        name="traffic_light_selector",
-        parameters=[{
-            "raw_traffic_topic": "/traffic_color",
-            "nearest_color_topic": "/traffic_color_nearest",
-            "pf_pose_topic": "/global_pose",
-            "use_sim_time": use_sim_time,
-        }],
-        output="screen",
-        emulate_tty=True,
-    )
-
-    # tracking_node 는 perception_2/sim.launch.py 와 동일하게 미실행 (use_tracked_objects=false 운용).
     # ──────────────────────────────────────────────────────────────────────────
 
     bisenet_start_delay = float(
@@ -274,9 +254,6 @@ def _build_runtime_nodes(
     )
     obstacle_roi_filter_start_delay = float(
         LaunchConfiguration("obstacle_roi_filter_start_delay").perform(context)
-    )
-    traffic_light_selector_start_delay = float(
-        LaunchConfiguration("traffic_light_selector_start_delay").perform(context)
     )
     obj_detect_start_delay = float(
         LaunchConfiguration("obj_detect_start_delay").perform(context)
@@ -311,10 +288,6 @@ def _build_runtime_nodes(
                     period=obstacle_roi_filter_start_delay,
                     actions=[obstacle_roi_filter],
                 ),
-                TimerAction(
-                    period=traffic_light_selector_start_delay,
-                    actions=[traffic_light_selector],
-                ),
                 # obj_detect (TRT YOLO) 는 BiSeNet 로드 완료 후 시작 — GPU 메모리 충돌 회피.
                 TimerAction(
                     period=obj_detect_start_delay,
@@ -343,8 +316,8 @@ def generate_launch_description() -> LaunchDescription:
 
     default_lane_change_yaml = str(params_dir / "sim_lane_change.yaml")
 
-    # perception_2 sim.launch.py 와 동일한 default 경로
-    default_yolo_params = os.path.join(perception2_share, "params", "yolo_sim.yaml")
+    # total_system.launch.py 와 동일한 perception_2 default 경로
+    default_yolo_params = os.path.join(perception2_share, "params", "yolo_fusion.yaml")
     default_roi_filter_params = os.path.join(perception2_share, "params", "obstacle_roi_filter_path_sign.yaml")
 
     gz_ekf_launch_file = os.path.join(
@@ -445,11 +418,6 @@ def generate_launch_description() -> LaunchDescription:
             description="obstacle_roi_filter 시작 딜레이 [s] — PF·planning 직후",
         ),
         DeclareLaunchArgument(
-            "traffic_light_selector_start_delay",
-            default_value="7.0",
-            description="traffic_light_selector 시작 딜레이 [s] — /global_pose 의존",
-        ),
-        DeclareLaunchArgument(
             "obj_detect_start_delay",
             default_value="10.0",
             description="obj_detect (TRT YOLO) 시작 딜레이 [s] — BiSeNet 로드 완료 후 GPU 메모리 충돌 회피",
@@ -462,12 +430,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument(
             "roi_filter_params_file",
             default_value=default_roi_filter_params,
-            description="Parameter file for obstacle_roi_filter.py (perception_2)",
-        ),
-        DeclareLaunchArgument(
-            "obstacle_roi_filter_executable",
-            default_value="obstacle_roi_filter.py",
-            description="perception_2 obstacle_roi_filter executable (e.g. obstacle_roi_filter.py | obstacle_roi_filter_cpp_node)",
+            description="Parameter file for obstacle_roi_filter node (perception_2)",
         ),
         DeclareLaunchArgument(
             "yolo_engine_path",

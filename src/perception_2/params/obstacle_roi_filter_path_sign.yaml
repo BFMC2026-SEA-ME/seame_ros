@@ -1,15 +1,8 @@
 obstacle_roi_filter:
   ros__parameters:
     # ----------------------------------------------------------------
-    # Path-Based Sign Detection variant. obstacle_roi_filter.yaml 의
-    # production 값을 그대로 이어받되, sign 분류의 거리/행동 게이팅을
-    # path 진행거리 s (Frenet) 로 전환한다.
-    #
-    # 변경 지점만 obstacle_roi_filter.yaml 과 다르다:
-    #   - use_path_sign_roi: true
-    #   - stop_sign_slowdown_start_s_m / stop_sign_stop_s_m  (path action gate)
-    #   - sign_detection_d_half_m  (path d 게이팅 폭)
-    #   - 기타 class별 *_detection_s_max_m
+    # Path-Based Sign Detection production config.
+    # Sign classification distance / action gating uses path progress s (Frenet).
     #
     # XY 호환 키도 함께 명시해 path projection 실패 시 fallback 이
     # 그대로 작동한다 (값은 production yaml 과 동일).
