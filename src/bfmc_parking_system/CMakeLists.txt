@@ -10,7 +10,6 @@ find_package(rclpy REQUIRED)
 
 install(PROGRAMS
   scripts/bfmc_parking_orchestrator.py
-  scripts/bfmc_vehicle_detector.py
   scripts/bfmc_legacy2ackermann.py
   DESTINATION lib/${PROJECT_NAME}
 )
